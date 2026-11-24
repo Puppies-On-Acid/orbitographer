@@ -1,0 +1,24 @@
+# Build/runtime outputs (source files and reviewed manifests belong in Git).
+node_modules/
+dist/
+target/
+src-tauri/target/
+*.log
+*.sqlite
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+.DS_Store
+Thumbs.db
+
+# Local settings, test runs, generated release payloads and secrets.
+.env
+.env.*
+!.env.example
+.local/
+.vscode/
+.idea/
+coverage/
+*.pfx
+*.p12
+*.pem
