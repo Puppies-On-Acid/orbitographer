@@ -15,12 +15,18 @@ The public-beta application includes 30 derived planetary maps, 29 processed det
 Install Node.js 24.21.0, npm 11.19.0, Rust 1.98.1 with MSVC toolchain, Visual Studio C++ Build Tools, WebView2, and Git.
 
     npm.cmd ci
-    npm.cmd run check
+    npm.cmd run check:all
     npm.cmd run desktop
 
 The native app can import your Elite Dangerous journal folder. A browser-only preview with synthetic example systems is available through npm.cmd run dev.
 
 See [product scope](docs/product/vision-and-scope.md) and [system architecture](docs/architecture/system-architecture.md).
+
+## Repository and participation
+
+The source is being prepared for a public beta. The repository remains **private** until the owner separately approves a visibility change, and no public installer or release has been published. Community contributions are not open yet; maintainers will announce when they are.
+
+Read the [contribution guidelines](CONTRIBUTING.md), [code of conduct](CODE_OF_CONDUCT.md), [security policy](SECURITY.md), [publication boundary](docs/PUBLICATION_BOUNDARY.md), and [repository workflow](docs/REPOSITORY_WORKFLOW.md) for source-review and future community-PR expectations.
 
 ## Source licence
 
