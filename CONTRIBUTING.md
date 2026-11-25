@@ -2,7 +2,7 @@
 
 Thank you for your interest in a scientifically grounded *Elite Dangerous* exploration orrery.
 
-> **Not accepting external code yet.** This repository is private while the public source is curated and a source-code licence is selected. The workflow below takes effect when the maintainers announce that contributions are open.
+> **Not accepting external code yet.** The Orbitographer-owned public application source is licensed under GNU GPLv3 only (`GPL-3.0-only`), but the public source import and maintainer review are still in progress. The repository remains private. The workflow below takes effect when contributions are explicitly opened.
 
 ## How to contribute
 
@@ -20,7 +20,7 @@ Do not attempt to access or build against private maintainer repositories. Commu
 - **Exact identifiers:** Carry Elite Dangerous 64-bit IDs as exact decimal strings, not potentially imprecise JavaScript numbers.
 - **Orbital correctness:** Respect units, barycentres, hierarchy, time, relative orbit geometry and the distinction between display scaling and physical calculations.
 - **Performance:** Preserve bounded work and responsiveness while Elite Dangerous is running. Report relevant Windows GPU/CPU measurements for rendering changes.
-- **No redistributed private material:** Do not submit personal journals, game account information, passwords, raw or processed third-party textures without approved source-distribution rights, unreleased datasets, private research screenshots or copied unlicensed artwork.
+- **No redistributed private material:** Do not submit personal journals, account information, passwords, original Quixel/Fab source scans, raw texture archives, original EDAstro CSV, private research screenshots or copied unlicensed artwork. The 59 owner-approved processed Fab application resources and full derived EDAstro runtime JSON are intentionally included in the reviewed public application source under their own terms; contributors must not add unapproved assets or repackage the processed textures as a standalone stock library.
 - **No live game manipulation:** Read documented journal data; do not scan or modify game memory or game files.
 - **Maintainability:** Document nonobvious formulas and units; add focused regression tests with changes.
 
@@ -32,7 +32,7 @@ When the application source is present, run the documented TypeScript tests, Rus
 
 ## Licensing and authorship
 
-The Orbitographer-owned source licence is **not yet chosen**. Do not submit external code until the repository includes a licence and the maintainers have announced the contribution terms. Contributions must be the submitter's own work or legitimately reusable under compatible terms; disclose external references, third-party material and relevant licences in the PR.
+Orbitographer-owned application code uses **GNU GPL version 3 only** (`GPL-3.0-only`). The full license text will accompany the curated application-source import. Do not submit external code until that source PR is reviewed, the repository is opened for contributions, and the contributor terms are announced. Contributions must be the submitter's own work or legitimately reusable under compatible terms; disclose external references, third-party material and relevant licences in the PR. Separately licensed third-party textures, catalogues and trademarks are not relicensed by GPLv3.
 
 A project-wide CLA, DCO, or sign-off rule has **not** been established. Do not assume one is required.
 
