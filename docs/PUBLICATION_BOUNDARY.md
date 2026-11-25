@@ -1,6 +1,6 @@
 # Public-source publication boundary
 
-**Status: preparation only.** The repository is private and does not yet contain the curated application source. A public visibility change is **not approved** merely by adding these policies.
+**Status (2026-11-24): public source under review.** The repository remains private. The independently curated, buildable application source is committed on branch `feat/m7-public-beta-source` and proposed in [draft PR #2](https://github.com/Puppies-On-Acid/orbitographer/pull/2), but is **not merged into `main`**. A repository visibility change is not authorized by these preparations.
 
 ## Core rule
 
@@ -19,13 +19,13 @@ The public source must be reproducibly buildable **without private owner credent
 
 ## Publication checklist
 
-Before approving any first public commit that contains application code:
+Before approving the application-source PR or changing repository visibility:
 
-- [x] Owner selected GPL-3.0-only for Orbitographer-owned public code; full licence and third-party notice/credits validated in the Windows staged public source and Beta installer. The actual public source import PR is still pending.
-- [ ] A path allowlist and private-material denylist have been applied to the *actual candidate tree*, not just documentation.
-- [ ] No private Git ancestry, tags, Git LFS objects, submodules, secrets or binary archives from private development are reachable.
-- [ ] Public import contains precisely the 59 approved processed application textures, two manifests and 5,875-entry derived EDAstro JSON, with correct credits; excludes original scans/archives/CSV and any unapproved source or dataset. These approved resources retain their separate terms.
-- [x] A clean, independent staged Windows source checkout passed 795 Node tests, TypeScript/Vite production build, 17 Rust tests, format and strict Clippy checks; the new GPLv3 Beta installer passed its payload audit and controlled installation/uninstall QA (November 24, 2026). The *new public Git branch* must still be compared byte-for-byte with the audited staging tree before first source PR.
+- [x] Owner selected `GPL-3.0-only` for Orbitographer-owned public code. The full `LICENSE` text, credits and third-party notices are included in draft source PR #2 and were audited in its byte-identical Windows staging tree and Beta installer.
+- [x] The actual 425-file source tree was curated using a pinned file allowlist and private-material checks. Git tree `96b9ed18555fbb67eeb63b4b6dbac0690f8f38f1` matches the audited source checkout exactly.
+- [x] The source import commit `6a3336b0b0df8cf9ea74a29a81bf5964b6e7db38` has **only the independent public `main` root commit as parent**, not private ancestry. The public source audit rejected original archives, credential patterns, Git LFS pointers and unapproved asset paths. Reinspect the final merge tree before publishing.
+- [x] Draft source PR #2 contains the approved 59 processed application textures, two manifests, complete 5,875-entry derived EDAstro JSON and credits, with original scans/archives/CSV excluded. These incorporated resources retain separate terms.
+- [x] The **independent public Git checkout** was compared byte-for-byte to the audited staging tree and passed 795 Node tests, TypeScript/Vite production build, 17 Rust tests, Rust fmt/strict Clippy and dependency notice audit on Windows (November 24, 2026). The GPLv3 Beta installer from the identical source tree passed payload and owner-reported install/restart/uninstall isolation checks. The eventual combined documentation-only merge has not been rerun on Windows.
 - [x] The staged production output (90 embedded files), NSIS extraction (8 packaged files), GPLv3 and third-party notices, full EDAstro rows, and processed texture pins were audited on Windows. Installer SHA-256: `003093e88c80b35306c853316b3f10a836fc1164816b6c63373843c3d0411443`.
 - [ ] The owner reviews the complete public source and release candidate.
 - [ ] The repo's GitHub collaboration/security settings and public release notes are verified before changing visibility.

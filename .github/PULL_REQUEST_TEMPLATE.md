@@ -6,7 +6,7 @@ What changed, and why? Link the related public issue if there is one.
 
 - [ ] The change preserves exact 64-bit journal identifiers and factual/derived/illustrative distinctions, if applicable.
 - [ ] Orbital units, time, coordinates and physical/display-scale separation were reviewed, if applicable.
-- [ ] No personal journals, secrets, raw/processed restricted third-party assets, private references or uncleared external datasets were added.
+- [ ] No personal journals, secrets, original Quixel/Fab scans or source archives, original EDAstro CSV, private references or other unapproved third-party assets/data were added. Any changed incorporated Fab resources or derived EDAstro records are explicitly approved, credited and validated against updated asset pins.
 - [ ] Any third-party code, data or artwork has documented source and compatible public redistribution rights.
 - [ ] Documentation and regression tests were updated where appropriate.
 

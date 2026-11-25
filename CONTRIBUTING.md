@@ -2,7 +2,7 @@
 
 Thank you for your interest in a scientifically grounded *Elite Dangerous* exploration orrery.
 
-> **Not accepting external code yet.** The Orbitographer-owned public application source is licensed under GNU GPLv3 only (`GPL-3.0-only`), but the public source import and maintainer review are still in progress. The repository remains private. The workflow below takes effect when contributions are explicitly opened.
+> **Not accepting external code yet.** Orbitographer-owned application code uses GNU GPLv3 only (`GPL-3.0-only`). The curated application-source import is under review in [PR #2](https://github.com/Puppies-On-Acid/orbitographer/pull/2). This repository remains private; the workflow below applies when maintainers explicitly open it for contributions.
 
 ## How to contribute
 
@@ -26,13 +26,19 @@ Do not attempt to access or build against private maintainer repositories. Commu
 
 ## Local checks
 
-The reproducible Windows source checkout instructions and exact commands will be added **with the first curated application-source commit**. Do not assume a development environment or build script is available from this preparation-only repository yet.
+The first curated application-source commit is on the separate PR #2 branch, not yet on `main`. Once the reviewed source is merged, follow the toolchain/setup requirements in the root README (Node.js 24.21.0, npm 11.19.0, Rust 1.98.1 with Windows MSVC, Visual Studio C++ Build Tools and WebView2), then run in a Windows PowerShell checkout:
 
-When the application source is present, run the documented TypeScript tests, Rust format/Clippy/tests, resource boundary checks and relevant Windows native runtime checks. Write *not run* for tests that you did not actually execute; hosted CI is not configured.
+```powershell
+npm.cmd ci --no-audit --no-fund
+npm.cmd run check:all
+npm.cmd run audit:licenses
+```
+
+`check:all` runs documentation/module checks, Node regression tests, TypeScript/Vite build and Rust formatting, strict Clippy and unit tests. `audit:licenses` inventories runtime dependencies and flags applicable source/notice obligations; it is not legal clearance. When relevant, perform a native Windows launch and asset/installer payload checks as well. Hosted CI is not configured. Report actual results and mark any check you did not run as **not run**.
 
 ## Licensing and authorship
 
-Orbitographer-owned application code uses **GNU GPL version 3 only** (`GPL-3.0-only`). The full license text will accompany the curated application-source import. Do not submit external code until that source PR is reviewed, the repository is opened for contributions, and the contributor terms are announced. Contributions must be the submitter's own work or legitimately reusable under compatible terms; disclose external references, third-party material and relevant licences in the PR. Separately licensed third-party textures, catalogues and trademarks are not relicensed by GPLv3.
+Orbitographer-owned application code uses **GNU GPL version 3 only** (`GPL-3.0-only`). The complete GPLv3 text is already present as `LICENSE` in [the curated source PR #2](https://github.com/Puppies-On-Acid/orbitographer/pull/2), pending merge. Do not submit external code until that source PR is reviewed, the repository is opened for contributions, and the contributor terms are announced. Contributions must be the submitter's own work or legitimately reusable under compatible terms; disclose external references, third-party material and relevant licences in the PR. Separately licensed third-party textures, catalogues and trademarks are not relicensed by GPLv3.
 
 A project-wide CLA, DCO, or sign-off rule has **not** been established. Do not assume one is required.
 

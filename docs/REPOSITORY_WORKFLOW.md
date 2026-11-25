@@ -22,4 +22,10 @@ Pull requests are preferred over direct pushes to public `main`. Before the publ
 
 **Hosted CI and automatic releases are not configured or authorized.** Until explicitly approved, Windows builds, regression tests, artefact audit and owner visual acceptance are performed locally and results are recorded manually.
 
-The first curated-source PR, open-source licence selection and any later public visibility change each require their own review.
+## First source-import checkpoint (2026-11-24)
+
+The owner has selected **GNU GPLv3 only** (`GPL-3.0-only`) for original Orbitographer code. The complete license and third-party credits accompany the **425-file**, independently staged source in [draft PR #2](https://github.com/Puppies-On-Acid/orbitographer/pull/2); its parent is the public repository's original `main`, not a private development commit. Windows staging, complete regression/build checks and an unsigned GPL-aware Beta installer audit and controlled install/uninstall tests were completed for this source revision.
+
+[Foundation PR #1](https://github.com/Puppies-On-Acid/orbitographer/pull/1) establishes contributor policies. Review and merge the foundation before the application-source PR, reconcile their `.gitignore` and README links, and check the final combined tree. The owner must explicitly approve each merge; merely opening PRs is not release approval.
+
+**Still pending:** reviewed private-to-public synchronization mechanics, community-to-private patch flow, public repository protection/security settings, separate visibility authorization and signed/published release decisions. No hosted CI has been authorized.
