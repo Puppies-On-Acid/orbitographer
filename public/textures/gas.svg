@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="512" viewBox="0 0 1024 512">
+<defs><linearGradient id="bands" x2="0" y2="1"><stop stop-color="#b7a6a0"/><stop offset=".09" stop-color="#d4bba7"/><stop offset=".18" stop-color="#9c796c"/><stop offset=".25" stop-color="#e0c9a2"/><stop offset=".34" stop-color="#8d6664"/><stop offset=".43" stop-color="#c8a084"/><stop offset=".50" stop-color="#edd1a5"/><stop offset=".56" stop-color="#bd8172"/><stop offset=".66" stop-color="#d3b08d"/><stop offset=".75" stop-color="#977778"/><stop offset=".84" stop-color="#d6b69a"/><stop offset=".94" stop-color="#ab8683"/><stop offset="1" stop-color="#c6a396"/></linearGradient>
+<filter id="warp" x="-6%" y="-15%" width="112%" height="130%"><feTurbulence baseFrequency=".008 .043" numOctaves="3" seed="19" type="fractalNoise" result="t"/><feDisplacementMap in="SourceGraphic" in2="t" scale="17" xChannelSelector="R" yChannelSelector="G"/></filter>
+</defs>
+<g filter="url(#warp)"><rect width="1024" height="512" fill="url(#bands)"/>
+<g fill="#ead4b2" opacity=".64"><path d="M0 53Q182 29 326 54T684 47T1024 65V83Q754 64 544 87T0 77Z"/><path d="M0 202Q160 188 327 208T669 201T1024 211V232Q787 213 619 239T0 225Z"/><path d="M0 372Q260 349 464 379T856 367T1024 375V396Q798 381 557 400T0 393Z"/></g>
+<g fill="#774f52" opacity=".34"><path d="M0 130Q192 106 420 136T836 122T1024 126V158Q746 131 576 163T0 151Z"/><path d="M0 301Q237 285 484 308T1024 304V340Q774 323 533 348T0 335Z"/></g>
+<ellipse cx="737" cy="278" rx="72" ry="28" fill="#be7770" opacity=".74" transform="rotate(-12 737 278)"/>
+<ellipse cx="737" cy="278" rx="50" ry="19" fill="#e2a78f" opacity=".45" transform="rotate(-12 737 278)"/>
+<ellipse cx="737" cy="278" rx="27" ry="10" fill="#a45a60" opacity=".55" transform="rotate(-12 737 278)"/>
+</g>
+</svg>

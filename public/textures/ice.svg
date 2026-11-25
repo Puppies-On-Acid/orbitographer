@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="512" viewBox="0 0 1024 512">
+<defs><linearGradient id="ground" x2="0" y2="1"><stop stop-color="#98b8cc"/><stop offset=".21" stop-color="#e0e9e7"/><stop offset=".5" stop-color="#a8c6d2"/><stop offset=".77" stop-color="#bfd6df"/><stop offset="1" stop-color="#799eb5"/></linearGradient>
+<filter id="grain"><feTurbulence type="fractalNoise" baseFrequency=".012 .08" numOctaves="4" seed="11"/><feColorMatrix type="saturate" values=".15"/><feComponentTransfer><feFuncA type="linear" slope=".26"/></feComponentTransfer></filter></defs>
+<rect width="1024" height="512" fill="url(#ground)"/>
+<g fill="#e9f5f3" opacity=".64"><path d="M0 0H1024V58L843 45 722 102 567 63 413 104 294 54 144 88 0 49Z"/><path d="M0 431L138 397 281 456 404 414 588 461 765 409 886 446 1024 410V512H0Z"/></g>
+<g fill="#6c9eaf" opacity=".41"><path d="M0 168l114-41 163 46 157-37 160 58 132-59 133 47 165-25v93l-171 20-170-53-161 50-186-57-156 52-180-44z"/></g>
+<g fill="none" stroke="#f2f9f6" stroke-width="6" opacity=".55"><path d="M31 279L152 207 249 236 333 204 473 267 611 224 747 266 859 220 1004 277"/><path d="M148 30L194 137 275 179 308 301 373 403"/><path d="M712 39L680 171 617 238 635 316 578 487"/></g>
+<g fill="none" stroke="#53889c" stroke-width="3" opacity=".53"><path d="M29 283L146 213 245 241 331 209 470 273 612 230 744 271 855 227 1006 284"/><path d="M710 44L674 175 614 243 630 315 573 480"/></g>
+<rect width="1024" height="512" filter="url(#grain)" opacity=".48"/>
+</svg>

@@ -1,29 +1,37 @@
-# Orbitographer — The Living Atlas of Distant Worlds
+# Orbitographer
 
-**Orbitographer** is an unofficial, Windows-first exploration orrery for *Elite Dangerous*. It is designed to turn locally recorded game journals into an interactive, scientifically grounded 3D atlas of visited star systems.
+**The Living Atlas of Distant Worlds**
 
-> **Repository status: private public-beta preparation.** This repository is a new, clean-history destination for a future open-source beta. The application source has **not yet been curated or imported** here. This repository currently does not provide a buildable application or a public download.
+Orbitographer is an unofficial Windows-first Elite Dangerous exploration companion. It reads local game journals to display an interactive, animated 3D model of discovered star systems.
 
-## Project direction
+## Technical stack
 
-Orbitographer uses Tauri 2, Rust, React, TypeScript and Three.js. The intended public application reads Elite Dangerous journals directly, caches discovered systems locally and visualizes orbital relationships, barycentres and celestial bodies. Recorded facts, computed positions and illustrative rendering must remain distinguishable. Exact Elite Dangerous 64-bit identifiers must never be rounded through JavaScript numbers.
+Tauri 2, Rust, SQLite, React, TypeScript and Three.js. The application runs locally, without game-process access or an online account.
 
-Windows is the first supported platform. macOS and Linux are not part of the initial public beta.
+The public-beta application includes 30 derived planetary maps, 29 processed detail tiles, two asset manifests, and the complete validated 5,875-entry EDAstro-derived nebula catalogue. Original Quixel source scans and archives, and the original EDAstro CSV, are not included.
 
-## Project status and participation
+## Development on Windows
 
-The repository remains private during source selection, third-party rights review and Windows verification. Issues, pull requests and builds will be enabled for community participation when the reviewed public source and contributor instructions are ready.
+Install Node.js 24.21.0, npm 11.19.0, Rust 1.98.1 with MSVC toolchain, Visual Studio C++ Build Tools, WebView2, and Git.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the intended contribution process and [docs/PUBLICATION_BOUNDARY.md](docs/PUBLICATION_BOUNDARY.md) for the source and asset publication rules.
+    npm.cmd ci
+    npm.cmd run check
+    npm.cmd run desktop
 
-## Licensing and attribution
+The native app can import your Elite Dangerous journal folder. A browser-only preview with synthetic example systems is available through npm.cmd run dev.
 
-**An open-source licence for Orbitographer-owned code has not yet been selected.** Until a licence is explicitly added, the appearance of source files in this repository does not itself grant reuse rights. Contributors should not submit code until the repository is explicitly opened for contributions under a stated licence.
+See [product scope](docs/product/vision-and-scope.md) and [system architecture](docs/architecture/system-architecture.md).
 
-Third-party software, datasets, artwork and trademarks have their own applicable rights; they are not automatically covered by a future Orbitographer source-code licence.
+## Source licence
 
-Orbitographer is an independent community project. It is not affiliated with, endorsed by or sponsored by Frontier Developments. *Elite Dangerous* and associated marks are the property of their respective owners.
+Original Orbitographer application source code is licensed under the **GNU General Public License version 3 only** (`GPL-3.0-only`). Read the complete [GPLv3 licence](LICENSE). Third-party dependencies, approved processed Fab textures, EDAstro-derived catalogue and Frontier intellectual property are **not relicensed under GPL** simply by appearing in the repository. See [Third-party credits and asset rights](THIRD-PARTY.md) for applicable terms and exact-source attributions.
 
-## Releases
+When distributing a built version, provide recipients with the corresponding source for that version (including build/install scripts) under the GPLv3 requirements. This source repository contains the curated build inputs; see the Windows development commands above. The private development Git history, raw Quixel source scans and original EDAstro CSV are not part of the released codebase.
 
-No public beta installer or release is published from this repository yet. Future Windows installers will be accompanied by versioned release notes, necessary third-party notices and a SHA-256 checksum.
+Contributors should submit changes to the public repository by pull request and retain relevant copyright/attribution notices. This document does not itself authorize publishing an installer or switching repository visibility; those actions require owner review.
+
+## Credits
+
+Elite Dangerous is a Frontier Developments game. Orbitographer is not affiliated with or endorsed by Frontier Developments.
+
+Nebula catalogue: **EDAstro, CMDR Orvidius and CMDR Marx**. Planet classification reference adaptations: **EDDiscovery/EliteDangerousCore**, under Apache License 2.0. Processed planetary surfaces: **Fab/Quixel Standard-licensed materials**. Icon: **owner-created ringed-planet composition** with approved AI-assisted variations. See [full credits](THIRD-PARTY.md).

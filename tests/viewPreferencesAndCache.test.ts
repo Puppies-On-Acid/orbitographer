@@ -1,0 +1,140 @@
+// v0.5.6 follow-up: persistent View Settings (validation, round-trip, restore
+// before first render) and the memory-budgeted terrestrial bake cache.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import {
+  DEFAULT_VIEW_PREFERENCES, VIEW_PREFERENCES_KEY, VIEW_PREFERENCES_VERSION, decodeViewPreferences, encodeViewPreferences,
+  parseViewPreferences, type ViewPreferences
+} from '../src/domain/viewPreferences.ts';
+import { DEFAULT_RENDER_FEATURES, VIEW_PRESETS } from '../src/domain/renderFeatures.ts';
+import { DEFAULT_SKY_VIEW } from '../src/rendering/skyView.ts';
+import { DEFAULT_TEXTURE_QUALITY } from '../src/domain/textureQuality.ts';
+import { ByteBudgetLru } from '../src/domain/byteBudgetCache.ts';
+
+const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
+const MiB = 1024 * 1024;
+
+// ---------------------------------------------------------------- preferences
+test('defaults match every store default (first launch looks exactly as before)', () => {
+  const d = DEFAULT_VIEW_PREFERENCES;
+  assert.equal(d.textureQuality, DEFAULT_TEXTURE_QUALITY);
+  assert.deepEqual({ mode: d.skyMode, quality: d.skyQuality, nebulaVisibility: d.nebulaVisibility, nebulaPreviews: d.nebulaPreviews }, { ...DEFAULT_SKY_VIEW });
+  assert.deepEqual(d.features, DEFAULT_RENDER_FEATURES);
+  assert.equal(d.distanceMode, 'logarithmic'); assert.equal(d.bodySizeMode, 'exaggerated');
+  assert.equal(d.showOrbitLines, true); assert.equal(d.showBodyLabels, false); assert.equal(d.planetDisplayMode, 'exploration');
+  for (const key of ['brownDwarfEnhanced', 'youngStarEnvironment', 'evolvedStarEnvironment', 'compactStarEffects', 'stellarInteractions'] as const) assert.equal(d[key], false, key);
+  // App and stores still use the same literals.
+  const app = read('../src/ui/App.tsx');
+  assert.match(app, /useState<DistanceMode>\(\(\) => initialViewPreferences\(\)\.distanceMode\)/);
+});
+
+test('a custom combination and both presets round-trip exactly', () => {
+  const custom: ViewPreferences = { ...DEFAULT_VIEW_PREFERENCES, distanceMode: 'linear', bodySizeMode: 'real', showOrbitLines: false, showBodyLabels: true,
+    textureQuality: 'high', planetDisplayMode: 'physical', brownDwarfEnhanced: true, youngStarEnvironment: true, evolvedStarEnvironment: true,
+    compactStarEffects: true, stellarInteractions: true, skyMode: 'classic', skyQuality: 'basic', nebulaVisibility: 'enhanced', nebulaPreviews: 'established',
+    features: { craters: false, atmospheres: true, stellarPlasma: false, lensing: true, belts: false, nebulae: true } };
+  assert.deepEqual(decodeViewPreferences(encodeViewPreferences(custom)), custom);
+  for (const preset of Object.values(VIEW_PRESETS)) {
+    const prefs: ViewPreferences = { ...DEFAULT_VIEW_PREFERENCES, textureQuality: preset.textureQuality, skyQuality: preset.skyQuality, features: preset.features };
+    assert.deepEqual(decodeViewPreferences(encodeViewPreferences(prefs)), prefs);
+  }
+  assert.match(encodeViewPreferences(custom), new RegExp('^\\{"version":' + VIEW_PREFERENCES_VERSION + ','));
+});
+
+test('validation is fail-safe per field; bad documents restore the defaults', () => {
+  for (const text of [null, '', 'not json', '[]', '42', '{"version":2,"preferences":{}}', '{"preferences":{"textureQuality":"low"}}', '{"version":1,"preferences":[]}']) {
+    assert.deepEqual(decodeViewPreferences(text), DEFAULT_VIEW_PREFERENCES, String(text));
+  }
+  const mixed = parseViewPreferences({ version: 1, preferences: {
+    textureQuality: 'ultra', distanceMode: 'linear', showOrbitLines: 'yes', showBodyLabels: true, skyMode: 'off', skyQuality: 7,
+    features: { craters: false, lensing: 'no', unknown: true }, extra: 'ignored', planetDisplayMode: 'physical'
+  } });
+  assert.equal(mixed.textureQuality, DEFAULT_VIEW_PREFERENCES.textureQuality, 'unknown enum -> default');
+  assert.equal(mixed.distanceMode, 'linear');
+  assert.equal(mixed.showOrbitLines, true, 'mistyped -> default');
+  assert.equal(mixed.showBodyLabels, true);
+  assert.equal(mixed.skyMode, 'off');
+  assert.equal(mixed.skyQuality, 'enhanced');
+  assert.equal(mixed.planetDisplayMode, 'physical');
+  assert.deepEqual(mixed.features, { ...DEFAULT_RENDER_FEATURES, craters: false });
+  assert.ok(!('extra' in mixed) && !('unknown' in mixed.features), 'unknown fields are dropped');
+});
+
+test('preferences are restored before the first render and kept out of journal data', () => {
+  const main = read('../src/main.tsx');
+  const restoreAt = main.indexOf('restoreViewPreferences();'), renderAt = main.indexOf('createRoot(root).render(');
+  assert.ok(restoreAt > 0 && restoreAt < renderAt, 'restore precedes render');
+  assert.match(main, /if \(!\(import\.meta\.env\.DEV && REVIEW_ROUTES\.some\(route => params\.has\(route\)\)\)\) restoreViewPreferences\(\);/);
+  const storage = read('../src/ui/viewPreferenceStorage.ts');
+  assert.match(storage, /localStorage\?\.getItem\(VIEW_PREFERENCES_KEY\)/);
+  assert.match(storage, /localStorage\?\.setItem\(VIEW_PREFERENCES_KEY, text\)/);
+  assert.doesNotMatch(storage, /services\/catalog|invoke\(|sqlite/i, 'never the journal/catalog database');
+  assert.equal(VIEW_PREFERENCES_KEY, 'orbitographer.viewPreferences');
+  // Every View Settings store is restored.
+  for (const setter of ['setPlanetDisplayMode', 'setBrownDwarfView', 'setYoungStarEnvironment', 'setEvolvedStarEnvironment',
+    'setCompactStarEffects', 'setStellarInteractions', 'setSkyView', 'setRenderFeatures']) assert.match(storage, new RegExp(setter + '\\('), setter);
+  assert.match(read('../src/ui/App.tsx'), /useViewPreferencePersistence\(\{ distanceMode, bodySizeMode, showOrbitLines, showBodyLabels, textureQuality \}\);/);
+});
+
+// ---------------------------------------------------------------- byte-budget LRU
+const bytes = (n: number) => new Uint8Array(n);
+test('ByteBudgetLru evicts least-recently-used entries by bytes', () => {
+  const cache = new ByteBudgetLru<string, Uint8Array>(100, v => v.byteLength);
+  cache.set('a', bytes(40)); cache.set('b', bytes(40));
+  assert.equal(cache.bytes, 80);
+  cache.get('a'); // a becomes most recent
+  cache.set('c', bytes(40)); // evicts b (least recent)
+  assert.deepEqual([cache.has('a'), cache.has('b'), cache.has('c')], [true, false, true]);
+  assert.equal(cache.bytes, 80);
+  // Replacing a key re-accounts its size.
+  cache.set('a', bytes(10));
+  assert.equal(cache.bytes, 50);
+  // Larger than the whole budget: never stored, evicts nothing.
+  assert.equal(cache.set('huge', bytes(101)), false);
+  assert.equal(cache.has('huge'), false); assert.equal(cache.size, 2);
+  cache.trim(20);
+  assert.ok(cache.bytes <= 20); assert.equal(cache.size as number, 1);
+  cache.clear();
+  assert.deepEqual([cache.size, cache.bytes], [0, 0]);
+  assert.throws(() => new ByteBudgetLru(-1, () => 0));
+});
+
+test('repeated set/get/trim cycles never leak accounting (switching soak)', () => {
+  const budget = 256 * MiB, bake = 26 * MiB;
+  const cache = new ByteBudgetLru<string, { size: number }>(budget, v => v.size);
+  for (let cycle = 0; cycle < 50; cycle++) {
+    for (let k = 0; k < 30; k++) cache.set('body-' + ((k * 7 + cycle) % 40), { size: bake });
+    assert.ok(cache.bytes <= budget, 'within budget');
+    assert.equal(cache.bytes, cache.size * bake, 'bytes match entries');
+    if (cycle % 5 === 0) { cache.trim(0); assert.deepEqual([cache.size, cache.bytes], [0, 0]); }
+  }
+  assert.equal(Math.floor(budget / bake), 9, 'about ten 2K bakes fit');
+});
+
+test('terrestrial cache uses the 256 MiB byte budget and Low releases it', () => {
+  const source = read('../src/rendering/terrestrialTextureCache.ts');
+  assert.match(source, /export const TERRESTRIAL_CACHE_BUDGET_BYTES = 256 \* 1024 \* 1024;/);
+  assert.match(source, /new ByteBudgetLru<string, TerrestrialResult>\(TERRESTRIAL_CACHE_BUDGET_BYTES, terrestrialBakeBytes\)/);
+  assert.match(source, /result\.bake\.albedo\.byteLength \+ result\.bake\.normal\.byteLength \+ result\.bake\.roughness\.byteLength \+ \(result\.bake\.cloud\?\.byteLength \?\? 0\)/);
+  assert.doesNotMatch(source, /MAX_CACHED/);
+  assert.match(read('../src/rendering/OrreryScene.tsx'), /if \(plan\.minimal\) trimTerrestrialCache\(0\);/);
+});
+
+test('a clear (High -> Low) is never refilled by bakes requested before it', () => {
+  const cache = new ByteBudgetLru<string, Uint8Array>(100, v => v.byteLength);
+  const inFlight = cache.generation;          // bake requested at High
+  cache.set('kept', bytes(10));
+  cache.clear();                              // switch to Low
+  assert.equal(cache.setIfCurrent(inFlight, 'late', bytes(10)), false, 'stale in-flight result is not cached');
+  assert.deepEqual([cache.size, cache.bytes, cache.has('late')], [0, 0, false]);
+  // A request made after the clear (back at High) caches normally; trims that are not a clear keep the generation.
+  const fresh = cache.generation;
+  cache.trim(50);
+  assert.equal(cache.setIfCurrent(fresh, 'new', bytes(10)), true);
+  assert.equal(cache.has('new'), true);
+  const source = read('../src/rendering/terrestrialTextureCache.ts');
+  assert.match(source, /const generation = cache\.generation;[\s\S]*scheduleBake[\s\S]*cache\.setIfCurrent\(generation, recipe\.key, result\)/);
+  assert.match(source, /if \(bytes <= 0\) cache\.clear\(\); else cache\.trim\(bytes\);/);
+  assert.doesNotMatch(source, /cache\.set\(recipe\.key/);
+});

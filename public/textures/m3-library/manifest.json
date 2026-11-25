@@ -1,0 +1,182 @@
+{
+  "schema": 1,
+  "catalog": "m3-terrestrial-library-v2",
+  "tile_long_edge": 512,
+  "materials": [
+    {
+      "id": "mossy_ground_vjoefgo",
+      "filename": "mossy_ground_vjoefgo_detail512.png",
+      "bytes": 712309,
+      "sha256": "881646456fc16fa1f7b1035a811a7b178fcf646b81c9bbe97ae97502af392fba"
+    },
+    {
+      "id": "forest_floor_wdfhdcf",
+      "filename": "forest_floor_wdfhdcf_detail512.png",
+      "bytes": 902373,
+      "sha256": "c6a7eb8b187124079a0dc9fc715b4f538802bebdb60279da3236896de997fe15"
+    },
+    {
+      "id": "savanna_dry_grass_wjffcac",
+      "filename": "savanna_dry_grass_wjffcac_detail512.png",
+      "bytes": 842564,
+      "sha256": "19b7ae91f4cdc5188d9dc64fb10553294cc87427acdf3e525a26358ee0f6206f"
+    },
+    {
+      "id": "dry_soil_ground_wkflefr",
+      "filename": "dry_soil_ground_wkflefr_detail512.png",
+      "bytes": 659571,
+      "sha256": "613aa728517f992ea06be4a23440804cf9200f1a879d64ae9e323ace84d92ebc"
+    },
+    {
+      "id": "thai_beach_sand_tdsmeeko",
+      "filename": "thai_beach_sand_tdsmeeko_detail512.png",
+      "bytes": 637221,
+      "sha256": "f54ddb50b832d70f7d4189adca7b44aa849c7e8fb9c5a6d6fe123fa8a148de51"
+    },
+    {
+      "id": "snow_qbarr0",
+      "filename": "snow_qbarr0_detail512.png",
+      "bytes": 507511,
+      "sha256": "391d289c7c445441814021b8c40ee4f30ff9760e9b1340b000c3969f5d6d80c5"
+    },
+    {
+      "id": "melting_snow_uepnbikfw",
+      "filename": "melting_snow_uepnbikfw_detail512.png",
+      "bytes": 551736,
+      "sha256": "ebd4a53f037db5b99ac416e3e41916f39587caa8e15fbeb79784e3d940754de6"
+    },
+    {
+      "id": "salt_covered_mud_wb2jfbalw",
+      "filename": "salt_covered_mud_wb2jfbalw_detail512.png",
+      "bytes": 817597,
+      "sha256": "af2024394d177d78f1bde5a3b6584070eedd2d23bf938bbb3666f5797b41f4a4"
+    },
+    {
+      "id": "dry_cracked_mud_xccibi1",
+      "filename": "dry_cracked_mud_xccibi1_detail512.png",
+      "bytes": 382297,
+      "sha256": "dd42e8348c9bafbb73f5a0d5ee933af01b912565f98f14cb53ad1756623a69f2"
+    },
+    {
+      "id": "soil_mud_seymaixa",
+      "filename": "soil_mud_seymaixa_detail512.png",
+      "bytes": 803424,
+      "sha256": "a1b20a0635945d355a86ccfda5c84f10d792c207c0cf00bf2daa4a99bc2517c5"
+    },
+    {
+      "id": "hard_clay_ground_vbwpeabo",
+      "filename": "hard_clay_ground_vbwpeabo_detail512.png",
+      "bytes": 593621,
+      "sha256": "d50f992f210c89bae4dfda233daed6e4df9c79c84bcc1b17e726b367190fc7fb"
+    },
+    {
+      "id": "icelandic_sand_tbklac1n",
+      "filename": "icelandic_sand_tbklac1n_detail512.png",
+      "bytes": 679513,
+      "sha256": "9eaf44af84f388e84cc383f021db56c8bcbcf8b6c6afaf92e8c4ba82f566a645"
+    },
+    {
+      "id": "rocky_ground_vl0hccalw",
+      "filename": "rocky_ground_vl0hccalw_detail512.png",
+      "bytes": 808172,
+      "sha256": "4a666e6a9c1d24ac4e2fd74589b161b6f774a6347782f9b8295dafd739e73e0f"
+    },
+    {
+      "id": "desert_gravel_vemrbg3",
+      "filename": "desert_gravel_vemrbg3_detail512.png",
+      "bytes": 818174,
+      "sha256": "a761df28c0db9999772ae5c02da3cf61cc3d58881a94d60413932e6cde920df5"
+    },
+    {
+      "id": "desert_dry_mud_ydsiebz",
+      "filename": "desert_dry_mud_ydsiebz_detail512.png",
+      "bytes": 816849,
+      "sha256": "d6d5da6033cf57aa432c42b71fd32c4bda4e63d62ce69051bb32c26cddc24d14"
+    },
+    {
+      "id": "ice_cliff_ud4lfh2r",
+      "filename": "ice_cliff_ud4lfh2r_detail512.png",
+      "bytes": 708361,
+      "sha256": "17ad6d768b502ea7df3a15ba8d70ddcb2635c99766f281cca3b028cb67f6b843"
+    },
+    {
+      "id": "icelandic_glacier_shlqci3a",
+      "filename": "icelandic_glacier_shlqci3a_detail512.png",
+      "bytes": 898399,
+      "sha256": "1217e90c4a18bbd51250ccd08b6ac40bdb2e1b871169ff7e8e78771fbd57a12e"
+    },
+    {
+      "id": "sleet_gravel_tb5oaf2s",
+      "filename": "sleet_gravel_tb5oaf2s_detail512.png",
+      "bytes": 858630,
+      "sha256": "b7069bc8e321f8dff469a114427df0382ca5b09f490c18db2b430f121fab7e79"
+    },
+    {
+      "id": "windswept_snowy_stones_tdloaf1r",
+      "filename": "windswept_snowy_stones_tdloaf1r_detail512.png",
+      "bytes": 630574,
+      "sha256": "6dd53f2b1d1d5a8f038b19de267142e90acc31deff05c0aff2e16c9a3f6158fe"
+    },
+    {
+      "id": "volcanic_rough07_yidmbc2ga",
+      "filename": "volcanic_rough07_yidmbc2ga_detail512.png",
+      "bytes": 844165,
+      "sha256": "72bc7ef1df9083437c6514bee2567e3a25a900fa5eb8c3837b0608fc1e6bc428"
+    },
+    {
+      "id": "volcanic_rough11_yidmbazga",
+      "filename": "volcanic_rough11_yidmbazga_detail512.png",
+      "bytes": 854125,
+      "sha256": "0e3fc80f0b48ccb3b0689fd08593240c8ba06c33538c610eae927fce890e64c6"
+    },
+    {
+      "id": "volcanic_yh5pdjega",
+      "filename": "volcanic_yh5pdjega_detail512.png",
+      "bytes": 768267,
+      "sha256": "3f132ae42dacd60c064783682cc10d15d4873cf32273e8641350c963053df96d"
+    },
+    {
+      "id": "icelandic_black_gravel_tcflbekn",
+      "filename": "icelandic_black_gravel_tcflbekn_detail512.png",
+      "bytes": 884466,
+      "sha256": "114db83e6cb3ee302f0e2eb96781af2b653b4ca93c50eee4a5e4d69a14f2e607"
+    },
+    {
+      "id": "icelandic_fine_lava_sand_smtrcjdp",
+      "filename": "icelandic_fine_lava_sand_smtrcjdp_detail512.png",
+      "bytes": 833677,
+      "sha256": "5bd558b3e68b1c18647cf763627a47bf842483556e30ad45d456fe906ff93361"
+    },
+    {
+      "id": "icelandic_lava_flow_rock_tbhoebfp",
+      "filename": "icelandic_lava_flow_rock_tbhoebfp_detail512.png",
+      "bytes": 846006,
+      "sha256": "39efaba70c66606fde2f2f2dac8621ef9d84812df514d2204acf0262ec6b1dd4"
+    },
+    {
+      "id": "rippled_lava_rock_vlzheg0n",
+      "filename": "rippled_lava_rock_vlzheg0n_detail512.png",
+      "bytes": 824931,
+      "sha256": "c06ee38a22199cc662463552d16f1cc58ae3d232bbe19a3f598344454ccc65d8"
+    },
+    {
+      "id": "desert_outback_rocky06_xiqgafr",
+      "filename": "desert_outback_rocky06_xiqgafr_detail512.png",
+      "bytes": 835607,
+      "sha256": "a67868e5812f07da476c69a329b32d82acaef6288296380d83d6e3a5c58bba84"
+    },
+    {
+      "id": "sulphur_rock_vmijee1g",
+      "filename": "sulphur_rock_vmijee1g_detail512.png",
+      "bytes": 805576,
+      "sha256": "9289d04b1a693b6aed204296c63ab2fdddc12a443fe65ee3835c4084cbfba7fb"
+    },
+    {
+      "id": "frozen_lake_tcbkdcfr",
+      "filename": "frozen_lake_tcbkdcfr_detail512.png",
+      "bytes": 633522,
+      "sha256": "12731529d850ad0d1e03d96a2288b26f22bd4b4bb9b6e177a12278740da8ff96"
+    }
+  ],
+  "status": "Incorporated approved processed Orbitographer terrestrial detail tiles"
+}

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="512" viewBox="0 0 1024 512">
+<defs>
+<linearGradient id="surface" x2="0" y2="1"><stop stop-color="#76675c"/><stop offset=".28" stop-color="#b0a193"/><stop offset=".57" stop-color="#8d7b6a"/><stop offset="1" stop-color="#594d49"/></linearGradient>
+<filter id="grain" x="0" y="0" width="100%" height="100%"><feTurbulence baseFrequency=".026 .075" seed="14" numOctaves="4" type="fractalNoise"/><feColorMatrix type="saturate" values=".1"/><feComponentTransfer><feFuncA type="linear" slope=".20"/></feComponentTransfer></filter>
+<radialGradient id="crater"><stop offset="0" stop-color="#645a50"/><stop offset=".7" stop-color="#716559"/><stop offset=".84" stop-color="#d4c1a5"/><stop offset="1" stop-color="#857568"/></radialGradient>
+</defs>
+<rect width="1024" height="512" fill="url(#surface)"/>
+<g fill="#574e45" opacity=".35"><path d="M0 117Q180 25 292 88T570 109T871 38L1024 85V212Q828 245 679 182T320 210T0 175Z"/><path d="M0 379Q159 316 309 380T608 367T1024 409V512H0Z"/></g>
+<g fill="#c0a88f" opacity=".28"><path d="M20 230L126 190 242 202 332 260 404 278 498 253 582 303 492 347 300 322 174 276Z"/><path d="M729 107L810 123 871 163 979 159 1024 185V265L928 245 795 193Z"/></g>
+<g fill="url(#crater)" opacity=".7"><circle cx="157" cy="122" r="29"/><circle cx="317" cy="380" r="17"/><circle cx="496" cy="104" r="38"/><circle cx="772" cy="329" r="26"/><circle cx="952" cy="134" r="34"/><circle cx="647" cy="242" r="14"/><circle cx="73" cy="423" r="22"/><circle cx="903" cy="427" r="11"/></g>
+<rect width="1024" height="512" filter="url(#grain)" opacity=".46"/>
+</svg>

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="512" viewBox="0 0 1024 512">
+<defs><linearGradient id="sea" x2="0" y2="1"><stop stop-color="#07507b"/><stop offset=".27" stop-color="#2790b6"/><stop offset=".51" stop-color="#116b99"/><stop offset=".79" stop-color="#1a8eaa"/><stop offset="1" stop-color="#083c68"/></linearGradient>
+<filter id="noise"><feTurbulence baseFrequency=".016 .05" numOctaves="4" type="fractalNoise" seed="4"/><feColorMatrix type="saturate" values=".12"/><feComponentTransfer><feFuncA type="linear" slope=".15"/></feComponentTransfer></filter></defs>
+<rect width="1024" height="512" fill="url(#sea)"/>
+<g fill="#6bc4c9" opacity=".2"><path d="M0 154Q184 108 356 169T738 146T1024 181V245Q819 189 620 240T224 224T0 223Z"/><path d="M0 340Q167 299 356 359T705 323T1024 355V415Q870 380 651 416T279 389T0 395Z"/></g>
+<g stroke="#e2f1f1" stroke-linecap="round" fill="none" opacity=".65"><path stroke-width="23" d="M0 92Q162 34 345 90T701 95T1024 70"/><path stroke-width="15" d="M0 273Q167 229 327 279T638 273T1024 264"/><path stroke-width="27" d="M0 458Q207 423 427 460T862 452T1024 459"/></g>
+<rect width="1024" height="512" filter="url(#noise)" opacity=".53"/>
+</svg>

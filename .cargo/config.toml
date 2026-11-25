@@ -1,0 +1,3 @@
+# Deterministic Windows MSVC executable linking.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "link-arg=/Brepro"]
