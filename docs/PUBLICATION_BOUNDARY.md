@@ -1,6 +1,6 @@
 # Public-source publication boundary
 
-**Status (2026-11-24): public source under review.** The repository remains private. The independently curated, buildable application source is committed on branch `feat/m7-public-beta-source` and proposed in [draft PR #2](https://github.com/Puppies-On-Acid/orbitographer/pull/2), but is **not merged into `main`**. A repository visibility change is not authorized by these preparations.
+**Status (2026-11-24): curated GPLv3 source validated; public release not authorized.** The independent, buildable application source was prepared through [PR #2](https://github.com/Puppies-On-Acid/orbitographer/pull/2) and its complete source tree verified on Windows. The repository remains private. Neither the source import nor any repository-policy merge authorizes public visibility, a signed installer or release.
 
 ## Core rule
 
@@ -19,7 +19,7 @@ The public source must be reproducibly buildable **without private owner credent
 
 ## Publication checklist
 
-Before approving the application-source PR or changing repository visibility:
+First source-import evidence and remaining publication gates:
 
 - [x] Owner selected `GPL-3.0-only` for Orbitographer-owned public code. The full `LICENSE` text, credits and third-party notices are included in draft source PR #2 and were audited in its byte-identical Windows staging tree and Beta installer.
 - [x] The actual 425-file source tree was curated using a pinned file allowlist and private-material checks. Git tree `96b9ed18555fbb67eeb63b4b6dbac0690f8f38f1` matches the audited source checkout exactly.

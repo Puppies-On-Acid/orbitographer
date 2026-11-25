@@ -2,7 +2,7 @@
 
 Thank you for your interest in a scientifically grounded *Elite Dangerous* exploration orrery.
 
-> **Not accepting external code yet.** Orbitographer-owned application code uses GNU GPLv3 only (`GPL-3.0-only`). The curated application-source import is under review in [PR #2](https://github.com/Puppies-On-Acid/orbitographer/pull/2). This repository remains private; the workflow below applies when maintainers explicitly open it for contributions.
+> **Not accepting external code yet.** Original Orbitographer application code uses GNU GPLv3 only (`GPL-3.0-only`), with third-party resources under their own terms. This repository remains private during public-beta preparation; the workflow below applies when maintainers explicitly open it for contributions.
 
 ## How to contribute
 
@@ -26,7 +26,7 @@ Do not attempt to access or build against private maintainer repositories. Commu
 
 ## Local checks
 
-The first curated application-source commit is on the separate PR #2 branch, not yet on `main`. Once the reviewed source is merged, follow the toolchain/setup requirements in the root README (Node.js 24.21.0, npm 11.19.0, Rust 1.98.1 with Windows MSVC, Visual Studio C++ Build Tools and WebView2), then run in a Windows PowerShell checkout:
+For the GPLv3 application-source checkout, follow the toolchain/setup requirements in the root [README](README.md) (Node.js 24.21.0, npm 11.19.0, Rust 1.98.1 with Windows MSVC, Visual Studio C++ Build Tools and WebView2), then run in a Windows PowerShell checkout:
 
 ```powershell
 npm.cmd ci --no-audit --no-fund
@@ -38,7 +38,7 @@ npm.cmd run audit:licenses
 
 ## Licensing and authorship
 
-Orbitographer-owned application code uses **GNU GPL version 3 only** (`GPL-3.0-only`). The complete GPLv3 text is already present as `LICENSE` in [the curated source PR #2](https://github.com/Puppies-On-Acid/orbitographer/pull/2), pending merge. Do not submit external code until that source PR is reviewed, the repository is opened for contributions, and the contributor terms are announced. Contributions must be the submitter's own work or legitimately reusable under compatible terms; disclose external references, third-party material and relevant licences in the PR. Separately licensed third-party textures, catalogues and trademarks are not relicensed by GPLv3.
+Orbitographer-owned application code uses **GNU GPL version 3 only** (`GPL-3.0-only`). The complete GPLv3 text is in [LICENSE](LICENSE). Do not submit external code until that source PR is reviewed, the repository is opened for contributions, and the contributor terms are announced. Contributions must be the submitter's own work or legitimately reusable under compatible terms; disclose external references, third-party material and relevant licences in the PR. Separately licensed third-party textures, catalogues and trademarks are not relicensed by GPLv3.
 
 A project-wide CLA, DCO, or sign-off rule has **not** been established. Do not assume one is required.
 
