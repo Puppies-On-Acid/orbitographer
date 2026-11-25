@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="256" viewBox="0 0 512 256">
+<!-- Orbitographer original v0.5.6 Low-quality black hole (schematic dark sphere; no disk is implied). Equirectangular, filter-free; tinted per class at runtime. -->
+<defs><linearGradient id="b" x2="0" y2="1"><stop stop-color="#030305"/><stop offset=".46" stop-color="#08080c"/><stop offset=".5" stop-color="#1a1a24"/><stop offset=".54" stop-color="#08080c"/><stop offset="1" stop-color="#030305"/></linearGradient></defs>
+<rect width="512" height="256" fill="url(#b)"/>
+</svg>

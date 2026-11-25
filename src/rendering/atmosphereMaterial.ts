@@ -1,0 +1,159 @@
+import * as THREE from 'three';
+import type { AtmosphereOptics } from '../domain/atmosphereOptics.ts';
+import type { DisplayLightSet } from './lightingDisplay.ts';
+import { PHYSICAL_LIGHT_PROGRAM, createPhysicalLightUniforms, patchPhysicalLightShader, writePhysicalLights } from './physicalLightMaterial.ts';
+import {
+  ATMOSPHERE_FRAGMENT_LIBRARY, ATMOSPHERE_LIGHT_DECLARATIONS, ATMOSPHERE_PROGRAM, ATMOSPHERE_SURFACE_POINT,
+  ATMOSPHERE_VERTEX_BODY, ATMOSPHERE_VERTEX_DECLARATIONS, CLOUD_FORWARD_G, CLOUD_FORWARD_SCATTER,
+  PHYSICAL_LIGHT_COLOR_LINE, createAtmosphereUniforms
+} from './atmosphereShader.ts';
+import { ATMOSPHERE_TONE_MAPPING } from './atmosphereToneMap.ts';
+import { RING_SHADOW_PROGRAM, patchRingShadow } from './ringShadow.ts';
+import type { RingShadowSource } from './ringShadow.ts';
+
+/** Writer signature shared with the Priority 3.5 physical-light bridge. */
+export type LightWriter = (set: DisplayLightSet | null, rotation?: THREE.Quaternion | null, extraFloor?: number) => void;
+
+const PHYSICAL_DECLARATION_END = 'uniform vec3 physicalLightFloor;';
+
+function replaceOnce(source: string, search: string, replacement: string, label: string): string {
+  const index = source.indexOf(search);
+  if (index < 0) throw new Error('Atmosphere shader hook not found: ' + label);
+  return source.slice(0, index) + replacement + source.slice(index + search.length);
+}
+
+function patchVertex(shader: THREE.WebGLProgramParametersWithUniforms, extraDeclarations = '', extraBody = '') {
+  shader.vertexShader = replaceOnce(shader.vertexShader, '#include <common>', '#include <common>' + ATMOSPHERE_VERTEX_DECLARATIONS + extraDeclarations, 'vertex common');
+  shader.vertexShader = replaceOnce(shader.vertexShader, '#include <project_vertex>', '#include <project_vertex>' + ATMOSPHERE_VERTEX_BODY + extraBody, 'project_vertex');
+}
+
+/**
+ * Physical multi-star lighting PLUS the shared atmosphere for a surface or
+ * cloud-deck MeshStandardMaterial:
+ *  - each star's direct irradiance is multiplied by its own atmospheric
+ *    transmittance to that surface point (reddening, soft terminator, sky
+ *    shadowing), keeping its own direction and colour, and the light
+ *    scattered out of that beam reaches the surface as diffuse skylight
+ *    (two-stream; added as diffuse irradiance like the display floor);
+ *  - the shaded result is then seen through the atmosphere (aerial
+ *    perspective: view transmittance + in-scattered starlight).
+ * The Priority 3.5 patch is applied first and is otherwise unchanged; the
+ * display-only night floor is attenuated only by the view path.
+ *
+ * `layer` = radius of this mesh's geometry in planet radii (1 for the
+ * surface, the deck radius for clouds). Clouds additionally get a restrained
+ * forward-scattering (silver-lining) term for thin, backlit cloud. Near-white
+ * highlights keep their hue (atmosphereToneMap.ts; mid-tones = standard ACES).
+ */
+export function configureAtmosphericLighting(material: THREE.MeshStandardMaterial, optics: AtmosphereOptics,
+  kind: 'surface' | 'cloud', layer = 1, ringShadow: RingShadowSource | null = null): LightWriter {
+  const lights = createPhysicalLightUniforms();
+  lights.eclipseLayer.value = layer;
+  const atmosphere = createAtmosphereUniforms(optics, layer);
+  material.onBeforeCompile = shader => {
+    patchPhysicalLightShader(shader, lights, 'standard');
+    Object.assign(shader.uniforms, atmosphere);
+    patchVertex(shader);
+    let fragment = replaceOnce(shader.fragmentShader, PHYSICAL_DECLARATION_END,
+      PHYSICAL_DECLARATION_END + ATMOSPHERE_FRAGMENT_LIBRARY + ATMOSPHERE_SURFACE_POINT, 'physical declarations');
+    fragment = replaceOnce(fragment, PHYSICAL_LIGHT_COLOR_LINE,
+      'directLight.color = physicalLightColor[ i ] * eclipseVis[ i ] * atmoSun( atmoSurfacePoint(), directLight.direction );\n' +
+      '  irradiance += physicalLightColor[ i ] * eclipseVis[ i ] * atmoSkylight( atmoSurfacePoint(), directLight.direction );', 'light colour');
+    const forward = kind !== 'cloud' ? '' : `
+      {
+        vec3 atmoNormal = atmoPoint / atmoLayer, atmoForward = vec3( 0.0 );
+        float g = ${CLOUD_FORWARD_G}, g2 = g * g;
+        for ( int i = 0; i < PHYSICAL_LIGHT_MAX; i ++ ) {
+          if ( i >= physicalLightCount ) break;
+          vec3 L = atmoLightDirection( i );
+          float hg = 0.0795775 * ( 1.0 - g2 ) / pow( max( 1e-6, 1.0 + g2 - 2.0 * g * dot( atmoRd, L ) ), 1.5 );
+          atmoForward += physicalLightColor[ i ] * eclipseVis[ i ] * atmoSun( atmoPoint, L ) * hg * smoothstep( -0.05, 0.2, dot( atmoNormal, L ) );
+        }
+        outgoingLight += atmoForward * ${CLOUD_FORWARD_SCATTER} * diffuseColor.rgb * ( 1.0 - diffuseColor.a );
+      }`;
+    fragment = replaceOnce(fragment, '#include <opaque_fragment>', `
+      {
+        vec3 atmoView = -vViewPosition;
+        vec3 atmoRd = normalize( atmoView );
+        vec3 atmoPoint = atmoSurfacePoint();
+        ${forward}
+        vec3 atmoT;
+        vec3 atmoS = atmoAerial( atmoPoint, -atmoRd, length( atmoView ) / vAtmoScale, atmoT );
+        outgoingLight = outgoingLight * atmoT + atmoS;
+      }
+      #include <opaque_fragment>`, 'opaque_fragment');
+    fragment = replaceOnce(fragment, '#include <tonemapping_fragment>', ATMOSPHERE_TONE_MAPPING, 'tonemapping_fragment');
+    shader.fragmentShader = fragment;
+    // M3 Priority 6: this body's rings attenuate each star's beam, its
+    // skylight and (clouds) forward scattering. Not the view-path in-scatter.
+    if (ringShadow) patchRingShadow(shader, ringShadow, layer);
+  };
+  material.customProgramCacheKey = () => PHYSICAL_LIGHT_PROGRAM + ':standard:' + ATMOSPHERE_PROGRAM + ':' + kind + (ringShadow ? ':' + RING_SHADOW_PROGRAM : '');
+  return (set, rotation = null, extraFloor = 0) => writePhysicalLights(lights, set, rotation, extraFloor);
+}
+
+export interface AtmosphereShell {
+  mesh: THREE.Mesh;
+  updateLights: LightWriter;
+  dispose(): void;
+}
+
+/**
+ * The limb / sky shell: a BACK-FACE sphere at the atmosphere top, child of
+ * the planet surface mesh (so it follows spin, REAL/EXAG radius and position
+ * exactly, with no screen-space minimum size: a sub-pixel REAL-size planet
+ * gets a sub-pixel atmosphere, never a halo). Back faces guarantee coverage
+ * from outside and inside the atmosphere; where the opaque planet is in
+ * front, depth testing rejects the shell and the surface shader's aerial
+ * perspective takes over, so the rim is drawn exactly once.
+ * Output is premultiplied: in-scattered light plus background x mean
+ * transmittance (bodies behind the limb are dimmed, not overwritten).
+ */
+export function createAtmosphereShell(optics: AtmosphereOptics): AtmosphereShell {
+  const outer = 1 + optics.topAltitude;
+  const geometry = new THREE.SphereGeometry(1, 96, 64);
+  const material = new THREE.MeshBasicMaterial({
+    color: 0xffffff, side: THREE.BackSide, transparent: true, depthWrite: false, depthTest: true,
+    blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+    blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor, dithering: true
+  });
+  const lights = createPhysicalLightUniforms();
+  const atmosphere = createAtmosphereUniforms(optics, outer);
+  material.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, lights, atmosphere);
+    patchVertex(shader, '\nvarying vec3 vAtmoView;', '\nvAtmoView = mvPosition.xyz;');
+    let fragment = replaceOnce(shader.fragmentShader, '#include <common>',
+      '#include <common>' + ATMOSPHERE_LIGHT_DECLARATIONS + ATMOSPHERE_FRAGMENT_LIBRARY + '\nvarying vec3 vAtmoView;', 'fragment common');
+    fragment = replaceOnce(fragment, '#include <opaque_fragment>', `
+      {
+        vec3 atmoT;
+        vec3 atmoQ = ( vAtmoView - vAtmoCenter ) / vAtmoScale;
+        // ORR-089: eclipse factors at the limb ray's closest approach to the
+        // planet centre (on the surface when the ray hits it).
+        vec3 atmoRay = normalize( vAtmoView );
+        vec3 atmoNear = atmoQ - atmoRay * dot( atmoQ, atmoRay );
+        eclipseEvaluate( length( atmoNear ) < 1.0 ? normalize( atmoNear + 1e-6 * atmoRay ) : atmoNear );
+        outgoingLight = atmoSky( atmoQ, atmoRay, length( vAtmoView ) / vAtmoScale, atmoT );
+        diffuseColor.a = clamp( 1.0 - ( atmoT.r + atmoT.g + atmoT.b ) / 3.0, 0.0, 1.0 );
+      }
+      #include <opaque_fragment>`, 'opaque_fragment');
+    fragment = replaceOnce(fragment, '#include <tonemapping_fragment>', ATMOSPHERE_TONE_MAPPING, 'tonemapping_fragment');
+    shader.fragmentShader = fragment;
+  };
+  material.customProgramCacheKey = () => ATMOSPHERE_PROGRAM + ':shell';
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.scale.setScalar(outer);
+  // After the opaque surface (0) and the cloud deck (1).
+  mesh.renderOrder = 2;
+  mesh.raycast = () => {};
+  mesh.userData.atmosphereShell = true;
+  return {
+    mesh,
+    updateLights: (set, rotation = null, extraFloor = 0) => writePhysicalLights(lights, set, rotation, extraFloor),
+    dispose() {
+      mesh.removeFromParent();
+      geometry.dispose();
+      material.dispose();
+    }
+  };
+}

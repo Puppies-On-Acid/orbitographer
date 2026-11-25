@@ -1,0 +1,5 @@
+# Rust formatting for Orbitographer (cargo fmt). Width and heuristics chosen
+# to stay close to the existing compact style and keep the one-time
+# formatting commit small; see .git-blame-ignore-revs.
+max_width = 120
+use_small_heuristics = "Max"

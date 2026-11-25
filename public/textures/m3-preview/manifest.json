@@ -1,0 +1,169 @@
+{
+  "schema": 1,
+  "catalog": "m3-quixel-terrestrial-2k-v01",
+  "installedProfiles": [
+    "hmc_charcoal_quixel_v01",
+    "hmc_copper_quixel_v01",
+    "hmc_slate_quixel_v01",
+    "hmc_ivory_quixel_v01",
+    "rocky_regolith_quixel_v01",
+    "rocky_ochre_quixel_v01",
+    "icy_pale_quixel_v03",
+    "icy_dirty_quixel_v01",
+    "rocky_ice_fractured_quixel_v01",
+    "metal_rich_basalt_quixel_v01"
+  ],
+  "files": [
+    {
+      "filename": "hmc_charcoal_quixel_v01_2k_albedo.png",
+      "bytes": 3386495,
+      "sha256": "121511925c2baea8a09d0712af24c1df82b591c1f7f1126701779be2d0748354"
+    },
+    {
+      "filename": "hmc_charcoal_quixel_v01_2k_normal.png",
+      "bytes": 2302621,
+      "sha256": "4484f92d24199d41a48a574ac11f133945f9eceb67290913bb6ed28bb8751e15"
+    },
+    {
+      "filename": "hmc_charcoal_quixel_v01_2k_roughness.png",
+      "bytes": 1017058,
+      "sha256": "34b1ad4c6d632f71797b65c0c4fcb6ba07075e8edb505ea94c222edb456d858b"
+    },
+    {
+      "filename": "hmc_copper_quixel_v01_2k_albedo.png",
+      "bytes": 3303779,
+      "sha256": "0ac9ca893c949ac8085cf91b1214d19ce7ab001591fc3181c97ebf29f417371b"
+    },
+    {
+      "filename": "hmc_copper_quixel_v01_2k_normal.png",
+      "bytes": 2469316,
+      "sha256": "de571a3e780a1cc6d37c48bf076bb553029ff1ee1f70750605858be57ea29a29"
+    },
+    {
+      "filename": "hmc_copper_quixel_v01_2k_roughness.png",
+      "bytes": 930810,
+      "sha256": "b033f32ab3bf8fc42e18fb6636ac29d346fd085a35e516774b5b8acc0861db0e"
+    },
+    {
+      "filename": "hmc_slate_quixel_v01_2k_albedo.png",
+      "bytes": 3357225,
+      "sha256": "31d377c6114d07341dfe7723c5ae23b1d24b92cfe5c7784e99eb6291c0a35f1a"
+    },
+    {
+      "filename": "hmc_slate_quixel_v01_2k_normal.png",
+      "bytes": 2151680,
+      "sha256": "837746398df2867021373957a5ac415bbb8702582ed33d18b9f6ba339eb76e8e"
+    },
+    {
+      "filename": "hmc_slate_quixel_v01_2k_roughness.png",
+      "bytes": 1081146,
+      "sha256": "25219db2de224a84c579fb6b844515a9ccb2fb4eb43a4dfbbe4fdce51b15c8a2"
+    },
+    {
+      "filename": "hmc_ivory_quixel_v01_2k_albedo.png",
+      "bytes": 3206031,
+      "sha256": "bbc5dbaa21860a003f85d40161d41dd70342cfe58504153a7d2ad0b639e145b3"
+    },
+    {
+      "filename": "hmc_ivory_quixel_v01_2k_normal.png",
+      "bytes": 2010403,
+      "sha256": "9ab2e68fee5fbe8ceea26467a98f5caeedabb44ae6b2759ce1784d1c9909262f"
+    },
+    {
+      "filename": "hmc_ivory_quixel_v01_2k_roughness.png",
+      "bytes": 1053277,
+      "sha256": "383f23756dfa43f456d583aeabbc56b620915f518bc61c921d75b5af17ec6a41"
+    },
+    {
+      "filename": "rocky_regolith_quixel_v01_2k_albedo.png",
+      "bytes": 3677783,
+      "sha256": "a6079a96010109fd79312d71666c5b8bc775c4511f8fb8c20b3e75b243d4fe03"
+    },
+    {
+      "filename": "rocky_regolith_quixel_v01_2k_normal.png",
+      "bytes": 2568751,
+      "sha256": "6e907db197530ceb928bebea781351fe336e3aa7b4428cab591de0384f980cf3"
+    },
+    {
+      "filename": "rocky_regolith_quixel_v01_2k_roughness.png",
+      "bytes": 1078974,
+      "sha256": "a46f82bd85abaca7bf25d9444e048f7402f35b4f9ff89163d5e52e2357b0efb4"
+    },
+    {
+      "filename": "rocky_ochre_quixel_v01_2k_albedo.png",
+      "bytes": 3132894,
+      "sha256": "b1ec734759240ba42932efa524ee308ab400e830b35435470eaec0ffd2b7b918"
+    },
+    {
+      "filename": "rocky_ochre_quixel_v01_2k_normal.png",
+      "bytes": 2839720,
+      "sha256": "a1d4a5057d2079a0bc3adf1975f4a16a1822ae3e205a6a15254944f44c3ac498"
+    },
+    {
+      "filename": "rocky_ochre_quixel_v01_2k_roughness.png",
+      "bytes": 845504,
+      "sha256": "e6bd1c0c2a9a9d3fdb6fa1197462dae248b74b6da1250681ac8077d68bf76778"
+    },
+    {
+      "filename": "icy_pale_quixel_v03_2k_albedo.png",
+      "bytes": 4687355,
+      "sha256": "9fa750bb1161440cea671aa8b4464c70102b72a855c61dd0fad7aaa55d5f38b0"
+    },
+    {
+      "filename": "icy_pale_quixel_v03_2k_normal.png",
+      "bytes": 1738353,
+      "sha256": "f7f50a8a17d3e0e7f13e4f2c562c888b70c8d29f976a07a41128672e2ec7a405"
+    },
+    {
+      "filename": "icy_pale_quixel_v03_2k_roughness.png",
+      "bytes": 1793145,
+      "sha256": "bc0d3d53da13abb2fcfbfabc06af4694a0a476d774df771394d186059fef24e0"
+    },
+    {
+      "filename": "icy_dirty_quixel_v01_2k_albedo.png",
+      "bytes": 3714460,
+      "sha256": "a5fb6d4dc6d68b71d5396a1e5a128e37af1110c20ef33950719f2f45ef061a35"
+    },
+    {
+      "filename": "icy_dirty_quixel_v01_2k_normal.png",
+      "bytes": 2213842,
+      "sha256": "27eb818f97a0937831b35407da5df7a7af92f21f7d1a97cb37376da7214f021a"
+    },
+    {
+      "filename": "icy_dirty_quixel_v01_2k_roughness.png",
+      "bytes": 1366452,
+      "sha256": "ad3f182853e8954646c333d6723d0b088f28d5226072cb8e45a511872bee8bea"
+    },
+    {
+      "filename": "rocky_ice_fractured_quixel_v01_2k_albedo.png",
+      "bytes": 3943120,
+      "sha256": "6e986efaa125e91469d1c13c18235ccc97b7389441215b0fc1461e771addae8a"
+    },
+    {
+      "filename": "rocky_ice_fractured_quixel_v01_2k_normal.png",
+      "bytes": 2249392,
+      "sha256": "9845e06f5d98226df6069bb53028b07d9975ff68d37fb9273619255ee7fc3999"
+    },
+    {
+      "filename": "rocky_ice_fractured_quixel_v01_2k_roughness.png",
+      "bytes": 1574714,
+      "sha256": "36394009d574266ce6974c3f4b2850a4d14e7bbf6133ecf080a5707c192549e2"
+    },
+    {
+      "filename": "metal_rich_basalt_quixel_v01_2k_albedo.png",
+      "bytes": 3383324,
+      "sha256": "34cbf82aceddea2d494208badc57f54f8bfc85fb6d4c359f361a1358eaa62461"
+    },
+    {
+      "filename": "metal_rich_basalt_quixel_v01_2k_normal.png",
+      "bytes": 2551927,
+      "sha256": "7595bd1684264481c72ad97f381672cb22e9e2c4ec6e1d38fad925068da44d3d"
+    },
+    {
+      "filename": "metal_rich_basalt_quixel_v01_2k_roughness.png",
+      "bytes": 958930,
+      "sha256": "28fbddb55a6af71909df39e0c8f3451806c2081a98e077ac0e2db4ea85b9c549"
+    }
+  ],
+  "distribution": "Incorporated approved derived Orbitographer planetary resources for public beta; not a standalone texture pack"
+}

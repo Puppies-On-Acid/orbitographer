@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="512" viewBox="0 0 1024 512">
+<!-- Orbitographer original M3 cold/helium-rich giant study. Equirectangular surface map. -->
+<defs>
+  <linearGradient id="base" x1="0" y1="0" x2="0" y2="1">
+    <stop stop-color="#b3bdca"/>
+    <stop offset=".08" stop-color="#869aaa"/>
+    <stop offset=".16" stop-color="#d3c4b8"/>
+    <stop offset=".24" stop-color="#7e94b6"/>
+    <stop offset=".34" stop-color="#bed4d8"/>
+    <stop offset=".41" stop-color="#a8a1b4"/>
+    <stop offset=".5" stop-color="#d1d5d4"/>
+    <stop offset=".58" stop-color="#6b8fa5"/>
+    <stop offset=".68" stop-color="#bbccd4"/>
+    <stop offset=".78" stop-color="#9aabb3"/>
+    <stop offset=".9" stop-color="#dae0d9"/>
+    <stop offset="1" stop-color="#8a9ea5"/>
+  </linearGradient>
+  <filter id="drift" x="-5%" y="-10%" width="110%" height="120%">
+    <feTurbulence baseFrequency=".009 .051" numOctaves="3" seed="31" type="fractalNoise" result="noise"/>
+    <feDisplacementMap in="SourceGraphic" in2="noise" scale="12" xChannelSelector="R" yChannelSelector="B"/>
+  </filter>
+  <filter id="soft"><feGaussianBlur stdDeviation="5"/></filter>
+</defs>
+<rect width="1024" height="512" fill="#90a8b5"/>
+<g filter="url(#drift)">
+  <rect width="1024" height="512" fill="url(#base)"/>
+  <g fill="#e8e0d4" opacity=".55">
+    <path d="M0 94Q160 79 310 95T620 89T1024 99V109Q816 106 608 114T0 108Z"/>
+    <path d="M0 257Q175 243 390 260T756 249T1024 256V275Q758 268 530 277T0 269Z"/>
+    <path d="M0 419Q150 400 350 422T713 415T1024 426V441Q777 428 566 439T0 429Z"/>
+  </g>
+  <g fill="#455b88" opacity=".23">
+    <path d="M0 161Q195 149 425 161T790 159T1024 168V178Q745 165 496 179T0 172Z"/>
+    <path d="M0 340Q228 324 473 340T1024 336V365Q813 343 552 367T0 353Z"/>
+  </g>
+  <ellipse cx="645" cy="277" rx="91" ry="17" fill="#7486ac" opacity=".55" transform="rotate(8 645 277)" filter="url(#soft)"/>
+  <ellipse cx="645" cy="277" rx="61" ry="9" fill="#b9c2d0" opacity=".55" transform="rotate(8 645 277)"/>
+</g>
+</svg>

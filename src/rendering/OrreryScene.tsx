@@ -1,0 +1,2311 @@
+import { exaggeratedSpacingRadii } from '../domain/exaggeratedSpacing.ts';
+import { useEffect, useRef, useState } from 'react';
+import { useBrownDwarfView } from './brownDwarfView.ts';
+import { useYoungStarEnvironment } from './youngStarView.ts';
+import { useEvolvedStarEnvironment } from './evolvedStarView.ts';
+import { useCompactStarEffects } from './compactStarView.ts';
+import { useStellarInteractions } from './stellarInteractionView.ts';
+import { createInteractionOverlay } from './stellarInteractions.ts';
+import { screenSystemInteractions } from '../domain/binaryInteraction.ts';
+import { useTerrestrialLibrary } from './terrestrialView.ts';
+import { useRenderFeatures } from './renderFeatureView.ts';
+import { renderPlan } from '../domain/renderFeatures.ts';
+import { CRATER_MODEL_VERSION } from '../domain/craters.ts';
+import { trimTerrestrialCache } from './terrestrialTextureCache.ts';
+import { CLOUD_DECK_RADIUS, applyTerrestrialComposition, createTerrestrialShells, createTerrestrialTextures, needsTerrestrialBake } from './terrestrialMaterial.ts';
+import type { TerrestrialShells, TerrestrialTextures } from './terrestrialMaterial.ts';
+import { configureAtmosphericLighting, createAtmosphereShell } from './atmosphereMaterial.ts';
+import type { AtmosphereShell } from './atmosphereMaterial.ts';
+import type { TerrestrialRecipe } from '../domain/terrestrialRecipe.ts';
+import { SCENE_BACKGROUND } from './backgroundStars.ts';
+import { createBlackHoleLens } from './blackHoleLens.ts';
+import type { BlackHoleLens, LensSky } from './blackHoleLens.ts';
+import { createSceneSky } from './sceneSky.ts';
+import { nextRenderDue } from './renderPacing.ts';
+import type { SkyBakeLayer } from './galacticSky.ts';
+import { useSkyView, type SkyView } from './skyView.ts';
+import type { GalacticContext } from '../domain/galacticCoordinates.ts';
+import { ENVIRONMENT_MIN_PIXELS, fitEnvironmentInDisplay } from '../domain/youngStarEnvironment.ts';
+import { environmentOrbitLimits, environmentRoom, type EnvironmentOrbitLimits } from '../domain/environmentRoom.ts';
+import type { EnvironmentFit } from '../domain/youngStarEnvironment.ts';
+import * as THREE from 'three';
+import { createRenderDiagnostics } from './renderDiagnostics.ts';
+import { releaseWebGLRenderer, resetSceneDiagnostics } from './webglLifecycle.ts';
+import { uploadTexturesWithinBudget } from './uploadBudget.ts';
+import { prepareSceneAsync } from './scenePreparation.ts';
+import { observeRenderVisibility } from './renderVisibility.ts';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { classifyAppearance } from '../domain/appearance.ts';
+import { configureGasMaterial, createGasTexture, gasTextureKey } from './gasMaterial.ts';
+import { configureStellarMaterial, createStellarTexture, createStellarEffects } from './stellarMaterial.ts';
+import type { StellarMaterialUpdate } from './stellarMaterial.ts';
+import { ultracoolLighting, ultracoolSummary } from './ultracoolLighting.ts';
+import type { UltracoolFamily } from '../domain/ultracoolIllumination.ts';
+import { stellarTextureKey } from '../domain/stellarAppearance.ts';
+import { computeSystemIllumination } from '../domain/stellarRadiometry.ts';
+import { LIGHTING_DISPLAY, displayLightSet, orientDisplayLightSet, systemLightingExposure, withEclipses } from './lightingDisplay.ts';
+import { eclipseBodies, eclipseEvents } from '../domain/eclipses.ts';
+import { systemOrientation } from '../domain/systemOrientation.ts';
+import { dragRadians, orbitDrag, upSignFor } from '../domain/orbitNavigation.ts';
+import { usePlanetDisplayMode } from './planetDisplayView.ts';
+import { planetaryDisplay } from './planetVisibility.ts';
+import type { DisplayLightSet } from './lightingDisplay.ts';
+import { configurePhysicalLighting } from './physicalLightMaterial.ts';
+import { sceneSpinFrame, setSceneSpin, sceneRingQuaternion } from './bodySpin.ts';
+import { createRingSystem, ringShadowAtmosphere, starRingLights } from './ringMaterial.ts';
+import type { RingSystemView } from './ringMaterial.ts';
+import { ringModel } from '../domain/planetaryRings.ts';
+import type { RingModel } from '../domain/planetaryRings.ts';
+import { surfaceRecipe } from './materials.ts';
+import type { SurfaceViewMode } from './materials.ts';
+import { isMoonBody } from '../domain/bodyKnowledge.ts';
+import { beltNameForCluster, isAsteroidBeltCluster } from '../domain/orbitingBands.ts';
+import { beltClearance, beltDisplayMapping, beltSpriteRadius } from '../domain/asteroidBeltPlaceholder.ts';
+import { applySystemParticleBudget, beltParticles, beltSystemModel } from '../domain/asteroidBelts.ts';
+import type { ResolvedBelt } from '../domain/asteroidBelts.ts';
+import { createBeltBoundsGeometry, createBeltView } from './asteroidBeltView.ts';
+import type { BeltView } from './asteroidBeltView.ts';
+import { beltLightInputs } from './asteroidBeltShading.ts';
+import { beltPlaneForHost } from '../domain/beltOrientation.ts';
+import { offsetAtE } from '../domain/kepler.ts';
+import { buildSystemDisplayScaleContext, mapParentOffset, type SystemDisplayScaleContext } from '../domain/visualScaleV2.ts';
+import { advanceClock } from '../domain/clock.ts';
+import {
+  LAYOUT_EASE_MS, blendHierarchyPositions, blendPathVertices,
+  cameraFlightDuration, cameraFlightPose, hasNewPositionedBody,
+  motionEase, overviewCameraDistance, scaleContextChanged,
+  scanOverviewFlightDuration
+} from '../domain/layoutMotion.ts';
+import { orbitPathSegments } from '../domain/orbitPrecision.ts';
+import {
+  bodyRadiusInScene, displayOffset, metresPerLinearUnit, ringDisplayMapping,
+  type BodySizeMode, type DistanceMode
+} from '../domain/displayScale.ts';
+import { followAfterInspect, inspectCancelsFlight } from '../domain/bodySelection.ts';
+import type { CameraIntent } from '../domain/bodySelection.ts';
+import { isManualPanDrag, isRightPanHeld, isSceneBodyPick, labelActivation, nearestTinyBodyPick, panSpeedForCloseView } from '../domain/cameraInteraction.ts';
+import { layoutSceneLabels } from '../domain/sceneLabels.ts';
+import { sphereOccludesBody } from '../domain/sceneOcclusion.ts';
+import { chooseSceneDepthMode } from './depthPolicy.ts';
+import type { SceneLabelCandidate } from '../domain/sceneLabels.ts';
+import { positionsAt } from '../domain/hierarchy.ts';
+import { numberField } from '../domain/types.ts';
+import type { BodyNode, BodyTree, OrbitalGeometry, Vector3 } from '../domain/types.ts';
+
+/** Opacity gain for orbit paths crossed by a LOG/EXAG illustrative disk. */
+const ORBIT_CROSSING_LINE_GAIN = 1.75;
+const NO_SKY_LAYERS: readonly SkyBakeLayer[] = Object.freeze([]);
+type SceneProps = {
+  tree: BodyTree;
+  selectedId: number | null;
+  warp: number;
+  distanceMode: DistanceMode;
+  bodySizeMode: BodySizeMode;
+  showOrbitLines: boolean;
+  showBodyLabels: boolean;
+  surfaceMode: SurfaceViewMode;
+  precisionPair: { bodyAId: number; bodyBId: number } | null;
+  focusToken: number;
+  /** How a selection/focusToken change moves the camera (default 'focus'):
+   * 'inspect' selects without moving the camera and releases a follow of a
+   * different body in place. See src/domain/bodySelection.ts. */
+  cameraIntent?: CameraIntent;
+  resetTimeToken: number;
+  /** M5 Package E (ORR-086): each increment flies the camera to the
+   * whole-system overview (camera only: selection, clock and warp unchanged). */
+  fitSystemToken?: number;
+  seekRequest: { utcMs: number; revision: number } | null;
+  onSelect: (id: number) => void;
+  onTime: (utcMs: number) => void;
+  /** Orrery room for each enabled young-star environment (inspector notice). */
+  onEnvironmentFit?: (fits: Record<number, EnvironmentFit>) => void;
+  /**
+   * M3 P9 Phase B: validated Galactic location of the selected system (from
+   * journal StarPos only). Null/unknown selects the non-positional sky.
+   */
+  galacticContext?: GalacticContext | null;
+  /**
+   * M3 P9 Phase C: layers composited into the Galactic sky bake (and thus the
+   * lens cube). A change of any layer cache key rebuilds both; same keys never
+   * rebuild. Must belong to the CURRENT system.
+   */
+  skyLayers?: readonly SkyBakeLayer[];
+  /** SystemAddress the `skyLayers` belong to; they are never applied to another system's scene. */
+  skyLayersFor?: string;
+  /** DEV review only: false disables the Priority 5 atmosphere (in-build A/B cost and look). */
+  reviewAtmosphere?: boolean;
+  /** DEV review only: false draws no rings and no ring shadows (in-build A/B GPU cost). */
+  reviewRings?: boolean;
+  /** DEV review only: false draws no asteroid belts (in-build A/B GPU cost). */
+  reviewBelts?: boolean;
+  /** DEV review only: frame these bodies from a fixed elevation/azimuth
+   * (degrees, scene XY = reference orbital plane). Applied when `token` changes. */
+  reviewView?: { elevationDeg: number; azimuthDeg: number; fitIds: number[]; margin?: number; token: number;
+    /** M3 P6 A/B: frame from body radii only (as builds before rings were framed). */
+    bodyOnly?: boolean };
+};
+type SceneObject = {
+  group: THREE.Group;
+  body: THREE.Mesh;
+  selectedRing: THREE.Group;
+  sourceRadiusMetres: number | null;
+  isMoon: boolean;
+  siblingMoons: number;
+  /** M3 Priority 6: this host's ring system (at most one view per host). */
+  rings: RingSystemView[];
+  /** M3 Priority 8: this host's asteroid belts (one point draw each). */
+  belts: BeltView[];
+  glow?: THREE.Sprite;
+  /** Display body radius multiplier: black-hole shadow / journal radius. */
+  radiusFactor: number;
+};
+type OrbitLine = { line: THREE.LineLoop; parentId: number | null };
+
+/** Source-only projection snapshots can be nested if two scans arrive mid-ease. */
+type DisplayProjection = {
+  tree: BodyTree;
+  scale: SystemDisplayScaleContext;
+  metresPerUnit: number;
+  from?: DisplayProjection;
+  blend?: number;
+};
+type CameraFlight = {
+  // Null means a camera flight to the system-wide overview, not a body.
+  bodyId: number | null;
+  elapsedMs: number;
+  durationMs: number;
+  fromPosition: THREE.Vector3;
+  fromTarget: THREE.Vector3;
+  direction: THREE.Vector3;
+  standoff: number;
+};
+type SceneContinuity = {
+  address: string;
+  mode: DistanceMode;
+  projection: DisplayProjection;
+  cameraPosition: THREE.Vector3;
+  cameraTarget: THREE.Vector3;
+  near: number;
+  far: number;
+  minDistance: number;
+  maxDistance: number;
+  trackedId: number | null;
+  cameraFlight: CameraFlight | null;
+  /** M5: turntable sign (camera up = sign * system pole), kept across live-Scan rebuilds. */
+  cameraUpSign: 1 | -1;
+};
+type OrbitMorph = { from: Float32Array; to: Float32Array };
+
+/** Evaluate the same UTC through a previously visible, possibly interrupted blend. */
+function projectedPositions(projection: DisplayProjection, utcMs: number): Map<number, Vector3 | null> {
+  const result = positionsAt(projection.tree, utcMs, 'logarithmic',
+    projection.metresPerUnit, projection.scale);
+  if (!projection.from) return result;
+  const old = projectedPositions(projection.from, utcMs);
+  return blendHierarchyPositions(projection.tree, old, result, projection.blend ?? 1);
+}
+
+/** Orbit-line samples are local to their parent, just like the Kepler body offsets. */
+function projectedOrbitVertices(
+  projection: DisplayProjection, id: number, steps: number
+): Float32Array | null {
+  const node = projection.tree.nodes.get(id);
+  if (!node?.orbit.geometry) return null;
+  const geometry = makeOrbitGeometry(node.orbit.geometry, 'logarithmic',
+    projection.metresPerUnit, steps, node.parentId, projection.scale);
+  const current = new Float32Array(geometry.getAttribute('position').array as Float32Array);
+  geometry.dispose();
+  if (!projection.from) return current;
+  const old = projectedOrbitVertices(projection.from, id, steps);
+  if (old && old.length === current.length) {
+    blendPathVertices(old, current, projection.blend ?? 1, current);
+  }
+  return current;
+}
+
+/** Compact DEV diagnostic: physical values per source plus the display gain. */
+function lightingSummary(illumination: ReturnType<typeof computeSystemIllumination>, set: DisplayLightSet) {
+  return {
+    id: illumination.targetId, status: illumination.status, bolometricWm2: illumination.totalBolometricWm2,
+    visibleY: illumination.totalVisibleXyzWm2[1], key: set.key, gain: set.gain, observerGain: set.observerGain,
+    visibility: set.visibility?.strength ?? 0, merged: set.merged.sources,
+    sources: illumination.contributions.map(c => ({ id: c.sourceId, status: c.status, bolometricWm2: c.bolometricWm2,
+      distanceM: c.distanceM, direction: c.directionToSource }))
+  };
+}
+
+function addVec(target: THREE.Vector3, point: Vector3): void {
+  target.set(point.x, point.y, point.z);
+}
+
+/** Shorten long journal names without losing the body's actual identity. */
+function sceneBodyName(full: string, system: string): string {
+  const prefix = system.replace(/ · DEMO$/, '') + ' ';
+  return full.startsWith(prefix) ? full.slice(prefix.length) : full;
+}
+function glowTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 128;
+  const context = canvas.getContext('2d');
+  if (context) {
+    const gradient = context.createRadialGradient(64, 64, 2, 64, 64, 64);
+    gradient.addColorStop(0, 'rgba(255,255,255,0.7)');
+    gradient.addColorStop(0.2, 'rgba(255,255,255,0.35)');
+    gradient.addColorStop(0.52, 'rgba(255,255,255,0.09)');
+    gradient.addColorStop(1, 'rgba(255,255,255,0)');
+    context.fillStyle = gradient;
+    context.fillRect(0, 0, 128, 128);
+  }
+  return new THREE.CanvasTexture(canvas);
+}
+
+/**
+ * Orbit paths and body positions must use the same projection; otherwise
+ * a drawn orbit will diverge from the moving planet in linear mode.
+ */
+function makeOrbitGeometry(
+  orbit: OrbitalGeometry, mode: DistanceMode, linearMetresPerUnit: number,
+  steps: number, parentId: number | null, scaleContext: SystemDisplayScaleContext
+): THREE.BufferGeometry {
+  const points: THREE.Vector3[] = [];
+  for (let i = 0; i < steps; i++) {
+    const physical = offsetAtE(orbit, i / steps * 2 * Math.PI);
+    const offset = mode === 'logarithmic'
+      ? mapParentOffset(parentId, physical, scaleContext)
+      : displayOffset(physical, mode, linearMetresPerUnit);
+    points.push(new THREE.Vector3(offset.x, offset.y, offset.z));
+  }
+  return new THREE.BufferGeometry().setFromPoints(points);
+}
+
+function makeOrbit(
+  node: BodyNode, mode: DistanceMode, linearMetresPerUnit: number,
+  detailed: boolean, scaleContext: SystemDisplayScaleContext
+): THREE.LineLoop | null {
+  const geometry = node.orbit.geometry;
+  if (!geometry) return null;
+  const line = new THREE.LineLoop(
+    makeOrbitGeometry(geometry, mode, linearMetresPerUnit,
+      orbitPathSegments(geometry, numberField(node.scan, 'Radius'), detailed),
+      node.parentId, scaleContext),
+    new THREE.LineBasicMaterial({
+      color: node.kind === 'Star' ? 0x7692c9 : 0x47667b,
+      transparent: true, opacity: node.orbit.quality === 'geometryOnly' ? 0.28 : 0.48,
+      depthWrite: false
+    })
+  );
+  line.userData.bodyId = node.id;
+  return line;
+}
+
+/** Package E performance correction: the orrery's persistent WebGL surface. */
+interface OrrerySurface {
+  renderer: THREE.WebGLRenderer;
+  /** webglGeneration it was created for (a context loss replaces it). */
+  generation: number;
+  /** Disposers of previous scenes, run once the current scene is prepared. */
+  retired: Array<() => void>;
+}
+function releaseRetired(surface: OrrerySurface | null, renderer: THREE.WebGLRenderer) {
+  if (!surface || surface.renderer !== renderer) return;
+  for (const retire of surface.retired.splice(0)) retire();
+}
+function releaseOrrerySurface(surface: OrrerySurface) {
+  for (const retire of surface.retired.splice(0)) retire();
+  const canvas = surface.renderer.domElement;
+  // Explicitly free the WebGL context slot; disposing Three resources alone
+  // can strand contexts across repeated rebuilds.
+  releaseWebGLRenderer(surface.renderer);
+  canvas.remove();
+}
+
+export function OrreryScene({
+  tree, selectedId, warp, distanceMode, bodySizeMode, showOrbitLines, showBodyLabels,
+  surfaceMode, precisionPair, focusToken, cameraIntent = 'focus', resetTimeToken, fitSystemToken = 0, seekRequest, onSelect, onTime, onEnvironmentFit, galacticContext = null, skyLayers = NO_SKY_LAYERS, skyLayersFor, reviewAtmosphere = true,
+  reviewRings = true, reviewBelts = true, reviewView
+}: SceneProps) {
+  const brownEnhanced = useBrownDwarfView();
+  const planetDisplayMode = usePlanetDisplayMode();
+  const planetDisplayRef = useRef(planetDisplayMode);
+  const youngEnvironment = useYoungStarEnvironment();
+  const evolvedEnvironment = useEvolvedStarEnvironment();
+  const compactEffects = useCompactStarEffects();
+  const terrestrialLibrary = useTerrestrialLibrary();
+  // v0.5.6: independent render features. A change rebuilds the scene (on the
+  // persistent renderer) so disabled features never create their work.
+  const renderFeatures = useRenderFeatures();
+  const { craters: featureCraters, atmospheres: featureAtmospheres, stellarPlasma: featurePlasma,
+    lensing: featureLensing, belts: featureBelts } = renderFeatures;
+  // M3 P5 Stage B: toggling never rebuilds the WebGL scene (ref + redraw).
+  const stellarInteractions = useStellarInteractions();
+  const interactionsRef = useRef(stellarInteractions);
+  // M3 P9 Phase B: background mode/quality never rebuild the WebGL scene.
+  const skyView = useSkyView();
+  const skyViewRef = useRef<SkyView>(skyView);
+  // Read when the scene is (re)built; a new location arrives with a new tree.
+  const galacticRef = useRef<GalacticContext | null>(galacticContext);
+  galacticRef.current = galacticContext;
+  const skyLayersRef = useRef<readonly SkyBakeLayer[]>(skyLayers);
+  const skyLayersForRef = useRef<string | undefined>(skyLayersFor);
+  /** Address of the system whose scene (and sky) currently exists. */
+  const builtSkyAddressRef = useRef<string | null>(null);
+  const host = useRef<HTMLDivElement>(null);
+  // A WebGL context can also be lost by a driver reset or Chromium resource
+  // eviction. Rebuild this *same* system automatically rather than requiring
+  // navigation away and back to recover its canvas.
+  const [webglGeneration, setWebglGeneration] = useState(0);
+  // Package E performance correction: ONE persistent WebGL renderer/canvas for
+  // the orrery. System, quality and setting changes rebuild only the scene;
+  // the context (and Three's compiled-program cache) survives, so programs
+  // shared by consecutive scenes are never recompiled. The previous scene's
+  // resources are retired, not disposed, until the next scene's programs are
+  // compiled (prepareSceneAsync), keeping the last frame on screen meanwhile.
+  // Replaced only after a context loss (webglGeneration) or on unmount.
+  const surfaceRef = useRef<OrrerySurface | null>(null);
+  const selectedRef = useRef(selectedId);
+  const warpRef = useRef(warp);
+  const modeRef = useRef<DistanceMode>(distanceMode);
+  const sizeRef = useRef<BodySizeMode>(bodySizeMode);
+  const orbitLinesRef = useRef(showOrbitLines);
+  const precisionPairRef = useRef(precisionPair);
+  const bodyLabelsRef = useRef(showBodyLabels);
+  const simulatedUtcRef = useRef(Date.now());
+  const systemAddressRef = useRef(tree.address);
+  // A live Scan rebuilds the scene (the persistent renderer is reused). Preserve the actual on-screen
+  // camera pose and projection so that the new scene begins without a jump.
+  const continuityRef = useRef<SceneContinuity | null>(null);
+  const onSelectRef = useRef(onSelect);
+  const onTimeRef = useRef(onTime);
+  const sceneActions = useRef<{
+    select: (id: number | null, focus?: boolean) => void;
+    inspect: (id: number | null) => void;
+    resetNow: () => void;
+    fitSystem: () => void;
+    seekTime: (utcMs: number) => void;
+    setMode: (mode: DistanceMode) => void;
+    setSizeMode: (mode: BodySizeMode) => void;
+    setOrbitLines: (visible: boolean) => void;
+    setBodyLabels: (visible: boolean) => void;
+    setPrecisionPair: (pair: { bodyAId: number; bodyBId: number } | null) => void;
+    redraw: () => void;
+    setReviewView: (view: NonNullable<SceneProps['reviewView']>) => void;
+    setSky: (view: SkyView) => void;
+    setSkyLayers: (layers: readonly SkyBakeLayer[]) => void;
+  } | null>(null);
+  // A repeated focus request on the already-selected body restores tracking;
+  // an inspect request highlights it without moving the camera.
+  useEffect(() => {
+    selectedRef.current = selectedId;
+    if (cameraIntent === 'inspect') sceneActions.current?.inspect(selectedId);
+    else sceneActions.current?.select(selectedId);
+  }, [selectedId, focusToken, cameraIntent]);
+  // Changing playback speed only changes rate, never the simulated epoch.
+  useEffect(() => { warpRef.current = warp; }, [warp]);
+  useEffect(() => {
+    planetDisplayRef.current = planetDisplayMode;
+    sceneActions.current?.redraw();
+  }, [planetDisplayMode]);
+  useEffect(() => { sceneActions.current?.setMode(distanceMode); }, [distanceMode]);
+  useEffect(() => { sceneActions.current?.setSizeMode(bodySizeMode); }, [bodySizeMode]);
+  useEffect(() => {
+    orbitLinesRef.current = showOrbitLines;
+    sceneActions.current?.setOrbitLines(showOrbitLines);
+  }, [showOrbitLines]);
+  useEffect(() => {
+    bodyLabelsRef.current = showBodyLabels;
+    sceneActions.current?.setBodyLabels(showBodyLabels);
+  }, [showBodyLabels]);
+  useEffect(() => {
+    precisionPairRef.current = precisionPair;
+    sceneActions.current?.setPrecisionPair(precisionPair);
+  }, [precisionPair]);
+  useEffect(() => {
+    if (reviewView) sceneActions.current?.setReviewView(reviewView);
+  }, [reviewView]);
+  useEffect(() => {
+    interactionsRef.current = stellarInteractions;
+    sceneActions.current?.redraw();
+  }, [stellarInteractions]);
+  useEffect(() => {
+    skyViewRef.current = skyView;
+    sceneActions.current?.setSky(skyView);
+  }, [skyView]);
+  useEffect(() => {
+    skyLayersRef.current = skyLayers;
+    skyLayersForRef.current = skyLayersFor;
+    // On a system switch this effect runs BEFORE the scene rebuild in the same
+    // commit: never bake the new system's layers into the outgoing scene. The
+    // rebuild below picks them up from the refs instead.
+    if (skyLayersFor !== undefined && skyLayersFor !== builtSkyAddressRef.current) return;
+    sceneActions.current?.setSkyLayers(skyLayers);
+  }, [skyLayers, skyLayersFor]);
+  useEffect(() => {
+    if (resetTimeToken > 0) sceneActions.current?.resetNow();
+  }, [resetTimeToken]);
+  useEffect(() => {
+    if (fitSystemToken > 0) sceneActions.current?.fitSystem();
+  }, [fitSystemToken]);
+  useEffect(() => {
+    if (!seekRequest) return;
+    simulatedUtcRef.current = seekRequest.utcMs;
+    sceneActions.current?.seekTime(seekRequest.utcMs);
+  }, [seekRequest]);
+  useEffect(() => { onSelectRef.current = onSelect; }, [onSelect]);
+  useEffect(() => { onTimeRef.current = onTime; }, [onTime]);
+  const onEnvironmentFitRef = useRef(onEnvironmentFit);
+  useEffect(() => { onEnvironmentFitRef.current = onEnvironmentFit; }, [onEnvironmentFit]);
+
+  useEffect(() => {
+    const element = host.current;
+    if (!element) return;
+    // Rebuilding the same system preserves its timeline; switching systems
+    // starts a new session at current UTC independently of render timing.
+    if (systemAddressRef.current !== tree.address) {
+      continuityRef.current = null;
+      systemAddressRef.current = tree.address;
+      simulatedUtcRef.current = Date.now();
+    }
+    let renderer: THREE.WebGLRenderer;
+    const held = surfaceRef.current;
+    if (held && held.generation === webglGeneration && !held.renderer.getContext().isContextLost()) {
+      renderer = held.renderer;
+    } else {
+      if (held) releaseOrrerySurface(held);
+      surfaceRef.current = null;
+    try {
+      // Reverse-Z and logarithmic fragment depth are incompatible encodings.
+      // Using both can cause distant bodies to draw THROUGH closer spheres.
+      // Test the extension on the exact WebGL2 context given to Three.js.
+      const canvas = document.createElement('canvas');
+      const context = canvas.getContext('webgl2', {
+        antialias: true, alpha: false, depth: true, powerPreference: 'low-power'
+      });
+      if (!context) throw new Error('WebGL2 unavailable');
+      const depthMode = chooseSceneDepthMode(
+        context.getExtension('EXT_clip_control') !== null
+      );
+      renderer = new THREE.WebGLRenderer({
+        canvas, context, antialias: true, alpha: false, depth: true,
+        powerPreference: 'low-power', ...depthMode
+      });
+    } catch {
+      element.textContent = '3D rendering unavailable. Enable hardware acceleration / WebGL in your browser or WebView2.';
+      return;
+    }
+      surfaceRef.current = { renderer, generation: webglGeneration, retired: [] };
+    }
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    renderer.setClearColor(SCENE_BACKGROUND);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    // Shared with the inspector's planets (physical lighting display contract).
+    renderer.toneMappingExposure = LIGHTING_DISPLAY.toneMappingExposure;
+    renderer.domElement.className = 'orbit-canvas';
+    resetSceneDiagnostics(renderer.domElement);
+    if (renderer.domElement.parentElement !== element) element.appendChild(renderer.domElement);
+    const profiler = import.meta.env.DEV ? createRenderDiagnostics(renderer) : null;
+    // DEV-only numeric evidence for native QA (physical W/m^2 per source).
+    const lightingDiagnostics = import.meta.env.DEV;
+    let lightingReportedAt = 0;
+
+    const previousScene = continuityRef.current?.address === tree.address
+      ? continuityRef.current : null;
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(SCENE_BACKGROUND);
+    // M5 Package A: one rigid DISPLAY-ONLY rotation places this system's local
+    // orbital frame (Kepler reference plane = local XY) in the Galactic display
+    // frame of the sky. Sol: researched J2000 ecliptic; others: stable
+    // illustrative SO(3) rotation from the exact SystemAddress. The whole
+    // local hierarchy hangs under `systemFrame`; the sky, lens cubes and
+    // nebulae stay fixed in the Galactic frame. Physics never sees this.
+    const orientation = systemOrientation(tree.address);
+    const frameQuat = new THREE.Quaternion(orientation.quaternion.x, orientation.quaternion.y,
+      orientation.quaternion.z, orientation.quaternion.w);
+    const frameInverse = frameQuat.clone().invert();
+    const systemFrame = new THREE.Group();
+    systemFrame.name = 'system-orientation-frame';
+    systemFrame.quaternion.copy(frameQuat);
+    scene.add(systemFrame);
+    /** World (Galactic display) direction of the reference-plane pole. */
+    const pole = new THREE.Vector3(0, 0, 1).applyQuaternion(frameQuat);
+    const toWorld = (v: Vector3): Vector3 => {
+      const w = new THREE.Vector3(v.x, v.y, v.z).applyQuaternion(frameQuat);
+      return { x: w.x, y: w.y, z: w.z };
+    };
+    /** World position of a local-frame object (its group sits directly under systemFrame). */
+    const worldOf = (item: SceneObject, out = new THREE.Vector3()) => out.copy(item.group.position).applyQuaternion(frameQuat);
+    const camera = new THREE.PerspectiveCamera(48, 1, 0.1, 2000);
+    // Same overview angle relative to the orbital plane as before M5 (about
+    // 60 deg above it), now with the system pole as screen-up.
+    camera.position.set(38, 47, 104).applyQuaternion(frameQuat);
+    // Turntable sign: camera up = cameraUpSign * pole (see orbitNavigation.ts).
+    let cameraUpSign: 1 | -1 = previousScene?.cameraUpSign ?? 1;
+    camera.up.copy(pole).multiplyScalar(cameraUpSign);
+    // Bind controls to the shared host, not just the canvas. Clickable DOM
+    // labels float over the canvas; right-dragging from one must still pan.
+    const controls = new OrbitControls(camera, element);
+    controls.target.set(0, 0, 0);
+    controls.enableDamping = false;
+    controls.minDistance = 1;
+    controls.maxDistance = 450;
+    controls.screenSpacePanning = true;
+    // M5: OrbitControls keeps right-drag pan, wheel zoom and modifier-pan, but
+    // left-drag rotation is ours: a turntable about the SYSTEM pole with
+    // continuous over-the-pole traversal (OrbitControls clamps at camera.up).
+    controls.enableRotate = false;
+    if (previousScene) {
+      camera.position.copy(previousScene.cameraPosition);
+      controls.target.copy(previousScene.cameraTarget);
+      camera.near = previousScene.near;
+      camera.far = previousScene.far;
+      camera.updateProjectionMatrix();
+      controls.minDistance = previousScene.minDistance;
+      controls.maxDistance = previousScene.maxDistance;
+    }
+    controls.update();
+    // M3 Priority 3.5: no Three.js scene lights. Planets are lit ONLY by the
+    // physical multi-star solution (per-target uniforms below), so star
+    // point lights / a global ambient can never double-count illumination.
+
+    // v0.5.6: what this scene draws for its Texture Quality and render
+    // features (Low = `minimal`: the lightweight SVG path; see renderFeatures.ts).
+    const plan = renderPlan(surfaceMode, { craters: featureCraters, atmospheres: featureAtmospheres,
+      stellarPlasma: featurePlasma, lensing: featureLensing, belts: featureBelts, nebulae: true });
+    const atmosphereOn = reviewAtmosphere && plan.atmospheres;
+    // Low / Lightweight: no terrestrial bakes are used, so release the cached
+    // 2K bake arrays (up to the 256 MiB budget) instead of holding them.
+    if (plan.minimal) trimTerrestrialCache(0);
+    const tracker = new Map<number, SceneObject>();
+    const paths = new Map<number, OrbitLine>();
+    const pickables: THREE.Mesh[] = [];
+    const linearMetresPerUnit = metresPerLinearUnit(tree);
+    const scaleContext = buildSystemDisplayScaleContext(tree);
+    // EXAG radii limited by orbital clearance in the current distance mode (display only).
+    let exagRadii = exaggeratedSpacingRadii(tree, modeRef.current, linearMetresPerUnit, scaleContext);
+    const layoutSource = previousScene?.mode === 'logarithmic' &&
+      modeRef.current === 'logarithmic' &&
+      scaleContextChanged(previousScene.projection.scale, scaleContext)
+      ? previousScene.projection : null;
+    let layoutElapsedMs = 0;
+    let layoutAlpha = layoutSource ? 0 : 1;
+    let activeLayoutSource = layoutSource;
+    const morphPaths = new Map<number, OrbitMorph>();
+    let cameraFlight: CameraFlight | null = previousScene?.cameraFlight
+      ? {
+          ...previousScene.cameraFlight,
+          fromPosition: previousScene.cameraFlight.fromPosition.clone(),
+          fromTarget: previousScene.cameraFlight.fromTarget.clone(),
+          direction: previousScene.cameraFlight.direction.clone()
+        }
+      : null;
+
+    const prepareMorph = (id: number, geometry: THREE.BufferGeometry, steps: number) => {
+      if (!activeLayoutSource) return;
+      const from = projectedOrbitVertices(activeLayoutSource, id, steps);
+      if (!from) return; // Newly discovered orbit: show its real projected geometry immediately.
+      const attr = geometry.getAttribute('position') as THREE.BufferAttribute;
+      const dest = attr.array as Float32Array;
+      if (from.length !== dest.length) return;
+      const to = new Float32Array(dest);
+      attr.setUsage(THREE.DynamicDrawUsage);
+      blendPathVertices(from, to, layoutAlpha, dest);
+      attr.needsUpdate = true;
+      morphPaths.set(id, { from, to });
+    };
+    const haloDiameter = (hostId: number, radius: number) => Math.max(
+      2.2 * radius,
+      Math.min(3.5 * radius, 1.4 * (scaleContext.families.get(hostId)?.innerScene ?? 8))
+    );
+    let trackedId: number | null = previousScene?.trackedId ?? null;
+    const loader = new THREE.TextureLoader();
+    const textures = new Map<string, THREE.Texture>();
+    let dirty = true;
+    // Set when a material's shader variant changes after preparation (e.g. a
+    // terrestrial overlay bake swaps in its maps): the frame loop compiles the
+    // new variant asynchronously before drawing again, never inside a frame.
+    let needsPrepare = false;
+    const renderVisibility = observeRenderVisibility(() => {
+      // Native restore may not emit DOM visibilitychange. Exclude any
+      // throttled RAF gap just as the existing browser visibility handler does.
+      prev = performance.now();
+      dirty = true;
+    });
+    // Load only maps visible in this system. The same authored asset is
+    // shared by all matching bodies and disposed with the WebGL scene.
+    const getTexture = (path: string | null, dataMap = false): THREE.Texture | null => {
+      if (path === null) return null;
+      const cached = textures.get(path);
+      if (cached) return cached;
+      const loaded = loader.load(path, () => { dirty = true; },
+        undefined, () => { dirty = true; });
+      // Normal and roughness are linear data, never sRGB albedo.
+      loaded.colorSpace = dataMap ? THREE.NoColorSpace : THREE.SRGBColorSpace;
+      loaded.wrapS = THREE.RepeatWrapping;
+      loaded.wrapT = THREE.ClampToEdgeWrapping;
+      loaded.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+      textures.set(path, loaded);
+      return loaded;
+    };
+    // M3 Priority 4 terrestrial bakes: one texture set per bake key (bodies
+    // with the same key share it), plus per-body cloud/atmosphere shells.
+    const terrains = new Map<string, TerrestrialTextures>();
+    const terrainShells: TerrestrialShells[] = [];
+    const pendingShells: TerrestrialShells[] = [];
+    // M3 Priority 5: one atmosphere shell per body with recorded atmospheric optics.
+    const atmosphereShells: AtmosphereShell[] = [];
+    const pendingAtmospheres: AtmosphereShell[] = [];
+    const terrainFor = (recipe: TerrestrialRecipe) => {
+      let terrain = terrains.get(recipe.key);
+      if (!terrain) {
+        terrain = createTerrestrialTextures(recipe, renderer.capabilities.getMaxAnisotropy());
+        terrain.onSettled(() => { dirty = true; });
+        terrains.set(recipe.key, terrain);
+      }
+      return terrain;
+    };
+    // Per-planet physical light writers (gas and solid surfaces alike).
+    const physicalLights = new Map<number, (set: DisplayLightSet | null) => void>();
+    // M5 Package E (ORR-089): shaded extent of each planet/moon in its own
+    // radii (surface, cloud deck, atmosphere top, rings) for eclipse culling.
+    const eclipseBounds = new Map<number, number>();
+    // M3 Priority 6: rings around STARS are lit by the host itself (grazing)
+    // plus the other stars; ring models are kept for DEV diagnostics.
+    const starRingViews = new Map<number, RingSystemView>();
+    const ringModels = new Map<number, RingModel>();
+    const lightingExposure = systemLightingExposure(tree);
+    const stellarUpdates = new Map<number, StellarMaterialUpdate>();
+    // M5 Package D: L/T/Y dwarfs that receive companion starlight.
+    const ultracoolBodies = new Map<number, { family: UltracoolFamily; temperatureK: number | null; update: StellarMaterialUpdate }>();
+    const stellarEffects = new Map<number, ReturnType<typeof createStellarEffects>>();
+    const spinFrames = new Map<number, ReturnType<typeof sceneSpinFrame>>();
+    const lensCandidates: number[] = [];
+    const environmentLimits = new Map<number, EnvironmentOrbitLimits>();
+    const displayName = (node: { name: string }) => sceneBodyName(node.name, tree.name);
+    const environmentFits: Record<number, EnvironmentFit> = {};
+    let reportedFits = '';
+    const haloMap = glowTexture();
+    const sphere = new THREE.SphereGeometry(1, 40, 24);
+    const allMaterials: THREE.Material[] = [];
+    const freeGeometry: THREE.BufferGeometry[] = [];
+    // Four understated camera-facing gold arcs replace the old transparent
+    // wireframe sphere/grid. Share one small geometry and material across
+    // all bodies; only the selected group's arcs are visible.
+    const selectionArc = new THREE.RingGeometry(1.14, 1.165, 24, 1, -0.23, 0.46);
+    const selectionMaterial = new THREE.MeshBasicMaterial({
+      color: 0xe5b677, side: THREE.DoubleSide, transparent: true,
+      opacity: 0.7, depthWrite: false, depthTest: true
+    });
+    allMaterials.push(selectionMaterial);
+    freeGeometry.push(selectionArc);
+    // M3 Priority 8: resolve every host's recorded belts first so one
+    // per-system particle budget is shared (pools are cached per belt).
+    const beltPlan = new Map<number, ResolvedBelt[]>();
+    if (reviewBelts && plan.belts) {
+      const all: { hostId: number; belt: ResolvedBelt }[] = [];
+      for (const node of tree.nodes.values()) {
+        if (node.kind !== 'Star' && node.kind !== 'Planet') continue;
+        for (const belt of beltSystemModel(node.scan, node.kind, tree.address, node.id)?.belts ?? []) all.push({ hostId: node.id, belt });
+      }
+      const budgeted = applySystemParticleBudget(all.map(entry => entry.belt));
+      all.forEach((entry, index) => beltPlan.set(entry.hostId, [...(beltPlan.get(entry.hostId) ?? []), budgeted[index]]));
+    }
+    const beltBounds = createBeltBoundsGeometry();
+    freeGeometry.push(beltBounds);
+    const gl = renderer.getContext();
+    const maxPointSize = Math.max(1, (gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE) as Float32Array | null)?.[1] ?? 64);
+    const beltHosts = new Map<number, BeltView[]>();
+    // EXAG host radius in scene units, for the (non-star) legacy belt curve.
+    const beltHostRadius = new Map<number, number>();
+    const familyRadius = (hostId: number) => (metres: number) => mapParentOffset(hostId, { x: metres, y: 0, z: 0 }, scaleContext).x;
+    // LOG/EXAG only: one monotone clearance per star so close-in belts are
+    // not swallowed by the exaggerated star sphere (below its first orbit).
+    const hostClearance = (hostId: number) => {
+      const node = tree.nodes.get(hostId)!;
+      if (node.kind !== 'Star' || modeRef.current !== 'logarithmic' || sizeRef.current !== 'exaggerated') return null;
+      const family = familyRadius(hostId);
+      let firstOrbit: number | null = null;
+      for (const child of node.children) {
+        const geometry = tree.nodes.get(child)?.orbit.geometry;
+        if (geometry) firstOrbit = Math.min(firstOrbit ?? Infinity, family(geometry.semiMajorAxis * (1 - geometry.eccentricity)));
+      }
+      return beltClearance(beltHostRadius.get(hostId) ?? 0, (beltPlan.get(hostId) ?? []).map(b => family(b.innerM)), firstOrbit);
+    };
+    const beltMapping = (hostId: number, belt: ResolvedBelt, sourceRadiusMetres: number | null) => {
+      const node = tree.nodes.get(hostId)!;
+      return beltDisplayMapping(belt.innerM, belt.outerM, {
+        hostKind: node.kind, distanceMode: modeRef.current, sizeMode: sizeRef.current,
+        hostDisplayRadius: beltHostRadius.get(hostId) ?? 0, metresPerUnit: linearMetresPerUnit, hostRadiusM: sourceRadiusMetres,
+        familyRadius: familyRadius(hostId), clearance: hostClearance(hostId)
+      });
+    };
+    let beltReport = '';
+
+    for (const node of tree.nodes.values()) {
+      if (node.orbit.geometry) {
+        const pair = precisionPairRef.current;
+        const detail = node.id === selectedRef.current ||
+          node.id === pair?.bodyAId || node.id === pair?.bodyBId;
+        const path = makeOrbit(node, modeRef.current, linearMetresPerUnit, detail, scaleContext);
+        if (path) {
+          prepareMorph(node.id, path.geometry, path.geometry.getAttribute('position').count);
+          if (morphPaths.has(node.id)) path.frustumCulled = false;
+          systemFrame.add(path);
+          paths.set(node.id, { line: path, parentId: node.parentId });
+          freeGeometry.push(path.geometry);
+          allMaterials.push(path.material as THREE.Material);
+        }
+      }
+      if (node.kind !== 'Star' && node.kind !== 'Planet') continue;
+      const spinFrame = sceneSpinFrame(node.scan);
+      spinFrames.set(node.id, spinFrame);
+      const appearance = classifyAppearance(node);
+      const surface = surfaceRecipe(node, appearance, tree.address, surfaceMode, brownEnhanced, youngEnvironment, evolvedEnvironment, compactEffects, terrestrialLibrary,
+        { craters: plan.craters, clouds: plan.clouds });
+      let surfaceMap: THREE.Texture | null;
+      if (surface.stellar) {
+        const key = stellarTextureKey(surface.stellar);
+        surfaceMap = textures.get(key) ?? createStellarTexture(surface.stellar, () => { dirty = true; }, renderer.capabilities.getMaxAnisotropy());
+        textures.set(key, surfaceMap);
+      } else if (surface.gas) {
+        const key = gasTextureKey(surface.gas);
+        surfaceMap = textures.get(key) ?? createGasTexture(surface.gas, () => { dirty = true; }, renderer.capabilities.getMaxAnisotropy());
+        textures.set(key, surfaceMap);
+      } else surfaceMap = getTexture(surface.texturePath);
+      let normalMap = getTexture(surface.normalTexturePath, true);
+      let roughnessMap = getTexture(surface.roughnessTexturePath, true);
+      const terrestrial = needsTerrestrialBake(surface.terrestrial) ? surface.terrestrial : null;
+      const terrain = terrestrial ? terrainFor(terrestrial) : null;
+      if (terrain && terrestrial?.mode === 'compose') {
+        surfaceMap = terrain.map; normalMap = terrain.normalMap; roughnessMap = terrain.roughnessMap;
+      }
+      const sourceRadiusMetres = typeof node.scan.Radius === 'number' &&
+        Number.isFinite(node.scan.Radius) && node.scan.Radius > 0 ? node.scan.Radius : null;
+      const isMoon = node.kind === 'Planet' && isMoonBody(node, tree.nodes);
+      const siblingMoons = isMoon && node.parentId !== null
+        ? tree.nodes.get(node.parentId)?.children.filter(id =>
+          tree.nodes.get(id)?.kind === 'Planet').length ?? 1
+        : 1;
+      const shownRadius = bodyRadiusInScene(sourceRadiusMetres, node.kind,
+        sizeRef.current, linearMetresPerUnit, { isMoon, siblingMoons, limit: exagRadii.get(node.id) });
+      const radius = shownRadius ?? 0;
+      // REAL size: a black hole's visible silhouette is its shadow (critical
+      // impact radius), drawn relative to the unchanged journal radius. EXAG
+      // sizes are already illustrative, so the display radius IS the shadow.
+      const radiusFactor = surface.stellar?.lens?.shadowToDisplayRadius ?? 1;
+      const bodyRadius = radius * (sizeRef.current === 'real' ? radiusFactor : 1);
+      if (plan.lensing && surface.stellar?.lens?.lensing) lensCandidates.push(node.id);
+      // M3 Priority 6: one physically lit annulus for ALL genuine rings of
+      // this host (asteroid belts stay separate point-cloud placeholders).
+      // Its radial profile also shadows this body's own surface/clouds.
+      const ringData = reviewRings ? ringModel(node.scan, node.kind, tree.address, node.id) : null;
+      if (ringData) ringModels.set(node.id, ringData);
+      const ringMap = ringData?.profile ? ringDisplayMapping(ringData.profile.innerM, ringData.profile.outerM,
+        radius, sizeRef.current, linearMetresPerUnit, sourceRadiusMetres) : null;
+      const hostOptics = surface.gas || !atmosphereOn ? null : surface.atmosphere?.optics ?? null;
+      const hostFacts = surface.atmosphere?.facts;
+      const ringView = ringMap ? createRingSystem(ringData, ringMap, ringShadowAtmosphere(hostOptics,
+        hostFacts?.scaleHeightM && hostFacts.radiusM ? hostFacts.scaleHeightM / hostFacts.radiusM : null)) : null;
+      // Low: no ring shadow on the host (its own program variant); the ring is still drawn.
+      const ringShadow = plan.ringShadows ? ringView?.shadow ?? null : null;
+      const group = new THREE.Group();
+      const star = node.kind === 'Star';
+      const material = star
+        ? new THREE.MeshBasicMaterial({
+            // Neutral photosphere art keeps the journal's stellar color
+            // (Low: the class tint of its lightweight SVG).
+            color: surface.low?.tint ?? appearance.color, map: surfaceMap
+          })
+        : new THREE.MeshStandardMaterial({
+            color: surface.low ? surface.low.tint : surfaceMap ? 0xffffff : appearance.color,
+            map: surfaceMap,
+            normalMap,
+            normalScale: new THREE.Vector2(0.7, 0.7),
+            roughnessMap,
+            roughness: surface.roughness,
+            metalness: surface.metalness
+          });
+      if (material instanceof THREE.MeshStandardMaterial) {
+        if (surfaceMap && surface.terrestrial) applyTerrestrialComposition(material, surface.terrestrial, surface.roughness);
+        const optics = surface.gas || !atmosphereOn ? null : surface.atmosphere?.optics ?? null;
+        // Gas giants: journal-derived column layer (pre-M6), off with the review
+        // atmosphere A/B or the Atmospheres & clouds switch. Low has no gas recipe.
+        const writeSurface = surface.gas ? configureGasMaterial(material, ringShadow, atmosphereOn ? surface.gas.optics : null)
+          : optics ? configureAtmosphericLighting(material, optics, 'surface', 1, ringShadow) : configurePhysicalLighting(material, ringShadow);
+        const shells = terrain && terrestrial ? createTerrestrialShells(terrestrial, terrain.cloud, optics, ringShadow) : null;
+        if (shells) terrainShells.push(shells);
+        const sky = optics ? createAtmosphereShell(optics) : null;
+        if (sky) { atmosphereShells.push(sky); pendingAtmospheres.push(sky); }
+        eclipseBounds.set(node.id, Math.max(1, shells ? CLOUD_DECK_RADIUS : 1, optics ? 1 + optics.topAltitude : 1,
+          ringData?.profile && sourceRadiusMetres ? ringData.profile.outerM / sourceRadiusMetres : 1));
+        physicalLights.set(node.id, shells || sky || ringView
+          ? (set: DisplayLightSet | null) => { writeSurface(set); shells?.updateLights(set); sky?.updateLights(set); ringView?.updateLights(set); }
+          : writeSurface);
+        if (terrain && terrestrial?.mode === 'overlay') {
+          // The approved composite shows until its recorded-condition overlay
+          // bake is ready; a failed bake simply keeps the composite.
+          terrain.onSettled(state => {
+            if (state !== 'ready') return;
+            material.map = terrain.map; material.normalMap = terrain.normalMap; material.roughnessMap = terrain.roughnessMap;
+            material.needsUpdate = true;
+            needsPrepare = true;
+            dirty = true;
+          });
+        }
+        if (shells) pendingShells.push(shells);
+      }
+      if (surface.stellar) {
+        const update = configureStellarMaterial(material, surface.stellar);
+        stellarUpdates.set(node.id, update);
+        if (surface.stellar.brownDwarf) ultracoolBodies.set(node.id, {
+          family: surface.stellar.family as UltracoolFamily, temperatureK: surface.stellar.facts.temperatureK, update });
+      }
+      // Celestial surfaces must remain truly opaque and write foreground
+      // depth, regardless of any transparent rings or decorative star halos.
+      material.transparent = false;
+      material.depthTest = true;
+      material.depthWrite = true;
+      allMaterials.push(material);
+      const mesh = new THREE.Mesh(sphere, material);
+      mesh.scale.setScalar(bodyRadius);
+      mesh.visible = shownRadius !== null;
+      mesh.userData.bodyId = node.id;
+      pickables.push(mesh);
+      group.add(mesh);
+      // Clouds/atmosphere ride on the spinning, scaled surface mesh.
+      for (const shells of pendingShells.splice(0)) mesh.add(shells.group);
+      for (const sky of pendingAtmospheres.splice(0)) mesh.add(sky.mesh);
+
+      const marker = new THREE.Group();
+      for (let index = 0; index < 4; index++) {
+        const arc = new THREE.Mesh(selectionArc, selectionMaterial);
+        arc.rotation.z = index * Math.PI / 2 + Math.PI / 4;
+        marker.add(arc);
+      }
+      marker.scale.setScalar(bodyRadius);
+      marker.visible = false;
+      group.add(marker);
+      const item: SceneObject = {
+        group, body: mesh, selectedRing: marker, sourceRadiusMetres,
+        isMoon, siblingMoons, rings: [], belts: [], radiusFactor
+      };
+
+      // Stellar plasma off and no illustrative environment: no effect object at all.
+      if (surface.stellar && (plan.stellarPlasma || surface.stellar.environment)) {
+        const effect = createStellarEffects(surface.stellar, { plasma: plan.stellarPlasma });
+        // Align photospheric activity to the scene's XY orbital plane while
+        // preserving the neutron jet's separate illustrative heading.
+        effect.group.quaternion.premultiply(spinFrame.orbital);
+        effect.group.scale.setScalar(bodyRadius);
+        // Effects follow the body in both size modes (all layers, scaled by
+        // the displayed radius; projected-size LOD only).
+        effect.group.visible = shownRadius !== null;
+        stellarEffects.set(node.id, effect);
+        if (effect.environment && effect.environment.innerRadius > 0) {
+          // Illustrative environments must stay inside every known child orbit.
+          environmentLimits.set(node.id, environmentOrbitLimits(tree, node, scaleContext, linearMetresPerUnit, displayName));
+        }
+        group.add(effect.group);
+      }
+      if (star && !surface.stellar) {
+        const glow = new THREE.Sprite(new THREE.SpriteMaterial({
+          map: haloMap, color: appearance.color,
+          transparent: true, blending: THREE.AdditiveBlending,
+          depthWrite: false, depthTest: true
+        }));
+        glow.scale.set(haloDiameter(node.id, radius), haloDiameter(node.id, radius), 1);
+        // An artistic halo would misleadingly enlarge stars in REAL size mode.
+        glow.visible = sizeRef.current === 'exaggerated' && shownRadius !== null;
+        item.glow = glow;
+        group.add(glow);
+        allMaterials.push(glow.material);
+      }
+
+      // Scan.Rings also contains asteroid belts; only actual named rings
+      // are modelled and drawn as a ring surface.
+      if (ringView) {
+        // Equatorial rings follow the body's pole, not the XZ world plane.
+        ringView.group.quaternion.copy(sceneRingQuaternion(spinFrame));
+        group.add(ringView.group);
+        item.rings.push(ringView);
+        if (star) starRingViews.set(node.id, ringView);
+      }
+      // M3 Priority 8: asteroid belts are GPU point fields, never a solid
+      // ring surface. Recorded radii bound them exactly in every scale mode;
+      // particles, thickness and structure are seeded illustrations, and
+      // the plane is the inferred ADR-0005 plane (provenance in inspector).
+      beltHostRadius.set(node.id, radius);
+      for (const belt of beltPlan.get(node.id) ?? []) {
+        const record = (node.scan.Rings as Record<string, unknown>[])[belt.index];
+        const view = createBeltView(belt, beltParticles(belt), maxPointSize, beltBounds, beltPlaneForHost(tree, node.id, record).normal);
+        const mapping = beltMapping(node.id, belt, sourceRadiusMetres);
+        if (mapping) view.setDisplay(mapping, beltSpriteRadius(sizeRef.current, linearMetresPerUnit));
+        view.group.visible = mapping !== null;
+        group.add(view.group);
+        item.belts.push(view);
+      }
+      if (item.belts.length) beltHosts.set(node.id, item.belts);
+      systemFrame.add(group);
+      tracker.set(node.id, item);
+    }
+
+    // M3 P9 Phase B background: Galactic (default), Classic or Off. The sky
+    // owns its GPU resources and the matching lens cube, so lensed and
+    // unlensed background always come from the same source.
+    const ownLayers = skyLayersForRef.current === undefined || skyLayersForRef.current === tree.address ? skyLayersRef.current : NO_SKY_LAYERS;
+    const sceneSky = createSceneSky(renderer, scene, galacticRef.current, {
+      lensWanted: lensCandidates.length > 0, layers: ownLayers,
+      // Phase D: nebula layers that waited for their programs to compile have just been baked in.
+      onAsyncRebuild: () => { refreshLenses(); reportSky(); dirty = true; }
+    });
+    builtSkyAddressRef.current = tree.address;
+    // Package E performance correction: the sky is NOT applied here. A
+    // location-specific Galactic sky (CPU model + cube bake, plus a black
+    // hole's lens cube) costs ~50-70 ms at an unseen StarPos; it runs in two
+    // further tasks after this scene-construction task (sceneSky.warm, then
+    // applySky + preparation, below) and the first draw waits for them, so no
+    // task approaches 100 ms.
+    // Background gravitational lensing: one shared cube copy of the CURRENT
+    // background, one screen-bounded pass per black hole with a recorded mass.
+    // Off mode has no background to deflect, so no lens pass is drawn.
+    const lenses = new Map<number, BlackHoleLens>();
+    let lensSky: LensSky | null = null;
+    const refreshLenses = () => {
+      lensSky = sceneSky.lensSky();
+      if (!lensSky) { for (const lens of lenses.values()) lens.mesh.visible = false; return; }
+      for (const id of lensCandidates) {
+        const existing = lenses.get(id);
+        if (existing) { existing.setSky(lensSky); continue; }
+        const lens = createBlackHoleLens(lensSky, { fullscreen: false, reversedDepth: renderer.capabilities.reversedDepthBuffer });
+        scene.add(lens.mesh); lenses.set(id, lens);
+      }
+    };
+    refreshLenses();
+    const reportSky = () => {
+      if (import.meta.env.DEV) renderer.domElement.dataset.skyState = JSON.stringify(sceneSky.state());
+      // All builds: ids of the Phase C layers in the current bake (production QA evidence; no data).
+      renderer.domElement.dataset.skyLayers = sceneSky.state().layerKeys.map(k => k.split('@')[0]).join(',');
+    };
+    reportSky();
+    // M5: orientation kind + quaternion (all builds; no journal data) for QA.
+    renderer.domElement.dataset.systemOrientation = JSON.stringify({ kind: orientation.kind, version: orientation.version,
+      q: [orientation.quaternion.x, orientation.quaternion.y, orientation.quaternion.z, orientation.quaternion.w] });
+    // M3 P5 Stage B: optional illustrative companion interactions. Screening
+    // is pure and static per tree; GPU objects exist only for illustrable
+    // candidates and stay hidden while the toggle is OFF.
+    const interactionScreen = screenSystemInteractions(tree);
+    // Low: no illustrative interaction geometry (the inspector's screening is unaffected).
+    const interactionOverlay = plan.interactions ? createInteractionOverlay(interactionScreen, tree) : null;
+    if (interactionOverlay) systemFrame.add(interactionOverlay.group); // local-frame positions
+    // v0.5.6 (all builds; counts only, no journal data): what this scene
+    // CREATED for its Texture Quality and render features, so native QA can
+    // prove a disabled feature generated no maps, bakes, meshes or passes.
+    renderer.domElement.dataset.renderWork = JSON.stringify({
+      source: plan.source, bodies: tracker.size,
+      svgMaps: [...textures.keys()].filter(key => key.endsWith('.svg')).length,
+      stellarMaps: [...textures.values()].filter(t => t.userData.stellarState !== undefined).length,
+      gasMaps: [...textures.values()].filter(t => t.userData.gasState !== undefined).length,
+      terrestrialBakes: terrains.size, craterBakes: [...terrains.keys()].filter(key => key.includes(CRATER_MODEL_VERSION)).length,
+      cloudShells: terrainShells.length, atmosphereShells: atmosphereShells.length,
+      stellarEffects: stellarEffects.size, lenses: lensCandidates.length,
+      beltViews: [...beltHosts.values()].reduce((sum, views) => sum + views.length, 0),
+      interactionOverlay: interactionOverlay !== null
+    });
+    // DEV evidence for native QA: displayed ring outer radius vs body radius.
+    const reportRingDisplay = () => {
+      if (!import.meta.env.DEV) return;
+      renderer.domElement.dataset.ringDisplay = JSON.stringify([...tracker].filter(([, item]) => item.rings.length).map(([id, item]) => ({
+        id, mode: sizeRef.current, outer: item.rings[0].outerDisplayRadius(), body: item.body.scale.x,
+        outerM: item.rings[0].model.profile!.outerM, radiusM: item.sourceRadiusMetres, metresPerUnit: linearMetresPerUnit })));
+    };
+    reportRingDisplay();
+    if (import.meta.env.DEV) renderer.domElement.dataset.ringSystems = JSON.stringify([...ringModels.values()].map(model => ({
+      id: model.hostId, kind: model.hostKind, drawn: model.rings.length, samples: model.profile?.samples ?? 0,
+      meanTau: model.rings.map(r => +r.meanTau.toFixed(4)), compositions: model.rings.map(r => r.composition),
+      issues: model.issues.map(i => i.kind), view: !!tracker.get(model.hostId)?.rings.length,
+      shadow: !!tracker.get(model.hostId)?.rings[0]?.shadow
+    })));
+    if (import.meta.env.DEV) renderer.domElement.dataset.interactionScreen = JSON.stringify(interactionScreen.assessments.map(a =>
+      ({ key: a.key, regime: a.regime, confidence: a.confidence, visual: a.visual?.kind ?? null, fill: a.primary?.fillScreening ?? null })));
+    let interactionReport = '';
+    const lensCenter = new THREE.Vector3(), otherStar = new THREE.Vector3(), envCenter = new THREE.Vector3(), lineCenter = new THREE.Vector3(), focusProbe = new THREE.Vector3();
+
+    // A belt cluster is a separate journal Scan entry; it refers to the
+    // parent's named belt rather than having an independently known position.
+    const beltClusters = new Map<number, { hostId: number; belt: BeltView }>();
+    for (const node of tree.nodes.values()) {
+      if (!isAsteroidBeltCluster(node) || node.parentId === null) continue;
+      const name = beltNameForCluster(node.name)?.toLowerCase();
+      if (!name) continue;
+      const belt = tracker.get(node.parentId)?.belts.find(
+        item => item.belt.name.toLowerCase() === name);
+      if (belt) beltClusters.set(node.id, { hostId: node.parentId, belt });
+    }
+
+    // Keep the timeline through a system refresh and renderer reconstruction.
+    let clock = simulatedUtcRef.current;
+    let prev = performance.now();
+    // Phase D: redraw pacing (average 30 fps on any refresh rate, see renderPacing.ts).
+    let renderDue = 0;
+    let latestClockReport = 0;
+    let pendingMotionMs = 0;
+    let rafId = 0;
+    let disposed = false;
+    const onWebglContextLost = (event: Event) => {
+      event.preventDefault();
+      if (disposed) return;
+      // A renderer-specific failure must not reset system identity or UTC:
+      // the scene effect's continuity snapshot carries both across rebuilds.
+      console.warn('Orbitographer: WebGL orrery context lost; rebuilding this view.');
+      setWebglGeneration(current => current + 1);
+    };
+    renderer.domElement.addEventListener('webglcontextlost', onWebglContextLost);
+
+    // Labels are viewport-space controls, not larger planet meshes. A known
+    // orbital position stays usable even when REAL size makes the sphere tiny
+    // or its physical radius is unknown. Never invent belt-cluster positions.
+    const labelLayer = document.createElement('div');
+    labelLayer.className = 'scene-label-layer';
+    labelLayer.hidden = !bodyLabelsRef.current;
+    element.appendChild(labelLayer);
+    // Package E performance correction: subtle, non-blocking status while a
+    // new view is prepared (programs/uploads; previous frame still shown) or
+    // its procedural surfaces are still being generated by workers. Shown
+    // only after a short delay so quick transitions never flash it.
+    const statusBadge = document.createElement('div');
+    statusBadge.className = 'scene-preparing';
+    statusBadge.setAttribute('role', 'status');
+    statusBadge.hidden = true;
+    element.appendChild(statusBadge);
+    let statusText = '';
+    const statusSince = performance.now();
+    const updateStatus = (now: number, uploadsPending: boolean) => {
+      let text = '';
+      if (!ready || uploadsPending) text = now - statusSince > 300 ? 'Preparing view…' : '';
+      else {
+        const pending = [...textures.values()].filter(t => t.userData.stellarState === 'generating' || t.userData.gasState === 'generating').length
+          + [...terrains.values()].filter(t => t.state() === 'generating').length;
+        text = pending ? 'Generating surfaces · ' + pending : '';
+      }
+      if (text === statusText) return;
+      statusText = text;
+      statusBadge.textContent = text;
+      statusBadge.hidden = text === '';
+    };
+    const labelButtons = new Map<number, HTMLButtonElement>();
+    /** Body id of the label button under `target`, if any (never a guessed one). */
+    const labelIdAt = (target: EventTarget | null): number | null => {
+      if (!(target instanceof Element)) return null;
+      const button = target.closest<HTMLButtonElement>('button[data-body-id]');
+      if (!button || !labelLayer.contains(button)) return null;
+      const id = Number(button.dataset.bodyId);
+      return Number.isSafeInteger(id) ? id : null;
+    };
+    // M5 Package B (ORR-036): pointer presses on labels propagate to the
+    // shared host like any canvas press (so a drag starting on a label still
+    // rotates/pans the camera); the host's down/up handlers below activate
+    // the pressed label on a short primary click (`labelActivation`). Only
+    // keyboard activation (Enter/Space: a click with detail 0) is handled
+    // here, so a mouse click can never select twice.
+    const keyboardActivateLabel = (event: MouseEvent) => {
+      if (event.detail !== 0) return;
+      const id = labelIdAt(event.target);
+      if (id !== null) onSelectRef.current(id);
+    };
+    labelLayer.addEventListener('click', keyboardActivateLabel);
+
+    const projected = new THREE.Vector3();
+    const toCamera = new THREE.Vector3();
+    const forward = new THREE.Vector3();
+    const updateBodyLabels = () => {
+      if (!bodyLabelsRef.current) return;
+      const width = element.clientWidth;
+      const height = element.clientHeight;
+      if (width <= 0 || height <= 0) return;
+      camera.updateMatrixWorld();
+      camera.getWorldDirection(forward);
+      const candidates: SceneLabelCandidate[] = [];
+      const opaqueBodies = [...tracker.entries()].filter(([, body]) =>
+        body.group.visible && body.body.visible && body.body.scale.x > 0);
+      // Camera-space tests need WORLD positions (the hierarchy is rotated by systemFrame).
+      const world = new Map<number, THREE.Vector3>();
+      for (const [id, item] of tracker) if (item.group.visible) world.set(id, worldOf(item));
+      for (const [id, item] of tracker) {
+        if (!item.group.visible) continue;
+        const node = tree.nodes.get(id);
+        if (!node || node.inferred) continue;
+        const position = world.get(id)!;
+        // Body labels are DOM controls and bypass WebGL's depth buffer.
+        // Avoid showing a planet name through an opaque foreground sphere.
+        if (opaqueBodies.some(([otherId, other]) =>
+          otherId !== id && sphereOccludesBody(
+            camera.position, position, world.get(otherId)!,
+            other.body.scale.x
+          )
+        )) continue;
+        const depth = toCamera.copy(position).sub(camera.position).dot(forward);
+        if (depth <= camera.near || depth >= camera.far) continue;
+        projected.copy(position).project(camera);
+        if (!Number.isFinite(projected.x) || !Number.isFinite(projected.y) ||
+            projected.z < -1 || projected.z > 1) continue;
+        candidates.push({
+          id, name: sceneBodyName(node.name, tree.name),
+          x: (projected.x + 1) * width / 2,
+          y: (1 - projected.y) * height / 2,
+          depth, selected: selectedRef.current === id,
+          star: node.kind === 'Star'
+        });
+      }
+      const placements = layoutSceneLabels(candidates, width, height);
+      const visible = new Set(placements.map(item => item.id));
+      for (const [id, button] of labelButtons) {
+        if (!visible.has(id)) {
+          button.remove();
+          labelButtons.delete(id);
+        }
+      }
+      for (const item of placements) {
+        let button = labelButtons.get(item.id);
+        if (!button) {
+          button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'scene-body-label';
+          button.dataset.bodyId = String(item.id);
+          button.title = tree.nodes.get(item.id)?.name ?? item.name;
+          button.setAttribute('aria-label', 'Select ' + button.title);
+          const name = document.createElement('span');
+          name.className = 'scene-body-label-text';
+          name.textContent = item.name;
+          button.appendChild(name);
+          labelLayer.appendChild(button);
+          labelButtons.set(item.id, button);
+        }
+        button.classList.toggle('selected', item.selected);
+        button.classList.toggle('is-star', item.star);
+        button.classList.toggle('to-left', item.side === 'left');
+        button.style.left = item.x.toFixed(1) + 'px';
+        button.style.top = item.y.toFixed(1) + 'px';
+      }
+    };
+    const draw = () => {
+      // Billboard the sparse arcs so selection remains legible when orbiting,
+      // without putting a wireframe over the body's texture or intercepting picks.
+      for (const item of tracker.values()) {
+        if (item.selectedRing.visible) {
+          // Parent groups carry only a position under systemFrame, so the
+          // local billboard rotation is frame^-1 * camera.
+          item.selectedRing.quaternion.copy(frameInverse).multiply(camera.quaternion);
+        }
+      }
+      for (const update of stellarUpdates.values()) update(clock, warpRef.current);
+      const crossingDisks: { center: THREE.Vector3; radius: number }[] = [];
+      // Displayed star positions this frame (stars only; hidden = unknown phase).
+      const starPositions = new Map<number, { x: number; y: number; z: number } | null>();
+      if (environmentLimits.size) for (const [otherId, other] of tracker) {
+        if (tree.nodes.get(otherId)?.kind !== 'Star' || !other.group.visible) continue;
+        other.group.getWorldPosition(otherStar);
+        starPositions.set(otherId, { x: otherStar.x, y: otherStar.y, z: otherStar.z });
+      }
+      for (const [id, limits] of environmentLimits) {
+        const item = tracker.get(id), effects = stellarEffects.get(id);
+        if (!item || !effects?.environment) continue;
+        item.group.getWorldPosition(envCenter);
+        // Room in displayed stellar radii, bounded by the innermost child orbit
+        // and kept well clear of every other displayed star (shared domain rule).
+        const room = environmentRoom(tree, id, item.body.scale.x, modeRef.current, limits, starPositions, displayName);
+        const displayed = Math.max(item.body.scale.x, 1e-12);
+        // Owner-approved LOG/EXAG convention: compressed LOG planetary spacing
+        // leaves no room beside an EXAG star, so the disk may cross orbit paths.
+        const allowOrbitCrossing = modeRef.current === 'logarithmic' && sizeRef.current === 'exaggerated';
+        const fit = fitEnvironmentInDisplay(effects.environment, room, allowOrbitCrossing);
+        // Previous frame's projected size: drawn but sub-resolution is a
+        // distinct, reported cause (never a silent hide).
+        const drawn = fit.status === 'full' || fit.status === 'compressed' || fit.status === 'trimmed';
+        if (drawn && effects.environmentPixels < ENVIRONMENT_MIN_PIXELS) fit.unresolved = true;
+        effects.setEnvironmentFit(fit);
+        environmentFits[id] = fit;
+        if (fit.crossesOrbits) crossingDisks.push({ center: envCenter.clone(), radius: fit.visibleOuter * displayed });
+      }
+      // Any orbit path whose displayed ring passes through a crossing disk
+      // (the host's planets, other stars' orbits, a companion's planets) draws
+      // after the disk at a stronger opacity so it stays readable: two
+      // semi-transparent layers barely differ by order alone. Planets remain
+      // opaque, depth-tested bodies either side of the disk.
+      if (environmentLimits.size) for (const { line } of paths.values()) {
+        const material = line.material as THREE.LineBasicMaterial;
+        material.userData.baseOpacity ??= material.opacity;
+        let crossed = false;
+        if (crossingDisks.length && line.visible) {
+          if (!line.geometry.boundingSphere) line.geometry.computeBoundingSphere();
+          const ring = line.geometry.boundingSphere!;
+          lineCenter.copy(ring.center).add(line.position).applyQuaternion(frameQuat);
+          crossed = crossingDisks.some(disk => Math.abs(lineCenter.distanceTo(disk.center) - ring.radius) < disk.radius);
+        }
+        line.renderOrder = crossed ? 7 : 0;
+        material.opacity = crossed ? Math.min(0.85, material.userData.baseOpacity * ORBIT_CROSSING_LINE_GAIN) : material.userData.baseOpacity;
+      }
+      // Report on change only (also once when empty, clearing stale notices).
+      const summary = JSON.stringify(Object.entries(environmentFits).map(([id, fit]) => [id, fit.status, Math.round(fit.scale * 20), fit.limitedBy, !!fit.crossesOrbits, !!fit.unresolved]));
+      if (summary !== reportedFits) {
+        reportedFits = summary;
+        renderer.domElement.dataset.environmentFit = JSON.stringify(environmentFits);
+        onEnvironmentFitRef.current?.({ ...environmentFits });
+      }
+      for (const effects of stellarEffects.values()) effects.update(clock, warpRef.current, camera, renderer.domElement.height / renderer.getPixelRatio());
+      if (import.meta.env.DEV) {
+        // M5 Package C QA: neutron jet flow and pulsar-beam state per star.
+        const neutrons = [...stellarEffects].map(([id, e]) => ({ id, state: e.neutronState() })).filter(n => n.state);
+        if (neutrons.length) renderer.domElement.dataset.neutronEmission = JSON.stringify(neutrons);
+      }
+      if (interactionOverlay) {
+        interactionOverlay.update({
+          enabled: interactionsRef.current, utcMs: clock, warp: warpRef.current,
+          physicalScale: modeRef.current === 'linear' && sizeRef.current === 'real',
+          bodies: id => {
+            const item = tracker.get(id);
+            return item ? { position: item.group.position, radius: item.body.visible ? item.body.scale.x : 0, visible: item.group.visible } : null;
+          }
+        });
+        if (import.meta.env.DEV) {
+          const report = JSON.stringify(interactionOverlay.state());
+          if (report !== interactionReport) { interactionReport = report; renderer.domElement.dataset.stellarInteractions = report; }
+        }
+      }
+      for (const [id, lens] of lenses) {
+        const item = tracker.get(id);
+        if (!lensSky || !item || !item.group.visible || !item.body.visible) { lens.mesh.visible = false; continue; }
+        item.body.getWorldPosition(lensCenter);
+        lens.update(camera, lensCenter, item.body.scale.x, renderer.domElement.height / renderer.getPixelRatio(), renderer.toneMappingExposure);
+      }
+      if (beltHosts.size) {
+        const pixelRatio = renderer.getPixelRatio();
+        for (const views of beltHosts.values()) for (const view of views) {
+          if (view.group.visible) view.updateLod(camera, renderer.domElement.height, pixelRatio);
+        }
+        if (import.meta.env.DEV) {
+          const report = JSON.stringify([...beltHosts].map(([hostId, views]) => ({ hostId, belts: views.map(view => ({ ...view.report(), visible: view.group.visible })) })));
+          if (report !== beltReport) { beltReport = report; renderer.domElement.dataset.beltSystems = report; }
+        }
+      }
+      if (profiler) {
+        profiler.render(scene, camera);
+        renderer.domElement.dataset.stellarReady = String([...textures.values()].every(t => t.userData.stellarState !== 'generating'));
+        renderer.domElement.dataset.terrestrialReady = String([...terrains.values()].every(t => t.state() !== 'generating'));
+        // Package E performance QA: worker bakes still outstanding for this scene.
+        renderer.domElement.dataset.bakesPending = String([...textures.values()].filter(t => t.userData.stellarState === 'generating' || t.userData.gasState === 'generating').length
+          + [...terrains.values()].filter(t => t.state() === 'generating').length);
+        // Pre-M6 QA: gas giants still showing only the flat placeholder (no preview or 2K map yet).
+        renderer.domElement.dataset.gasUnshown = String([...textures.values()].filter(t => t.userData.gasState === 'generating' && !t.userData.gasPreview).length);
+      } else renderer.render(scene, camera);
+      updateBodyLabels();
+      if (import.meta.env.DEV) {
+        // DEV-only native QA hook (absent from production builds): the exact
+        // camera pose and follow/flight state, to verify inspect-vs-focus.
+        renderer.domElement.dataset.cameraState = JSON.stringify({
+          position: camera.position.toArray(), target: controls.target.toArray(), trackedId,
+          flight: cameraFlight ? cameraFlight.bodyId ?? 'overview' : null,
+          up: camera.up.toArray(), upSign: cameraUpSign, pole: pole.toArray(),
+          near: camera.near, far: camera.far,
+          // M5 Package E (ORR-086) QA: normalised device coordinates of every
+          // positioned body centre (Fit System framing checks).
+          // Pre-M6 Stage 4 QA: world centre and displayed radius (scene units)
+          // appended, for native EXAG overlap checks.
+          bodies: [...tracker].filter(([, item]) => item.group.visible).map(([id, item]) => {
+            const world = worldOf(item), ndc = world.clone().project(camera);
+            return [id, +ndc.x.toFixed(4), +ndc.y.toFixed(4), +ndc.z.toFixed(6),
+              ...world.toArray().map(v => +v.toPrecision(9)), +item.body.scale.x.toPrecision(6)];
+          })
+        });
+      }
+    };
+    const updatePositions = (followSelection = true) => {
+      // Include every star and planet: the previous subset skipped all
+      // terrestrial worlds and only spun gas giants / supported stars.
+      for (const [id, item] of tracker) {
+        setSceneSpin(item.body.quaternion, spinFrames.get(id)!, tree.nodes.get(id)!.scan, clock);
+      }
+      if (physicalLights.size || starRingViews.size || beltHosts.size || ultracoolBodies.size) {
+        // PHYSICAL metre positions at the simulated UTC: independent of
+        // LOG/REAL distances, EXAG radii, layout easing and the camera.
+        const physical = positionsAt(tree, clock, 'linear', 1);
+        for (const [id, view] of starRingViews) {
+          const lit = starRingLights(tree, computeSystemIllumination(tree, clock, id, physical), view.model, lightingExposure);
+          // M5: world light directions rotate with the system frame (n.L preserved).
+          view.updateLights(orientDisplayLightSet(planetaryDisplay(lit.set, planetDisplayRef.current), toWorld), null, lit.hostLight);
+        }
+        // M3 Priority 8: belts use the same per-star physical inputs; the
+        // host star is evaluated per particle at its physical radius.
+        const exploration = planetDisplayRef.current === 'exploration';
+        for (const [id, views] of beltHosts) {
+          const illumination = computeSystemIllumination(tree, clock, id, physical);
+          for (const view of views) {
+            const inputs = beltLightInputs(tree, illumination, id, lightingExposure,
+              Math.sqrt(view.belt.innerM * view.belt.outerM));
+            // Other-star directions are world-space uniforms; the host's own
+            // light is derived per particle from modelMatrix (already rotated).
+            view.updateLights({ ...inputs, others: inputs.others.map(l => ({ ...l, direction: toWorld(l.direction) })) }, exploration);
+            // M3 P8: illustrative Keplerian particle phases from the shared UTC.
+            view.updateTime(clock);
+          }
+        }
+        // M5 Package D: companion starlight on L/T/Y dwarfs (never their own
+        // light), same physical positions/UTC and world rotation as planets.
+        const ultracoolReport: unknown[] = [];
+        for (const [id, dwarf] of ultracoolBodies) {
+          const lit = ultracoolLighting(tree, clock, id, dwarf.family, dwarf.temperatureK, lightingExposure, physical);
+          dwarf.update.updateLights(orientDisplayLightSet(lit.set, toWorld));
+          if (lightingDiagnostics) ultracoolReport.push(ultracoolSummary(id, lit));
+        }
+        const summary: unknown[] = [];
+        const eclipseReport: unknown[] = [];
+        // ORR-089: occluders from the SAME physical solve (never LOG/EXAG).
+        // DEV-only native A/B hook: data-eclipse-review="off" draws the same
+        // frame without eclipses (absent from production builds).
+        // Low: no eclipse solve (the shader term stays uniform-gated at zero occluders).
+        const occluders = !plan.eclipses || (import.meta.env.DEV && renderer.domElement.dataset.eclipseReview === 'off') ? null : eclipseBodies(tree, physical);
+        for (const [id, update] of physicalLights) {
+          const illumination = computeSystemIllumination(tree, clock, id, physical);
+          const set = withEclipses(planetaryDisplay(displayLightSet(illumination, lightingExposure), planetDisplayRef.current),
+            id, occluders, eclipseBounds.get(id) ?? 1);
+          update(orientDisplayLightSet(set, toWorld));
+          if (lightingDiagnostics) summary.push(lightingSummary(illumination, set));
+          if (lightingDiagnostics && set.eclipse) eclipseReport.push({ id, occluders: set.eclipse.occluders.map(o => o.id),
+            masks: set.eclipse.masks, dropped: set.eclipse.dropped, events: eclipseEvents(set.eclipse) });
+        }
+        if (lightingDiagnostics && (warpRef.current === 0 || performance.now() - lightingReportedAt > 250)) {
+          lightingReportedAt = performance.now();
+          renderer.domElement.dataset.physicalLighting = JSON.stringify({ utcMs: clock, exposure: lightingExposure, bodies: summary });
+          renderer.domElement.dataset.ultracoolLighting = JSON.stringify({ utcMs: clock, bodies: ultracoolReport });
+          renderer.domElement.dataset.eclipses = JSON.stringify({ utcMs: clock, receivers: eclipseReport });
+          renderer.domElement.dataset.planetDisplayMode = planetDisplayRef.current;
+        }
+      }
+      const trackedBefore = followSelection && cameraFlight === null && trackedId !== null
+        ? tracker.get(trackedId)?.group.position.clone() : null;
+      const finalPositions = positionsAt(
+        tree, clock, modeRef.current, linearMetresPerUnit, scaleContext);
+      const positions = activeLayoutSource
+        ? blendHierarchyPositions(tree,
+            projectedPositions(activeLayoutSource, clock), finalPositions, layoutAlpha)
+        : finalPositions;
+      for (const [id, item] of tracker) {
+        const point = positions.get(id);
+        if (!point) { item.group.visible = false; continue; }
+        item.group.visible = true;
+        addVec(item.group.position, point);
+      }
+      if (trackedBefore && trackedId !== null) {
+        const tracked = tracker.get(trackedId);
+        if (tracked?.group.visible) {
+          // Local-frame displacement -> world (camera) displacement.
+          const shift = tracked.group.position.clone().sub(trackedBefore).applyQuaternion(frameQuat);
+          camera.position.add(shift);
+          controls.target.add(shift);
+          controls.update();
+        }
+      }
+      for (const { line, parentId } of paths.values()) {
+        const point = parentId !== null ? positions.get(parentId) : { x: 0, y: 0, z: 0 };
+        line.visible = !!point && orbitLinesRef.current;
+        if (point) addVec(line.position, point);
+      }
+    };
+    // Only the focused body's curve is refined to the highest level. Other
+    // paths remain adaptive, rather than allocating 4096 vertices per moon.
+    const precisionIds = (selected: number | null) => {
+      const ids = new Set<number>();
+      if (selected !== null) ids.add(selected);
+      const pair = precisionPairRef.current;
+      if (pair) {
+        ids.add(pair.bodyAId);
+        ids.add(pair.bodyBId);
+      }
+      return ids;
+    };
+    let detailedOrbitIds = precisionIds(selectedRef.current);
+    const rebuildOrbit = (id: number, detailed: boolean) => {
+      const item = paths.get(id);
+      const node = tree.nodes.get(id);
+      if (!item || !node?.orbit.geometry) return;
+      const old = item.line.geometry;
+      const steps = orbitPathSegments(
+        node.orbit.geometry, numberField(node.scan, 'Radius'), detailed);
+      item.line.geometry = makeOrbitGeometry(
+        node.orbit.geometry, modeRef.current, linearMetresPerUnit,
+        steps, node.parentId, scaleContext
+      );
+      morphPaths.delete(id);
+      prepareMorph(id, item.line.geometry, steps);
+      item.line.frustumCulled = !morphPaths.has(id);
+      const idx = freeGeometry.indexOf(old);
+      if (idx !== -1) freeGeometry.splice(idx, 1);
+      old.dispose();
+      freeGeometry.push(item.line.geometry);
+    };
+    const updateDetailedOrbits = (next: Set<number>) => {
+      for (const id of detailedOrbitIds) {
+        if (!next.has(id)) rebuildOrbit(id, false);
+      }
+      for (const id of next) {
+        if (!detailedOrbitIds.has(id)) rebuildOrbit(id, true);
+      }
+      detailedOrbitIds = next;
+      dirty = true;
+    };
+    // Pre-M6 Stage 4: true when a body's EXAG size was limited by its
+    // de-crowding clearance (exaggeratedSpacing.ts). Such a body is framed,
+    // clipped and zoom-limited by its displayed radius, like REAL sizes; the
+    // fixed 6.5-unit EXAG standoff would show a clamped moon as a dot.
+    const exagClamped = (id: number) => {
+      const item = tracker.get(id), node = tree.nodes.get(id);
+      if (sizeRef.current !== 'exaggerated' || !item || !node || !item.body.visible
+        || (node.kind !== 'Star' && node.kind !== 'Planet')) return false;
+      const curve = bodyRadiusInScene(item.sourceRadiusMetres, node.kind, 'exaggerated', linearMetresPerUnit,
+        { isMoon: item.isMoon, siblingMoons: item.siblingMoons });
+      return curve !== null && item.body.scale.x > 0 && item.body.scale.x < curve * 0.999;
+    };
+    const select = (id: number | null, focus = true) => {
+      updateDetailedOrbits(precisionIds(id));
+      const beltCluster = id === null ? undefined : beltClusters.get(id);
+      if (focus) trackedId = beltCluster?.hostId ?? id;
+      for (const [bodyId, item] of tracker) {
+        item.selectedRing.visible = bodyId === id && item.body.visible;
+        for (const belt of item.belts) belt.setSelected(beltCluster?.belt === belt);
+      }
+      if (focus) cameraFlight = null;
+      if (focus && id !== null) {
+        const hostId = beltCluster?.hostId ?? id;
+        const item = tracker.get(hostId);
+        if (item && item.group.visible) {
+          // A belt cluster frames its parent belt's DISPLAYED outer bound.
+          const beltRadius = beltCluster?.belt.group.visible ? beltCluster.belt.outerDisplayRadius() : undefined;
+          const radius = beltRadius ?? item.body.scale.x;
+          const physicalSize = sizeRef.current === 'real' && radius > 0;
+          const byRadius = physicalSize || (!beltCluster && exagClamped(hostId));
+          // Preserve the current view and approach along its camera-to-body
+          // direction. This works from any system position, including a deep
+          // manual pan. Start a new flight from the *displayed* camera pose,
+          // so a second click mid-flight does not snap back to a stale start.
+          const focusEffects = stellarEffects.get(hostId);
+          const effectDistance = focusEffects?.group.visible
+            ? radius * focusEffects.extent / Math.sin(camera.fov * Math.PI / 360) : 0;
+          // Frame a host's complete ring system, not just its sphere.
+          const ringReach = beltCluster ? 0 : 2.6 * Math.max(0, ...item.rings.map(ring => ring.outerDisplayRadius()));
+          const distance = beltCluster
+            ? Math.max(radius * 3, physicalSize ? 1e-7 : 7)
+            : byRadius ? Math.max(radius * 7.5, effectDistance, ringReach, 1e-7)
+            : Math.max(6.5, radius * 7.5, effectDistance, ringReach);
+          // Work in the system's LOCAL frame (orbital plane = XY) so the
+          // 40 deg lift below is relative to the orbital plane; convert the
+          // approach to world (systemFrame rotation) for the camera at the end.
+          const cameraLocal = camera.position.clone().applyQuaternion(frameInverse);
+          const approach = cameraLocal.clone().sub(item.group.position);
+          if (approach.lengthSq() < 1e-12) {
+            approach.copy(cameraLocal).sub(controls.target.clone().applyQuaternion(frameInverse));
+          }
+          if (approach.lengthSq() < 1e-12) approach.set(1, 0.6, 1);
+          approach.normalize();
+          // A wide environment/wind needs a long standoff; along an in-plane
+          // approach that can park the camera behind a companion star (e.g. a
+          // binary partner on the opposite side). Only if another displayed
+          // star (its drawn radius x effect extent) blocks the sight line, lift
+          // the approach to >= 40 deg above the XY orbital plane.
+          // Pre-M6 Stage 4: with EXAG sizes, de-crowded satellites may still
+          // pass each other at conjunction (exaggeratedSpacing.ts SIBLING_FLOOR),
+          // so a displayed planet/moon sphere on the sight line also lifts it
+          // (otherwise the camera can park inside a passing sibling).
+          const blockers = sizeRef.current === 'exaggerated' ? ['Star', 'Planet'] : ['Star'];
+          const blocked = (dir: THREE.Vector3) => {
+            const end = item.group.position.clone().addScaledVector(dir, distance);
+            for (const [otherId, other] of tracker) {
+              if (otherId === hostId || !other.group.visible || !other.body.visible
+                || !blockers.includes(tree.nodes.get(otherId)?.kind ?? '')) continue;
+              const reach = other.body.scale.x * Math.max(1, stellarEffects.get(otherId)?.extent ?? 1);
+              const line = new THREE.Line3(item.group.position, end);
+              if (line.closestPointToPoint(other.group.position, true, focusProbe).distanceTo(other.group.position) < reach) return true;
+            }
+            return false;
+          };
+          if (!beltCluster && blocked(approach) && Math.abs(approach.z) < Math.sin(40 * Math.PI / 180)) {
+            const sign = approach.z < 0 ? -1 : 1;
+            const planar = Math.hypot(approach.x, approach.y) || 1;
+            const elevation = 40 * Math.PI / 180;
+            approach.set(approach.x / planar * Math.cos(elevation), approach.y / planar * Math.cos(elevation), sign * Math.sin(elevation));
+          }
+          approach.applyQuaternion(frameQuat);
+          const destination = worldOf(item).addScaledVector(approach, distance);
+          cameraFlight = {
+            bodyId: hostId,
+            elapsedMs: 0,
+            durationMs: cameraFlightDuration(camera.position.distanceTo(destination)),
+            fromPosition: camera.position.clone(),
+            fromTarget: controls.target.clone(),
+            direction: approach,
+            standoff: distance
+          };
+          // Never let OrbitControls clamp the *starting* view just because
+          // the destination is a tiny REAL-radius moon.
+          const currentDistance = camera.position.distanceTo(controls.target);
+          // Nor clamp the *destination*: a single-star REAL/REAL view (no
+          // orbital span, 1 km/unit floor) can need a standoff far beyond the
+          // default 450 units; clamping it would park the camera inside the star.
+          controls.maxDistance = Math.max(controls.maxDistance, distance * 1.5);
+          controls.minDistance = Math.min(currentDistance,
+            byRadius ? Math.max(radius * 1.2, 1e-9) : 1);
+          camera.near = byRadius
+            ? Math.max(1e-10, Math.min(0.1, radius * 0.02)) : 0.1;
+          camera.far = Math.max(2000, currentDistance * 20,
+            camera.position.distanceTo(worldOf(item)) * 20, distance * 20);
+          camera.updateProjectionMatrix();
+        }
+      }
+      dirty = true;
+    };
+    const systemReach = () => {
+      // Use the *final* post-scan projection, not the previous/morphed
+      // path buffers. The destination must accommodate every observed body
+      // and its complete eccentric path, even while the orbit lines ease.
+      const finalPositions = positionsAt(
+        tree, clock, modeRef.current, linearMetresPerUnit, scaleContext);
+      let reach = 10;
+      for (const [id, item] of tracker) {
+        const point = finalPositions.get(id);
+        if (!point) continue;
+        const distance = Math.hypot(point.x, point.y, point.z);
+        const visibleRadius = item.body.visible ? item.body.scale.x : 0;
+        const haloRadius = item.glow?.visible
+          ? Math.max(item.glow.scale.x, item.glow.scale.y) / 2 : 0;
+        const effects = stellarEffects.get(id);
+        const effectRadius = effects?.group.visible ? visibleRadius * effects.extent : 0;
+        reach = Math.max(reach, distance + Math.max(visibleRadius, haloRadius, effectRadius, 3));
+        for (const belt of item.belts) {
+          if (belt.group.visible) reach = Math.max(reach, distance + belt.outerDisplayRadius());
+        }
+        for (const ring of item.rings) reach = Math.max(reach, distance + ring.outerDisplayRadius());
+      }
+      // Paths are included even when the ORBITS toggle is off. A newly
+      // discovered eccentric planet must never be clipped at apoapsis.
+      for (const [id, { line, parentId }] of paths) {
+        const parent = parentId === null
+          ? { x: 0, y: 0, z: 0 } : finalPositions.get(parentId);
+        if (!parent) continue;
+        const parentDistance = Math.hypot(parent.x, parent.y, parent.z);
+        const destinationVertices = morphPaths.get(id)?.to;
+        if (destinationVertices) {
+          let farthest = 0;
+          for (let i = 0; i < destinationVertices.length; i += 3) {
+            farthest = Math.max(farthest, Math.hypot(destinationVertices[i],
+              destinationVertices[i + 1], destinationVertices[i + 2]));
+          }
+          reach = Math.max(reach, parentDistance + farthest);
+        } else {
+          line.geometry.computeBoundingSphere();
+          const sphere = line.geometry.boundingSphere;
+          reach = Math.max(reach, parentDistance +
+            (sphere?.center.length() ?? 0) + (sphere?.radius ?? 0));
+        }
+      }
+      return reach;
+    };
+    const systemFitDistance = () => {
+      const viewportAspect = Math.max(1, element.clientWidth) /
+        Math.max(1, element.clientHeight);
+      return overviewCameraDistance(systemReach(), camera.fov, viewportAspect);
+    };
+    const fitView = () => {
+      // User-initiated DISTANCE changes and new systems retain an immediate
+      // full-system fit. Live scans animate to this *same* complete envelope.
+      const direction = camera.position.clone().sub(controls.target);
+      if (direction.lengthSq() < 1e-8) direction.set(1, 0.6, 1);
+      const distance = systemFitDistance();
+      camera.near = 0.1;
+      camera.far = Math.max(2000, distance * 8);
+      camera.updateProjectionMatrix();
+      controls.minDistance = 1;
+      controls.maxDistance = Math.max(450, distance * 4);
+      controls.target.set(0, 0, 0);
+      camera.position.copy(direction.normalize().multiplyScalar(distance));
+      controls.update();
+    };
+    const startScanOverviewFlight = () => {
+      // Discovery intentionally releases body-follow to reveal the whole
+      // observed system; keep the selected body/inspector highlighted.
+      // Starting from the actual current pose avoids a camera teleport.
+      // M5 Package E (ORR-086): the Fit System control reuses this exact
+      // flight: same envelope (systemReach: every positioned body, complete
+      // known orbit paths, rings, belts and stellar effects), same easing,
+      // current viewing direction preserved, follow released, selection,
+      // clock and warp untouched. Unknown positions add nothing.
+      // Only a truly coincident camera/target is degenerate: a REAL-size
+      // close-up of a small moon legitimately sits ~1e-5 units away, and an
+      // absolute 1e-8 squared threshold used to discard that view direction.
+      const direction = camera.position.clone().sub(controls.target);
+      if (!(direction.lengthSq() > 1e-30)) direction.set(1, 0.6, 1).applyQuaternion(frameQuat);
+      direction.normalize();
+      const distance = systemFitDistance();
+      const destination = direction.clone().multiplyScalar(distance);
+      const travelDistance = camera.position.distanceTo(destination) +
+        controls.target.length();
+      trackedId = null;
+      cameraFlight = {
+        bodyId: null,
+        elapsedMs: 0,
+        durationMs: scanOverviewFlightDuration(travelDistance),
+        fromPosition: camera.position.clone(),
+        fromTarget: controls.target.clone(),
+        direction,
+        standoff: distance
+      };
+      const currentDistance = camera.position.distanceTo(controls.target);
+      controls.minDistance = Math.min(1, currentDistance);
+      controls.maxDistance = Math.max(450, distance * 4, currentDistance * 1.05);
+      // Preserve a tiny REAL-mode near plane during the flight's first
+      // frames; an immediate 0.1 reset can clip a zoomed-in moon.
+      camera.near = Math.min(camera.near, 0.1);
+      camera.far = Math.max(2000, distance * 8,
+        camera.position.length() * 4);
+      camera.updateProjectionMatrix();
+      dirty = true;
+    };
+    // Scale-mode changes only rewrite belt uniforms (no geometry upload).
+    const refreshBelts = () => {
+      for (const [hostId, views] of beltHosts) {
+        const source = tracker.get(hostId)?.sourceRadiusMetres ?? null;
+        for (const view of views) {
+          const mapping = beltMapping(hostId, view.belt, source);
+          view.group.visible = mapping !== null;
+          if (mapping) view.setDisplay(mapping, beltSpriteRadius(sizeRef.current, linearMetresPerUnit));
+        }
+      }
+    };
+    const setSizeMode = (mode: BodySizeMode) => {
+      if (sizeRef.current === mode) return;
+      cameraFlight = null; // Manual mode changes take precedence over an in-flight focus.
+      sizeRef.current = mode;
+      applySizes(mode);
+    };
+    const applySizes = (mode: BodySizeMode) => {
+      for (const [id, item] of tracker) {
+        const node = tree.nodes.get(id);
+        if (!node || (node.kind !== 'Star' && node.kind !== 'Planet')) continue;
+        const shownRadius = bodyRadiusInScene(item.sourceRadiusMetres, node.kind,
+          mode, linearMetresPerUnit, {
+            isMoon: item.isMoon, siblingMoons: item.siblingMoons, limit: exagRadii.get(id)
+          });
+        const radius = shownRadius ?? 0;
+        item.body.visible = shownRadius !== null;
+        const factor = mode === 'real' ? item.radiusFactor : 1;
+        item.body.scale.setScalar(radius * factor);
+        item.selectedRing.scale.setScalar(radius * factor);
+        item.selectedRing.visible = id === selectedRef.current && item.body.visible;
+        if (item.glow) {
+          item.glow.visible = mode === 'exaggerated' && item.body.visible;
+          item.glow.scale.set(haloDiameter(id, radius), haloDiameter(id, radius), 1);
+        }
+        const effects = stellarEffects.get(id);
+        if (effects) {
+          effects.group.visible = item.body.visible;
+          effects.group.scale.setScalar(radius * factor);
+        }
+        // Genuine rings and belt placeholders follow the body's size scale.
+        // The orbital paths and current camera framing remain unaffected.
+        // Ring shading/shadows stay in physical host radii (unchanged).
+        for (const ring of item.rings) {
+          const span = ring.model.profile!;
+          const map = ringDisplayMapping(span.innerM, span.outerM, radius, mode, linearMetresPerUnit, item.sourceRadiusMetres);
+          if (map) ring.setDisplay(map);
+        }
+        beltHostRadius.set(id, radius);
+      }
+      refreshBelts();
+      reportRingDisplay();
+      // Resizing meshes must preserve the camera position, target, and follow
+      // state. Only adjust the near plane and zoom limit for tiny real bodies.
+      const cluster = selectedRef.current === null
+        ? undefined : beltClusters.get(selectedRef.current);
+      const selectedBody = selectedRef.current === null
+        ? null : tracker.get(cluster?.hostId ?? selectedRef.current);
+      const physicalRadius = (mode === 'real' || (!cluster && selectedRef.current !== null && exagClamped(selectedRef.current)))
+        && selectedBody?.body.visible
+        ? cluster ? cluster.belt.outerDisplayRadius() : selectedBody.body.scale.x
+        : null;
+      const currentZoom = camera.position.distanceTo(controls.target);
+      const preferredMinDistance = physicalRadius === null ? 1
+        : Math.max(physicalRadius * 1.2, 1e-9);
+      controls.minDistance = Math.min(preferredMinDistance, currentZoom);
+      camera.near = Math.max(1e-10, Math.min(
+        0.1,
+        physicalRadius === null ? 0.1 : physicalRadius * 0.02,
+        currentZoom * 0.1
+      ));
+      camera.updateProjectionMatrix();
+      dirty = true;
+    };
+    const setMode = (mode: DistanceMode) => {
+      if (modeRef.current === mode) return;
+      cameraFlight = null;
+      activeLayoutSource = null; // Explicit distance-mode changes never use journal easing.
+      morphPaths.clear();
+      layoutAlpha = 1;
+      modeRef.current = mode;
+      for (const [id, { line }] of paths) {
+        const orbit = tree.nodes.get(id)?.orbit.geometry;
+        if (!orbit) continue;
+        const oldGeometry = line.geometry;
+        line.geometry = makeOrbitGeometry(
+          orbit, mode, linearMetresPerUnit,
+          orbitPathSegments(orbit, numberField(tree.nodes.get(id)!.scan, 'Radius'),
+            detailedOrbitIds.has(id)),
+          tree.nodes.get(id)!.parentId, scaleContext
+        );
+        const index = freeGeometry.indexOf(oldGeometry);
+        if (index !== -1) freeGeometry.splice(index, 1);
+        oldGeometry.dispose();
+        freeGeometry.push(line.geometry);
+        line.frustumCulled = true;
+      }
+      trackedId = null;
+      // EXAG clearances depend on the distance mapping: re-limit the sizes.
+      exagRadii = exaggeratedSpacingRadii(tree, mode, linearMetresPerUnit, scaleContext);
+      if (sizeRef.current === 'exaggerated') applySizes('exaggerated');
+      refreshBelts();
+      updatePositions(false);
+      fitView();
+      dirty = true;
+    };
+    const setOrbitLines = (visible: boolean) => {
+      orbitLinesRef.current = visible;
+      // Paths are still retained for later toggles and camera fitting.
+      updatePositions(false);
+      dirty = true;
+    };
+    const setBodyLabels = (visible: boolean) => {
+      bodyLabelsRef.current = visible;
+      labelLayer.hidden = !visible;
+      if (!visible) {
+        labelButtons.clear();
+        labelLayer.replaceChildren();
+      }
+      dirty = true;
+    };
+    const setPrecisionPair = (pair: { bodyAId: number; bodyBId: number } | null) => {
+      precisionPairRef.current = pair;
+      updateDetailedOrbits(precisionIds(selectedRef.current));
+    };
+    const inspect = (id: number | null) => {
+      // Highlight and refine the orbit exactly like a focus, but never touch
+      // the camera pose: only release a follow/fly-to of a different body.
+      select(id, false);
+      const hostId = id === null ? null : beltClusters.get(id)?.hostId ?? id;
+      trackedId = followAfterInspect(trackedId, hostId);
+      if (cameraFlight && inspectCancelsFlight(cameraFlight.bodyId, hostId)) cameraFlight = null;
+      dirty = true;
+    };
+    sceneActions.current = {
+      select,
+      inspect,
+      setMode,
+      setSizeMode,
+      setOrbitLines,
+      setBodyLabels,
+      setPrecisionPair,
+      redraw: () => { dirty = true; },
+      setSky: view => {
+        if (sceneSky.apply(view)) refreshLenses();
+        reportSky();
+        dirty = true;
+      },
+      setSkyLayers: layers => {
+        // A layer key change rebuilt the background AND invalidated the lens
+        // cube; point every lens at the matching new cube.
+        if (sceneSky.setLayers(layers)) refreshLenses();
+        reportSky();
+        dirty = true;
+      },
+      setReviewView: view => {
+        // DEV review framing: centre the listed bodies, fixed view direction.
+        updatePositions(false);
+        const items = view.fitIds.map(id => tracker.get(id)).filter(item => item?.group.visible) as SceneObject[];
+        if (!items.length) return;
+        const centre = new THREE.Vector3();
+        for (const item of items) centre.add(item.group.position);
+        centre.divideScalar(items.length);
+        let reach = 0;
+        for (const item of items) reach = Math.max(reach, item.group.position.distanceTo(centre)
+          + Math.max(item.body.scale.x, ...(view.bodyOnly ? [] : item.rings.map(ring => ring.outerDisplayRadius())), 1e-9));
+        const distance = reach * (view.margin ?? 1.35) / Math.tan(camera.fov * Math.PI / 360);
+        const el = view.elevationDeg * Math.PI / 180, az = view.azimuthDeg * Math.PI / 180;
+        cameraFlight = null;
+        trackedId = view.fitIds[0];
+        // Elevation/azimuth stay defined in the LOCAL frame (XY = orbital
+        // plane) and the review camera keeps its pre-M5 up axis (local +Y), so
+        // DEV review canvases frame the system exactly as their approved
+        // baselines did; only the Galactic background differs. A later
+        // left-drag re-derives the turntable state about the pole.
+        controls.target.copy(centre).applyQuaternion(frameQuat);
+        camera.position.set(centre.x + distance * Math.cos(el) * Math.cos(az), centre.y + distance * Math.cos(el) * Math.sin(az), centre.z + distance * Math.sin(el)).applyQuaternion(frameQuat);
+        camera.up.set(0, 1, 0).applyQuaternion(frameQuat);
+        camera.near = Math.max(1e-9, distance * 1e-3);
+        camera.far = Math.max(2000, distance * 200);
+        camera.updateProjectionMatrix();
+        controls.minDistance = Math.min(controls.minDistance, distance * 0.1);
+        controls.maxDistance = Math.max(controls.maxDistance, distance * 4);
+        controls.update();
+        dirty = true;
+      },
+      fitSystem: () => {
+        startScanOverviewFlight();
+        dirty = true;
+      },
+      resetNow: () => {
+        clock = Date.now();
+        simulatedUtcRef.current = clock;
+        onTimeRef.current(clock);
+        dirty = true;
+      },
+      seekTime: (utcMs: number) => {
+        if (!Number.isFinite(utcMs)) return;
+        clock = utcMs;
+        simulatedUtcRef.current = clock;
+        onTimeRef.current(clock);
+        dirty = true;
+      }
+    };
+    updatePositions(false);
+    select(selectedRef.current, false);
+    if (previousScene) {
+      const projected = positionsAt(
+        tree, clock, modeRef.current, linearMetresPerUnit, scaleContext);
+      if (hasNewPositionedBody(previousScene.projection.tree, tree, projected)) {
+        // A new positioned star/world deserves a smooth system overview,
+        // whether or not its Scan changed the LOG family extrema.
+        startScanOverviewFlight();
+      } else {
+        // Routine rescan events retain the exact user's zoom and follow.
+        controls.update();
+      }
+    } else {
+      // A newly opened system begins at the established system overview.
+      fitView();
+    }
+
+    const advanceVisualMotion = (elapsedMs: number) => {
+      if (activeLayoutSource) {
+        layoutElapsedMs += elapsedMs;
+        layoutAlpha = motionEase(layoutElapsedMs, LAYOUT_EASE_MS);
+        for (const [id, morph] of morphPaths) {
+          const line = paths.get(id)?.line;
+          if (!line) continue;
+          const attribute = line.geometry.getAttribute('position') as THREE.BufferAttribute;
+          blendPathVertices(morph.from, morph.to, layoutAlpha,
+            attribute.array as Float32Array);
+          attribute.needsUpdate = true;
+        }
+        if (layoutElapsedMs >= LAYOUT_EASE_MS) {
+          activeLayoutSource = null;
+          layoutAlpha = 1;
+          for (const id of morphPaths.keys()) {
+            const line = paths.get(id)?.line;
+            if (!line) continue;
+            line.geometry.computeBoundingSphere();
+            line.frustumCulled = true;
+          }
+          morphPaths.clear();
+        }
+      }
+    };
+    const animateCameraFlight = (elapsedMs: number) => {
+      if (!cameraFlight) return;
+      const flight = cameraFlight;
+      const body = flight.bodyId === null ? null : tracker.get(flight.bodyId);
+      if (flight.bodyId !== null && !body?.group.visible) {
+        cameraFlight = null;
+        return;
+      }
+      flight.elapsedMs += elapsedMs;
+      const fraction = motionEase(flight.elapsedMs, flight.durationMs);
+      const arriving = flight.elapsedMs >= flight.durationMs;
+      const pose = cameraFlightPose(
+        flight.fromPosition, flight.fromTarget,
+        body ? worldOf(body) : { x: 0, y: 0, z: 0 },
+        flight.direction, flight.standoff, fraction
+      );
+      camera.position.set(pose.position.x, pose.position.y, pose.position.z);
+      controls.target.set(pose.target.x, pose.target.y, pose.target.z);
+      controls.update();
+      if (arriving) {
+        cameraFlight = null;
+        if (flight.bodyId === null) {
+          // Overview reached (ORR-086): restore the finite overview clipping
+          // range. A tiny REAL-size near plane kept from a close-up would
+          // otherwise waste depth precision across the whole system.
+          camera.near = 0.1;
+          camera.far = Math.max(2000, flight.standoff * 8, camera.position.length() * 4);
+          camera.updateProjectionMatrix();
+          controls.minDistance = Math.min(1, camera.position.distanceTo(controls.target));
+        }
+      }
+    };
+
+    const raycaster = new THREE.Raycaster();
+    const mouse = new THREE.Vector2();
+    const updatePanSpeed = () => {
+      // Default OrbitControls panning scales with camera-target distance.
+      // Zooming deep into a physical moon can make a 100-pixel drag move
+      // only a few kilometres. Keep a bounded framing-scale pan rate.
+      const chosenId = selectedRef.current;
+      const selectedBody = chosenId === null ? null :
+        tracker.get(beltClusters.get(chosenId)?.hostId ?? chosenId);
+      if (!selectedBody || !selectedBody.group.visible) {
+        controls.panSpeed = 1;
+        return;
+      }
+      let reference = selectedBody.body.visible ? selectedBody.body.scale.x * 7.5 : 0;
+      const pair = precisionPairRef.current;
+      if (pair) {
+        const first = tracker.get(pair.bodyAId);
+        const second = tracker.get(pair.bodyBId);
+        if (first?.group.visible && second?.group.visible) {
+          reference = Math.max(reference,
+            first.group.position.distanceTo(second.group.position) * 3);
+        }
+      }
+      // Free panning far away from the selected world uses normal sensitivity.
+      controls.panSpeed = controls.target.distanceTo(worldOf(selectedBody)) >
+        reference * 4
+        ? 1
+        : panSpeedForCloseView(camera.position.distanceTo(controls.target), reference);
+    };
+
+    let pointerDown: { x: number; y: number; button: number; onCanvas: boolean; labelId: number | null } | null = null;
+    const down = (event: PointerEvent) => {
+      if (event.button === 0 || event.button === 2) {
+        cameraFlight = null; // Pointer input always takes over from the animation.
+        pointerDown = {
+          x: event.clientX, y: event.clientY, button: event.button,
+          onCanvas: event.target === renderer.domElement,
+          // Identity is fixed at press time (labels move with their bodies).
+          labelId: event.button === 0 ? labelIdAt(event.target) : null
+        };
+        updatePanSpeed();
+      }
+    };
+    const move = (event: PointerEvent) => {
+      // The 3D clock is often paused during close encounters. Camera panning
+      // must invalidate its view on EVERY right-button movement rather than
+      // relying on OrbitControls' change notification. The initial manual-pan
+      // move clears pointerDown to disengage following; subsequent movements
+      // must still repaint while the button remains held.
+      if (isRightPanHeld(event.buttons)) dirty = true;
+      if (!pointerDown) return;
+      const dx = event.clientX - pointerDown.x;
+      const dy = event.clientY - pointerDown.y;
+      if (isManualPanDrag(pointerDown.button, event.buttons, dx, dy)) {
+        // A meaningful right-drag, including one starting over a label,
+        // disengages camera following without changing body selection.
+        trackedId = null;
+        pointerDown = null;
+      }
+    };
+    const up = (event: PointerEvent) => {
+      // Flush the final camera transform even when manual-pan tracking was
+      // cleared earlier in the gesture.
+      if (event.button === 2) dirty = true;
+      if (!pointerDown) return;
+      const start = pointerDown;
+      pointerDown = null;
+      // ORR-036: a short primary click on a label selects, flies to and
+      // follows its body (same focus action as the body list's double-click).
+      const labelled = labelActivation(start.labelId, start.button, event.button,
+        event.clientX - start.x, event.clientY - start.y);
+      if (labelled !== null) {
+        onSelectRef.current(labelled);
+        return;
+      }
+      if (!isSceneBodyPick(start.onCanvas, start.button, event.button,
+        event.clientX - start.x, event.clientY - start.y)) return;
+      const rect = renderer.domElement.getBoundingClientRect();
+      mouse.set(
+        ((event.clientX - rect.left) / rect.width) * 2 - 1,
+        -((event.clientY - rect.top) / rect.height) * 2 + 1
+      );
+      raycaster.setFromCamera(mouse, camera);
+      const found = raycaster.intersectObjects(pickables, false)[0];
+      if (found && typeof found.object.userData.bodyId === 'number') {
+        onSelectRef.current(found.object.userData.bodyId);
+        return;
+      }
+      // Missed every mesh: tiny bodies (e.g. a REAL-size white dwarf) are
+      // picked within a few pixels of their projected centre, without
+      // enlarging their physical geometry.
+      const tiny: { id: number; x: number; y: number; radiusPx: number }[] = [];
+      const halfHeight = rect.height / 2, focal = halfHeight / Math.tan(camera.fov * Math.PI / 360);
+      for (const [bodyId, item] of tracker) {
+        if (!item.group.visible || !item.body.visible) continue;
+        const centre = item.group.getWorldPosition(new THREE.Vector3());
+        const depth = centre.clone().applyMatrix4(camera.matrixWorldInverse).z;
+        if (depth >= 0) continue;
+        const ndc = centre.project(camera);
+        tiny.push({ id: bodyId, x: (ndc.x + 1) / 2 * rect.width, y: (1 - ndc.y) / 2 * rect.height,
+          radiusPx: item.body.scale.x * focal / -depth });
+      }
+      const picked = nearestTinyBodyPick(tiny, event.clientX - rect.left, event.clientY - rect.top);
+      if (picked !== null) onSelectRef.current(picked);
+    };
+    const cancel = () => {
+      pointerDown = null;
+      dirty = true;
+    };
+    // M5 left-drag rotation (OrbitControls.enableRotate is false): turntable
+    // about the system pole with continuous over-the-pole traversal; see
+    // src/domain/orbitNavigation.ts. Modifier+left drags stay OrbitControls
+    // pans and a second touch hands over to its dolly/pan, as before.
+    const activePointers = new Set<number>();
+    let rotateDrag: { pointerId: number; x: number; y: number } | null = null;
+    const rotateDown = (event: PointerEvent) => {
+      activePointers.add(event.pointerId);
+      if (activePointers.size !== 1) { rotateDrag = null; return; }
+      if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      rotateDrag = { pointerId: event.pointerId, x: event.clientX, y: event.clientY };
+      // Re-derive the turntable sign from the CURRENT view (e.g. after a DEV
+      // review framing); for normal poses this is a no-op.
+      cameraUpSign = upSignFor(camera.up, pole);
+      camera.up.copy(pole).multiplyScalar(cameraUpSign);
+    };
+    const rotateMove = (event: PointerEvent) => {
+      if (!rotateDrag || event.pointerId !== rotateDrag.pointerId) return;
+      if ((event.buttons & 1) === 0) { rotateDrag = null; return; }
+      const dx = event.clientX - rotateDrag.x, dy = event.clientY - rotateDrag.y;
+      rotateDrag.x = event.clientX; rotateDrag.y = event.clientY;
+      if (dx === 0 && dy === 0) return;
+      const height = element.clientHeight;
+      const offset = camera.position.clone().sub(controls.target);
+      const next = orbitDrag({ offset: { x: offset.x, y: offset.y, z: offset.z }, upSign: cameraUpSign },
+        pole, dragRadians(dx, height), dragRadians(dy, height));
+      cameraUpSign = next.upSign;
+      camera.up.copy(pole).multiplyScalar(cameraUpSign);
+      camera.position.copy(controls.target).add(offset.set(next.offset.x, next.offset.y, next.offset.z));
+      controls.update();
+      dirty = true;
+    };
+    const rotateEnd = (event: PointerEvent) => {
+      activePointers.delete(event.pointerId);
+      if (rotateDrag?.pointerId === event.pointerId) rotateDrag = null;
+    };
+    element.addEventListener('pointerdown', rotateDown);
+    element.addEventListener('pointermove', rotateMove);
+    element.addEventListener('pointerup', rotateEnd);
+    element.addEventListener('pointercancel', rotateEnd);
+    // Listen at the same host as OrbitControls: canvas events and clicks
+    // on label children both bubble here, even under pointer capture.
+    const cancelFlightOnWheel = () => { cameraFlight = null; };
+    element.addEventListener('wheel', cancelFlightOnWheel, { passive: true });
+    element.addEventListener('pointerdown', down);
+    element.addEventListener('pointermove', move);
+    element.addEventListener('pointerup', up);
+    element.addEventListener('pointercancel', cancel);
+    const changed = () => {
+      updatePanSpeed();
+      dirty = true;
+    };
+    controls.addEventListener('change', changed);
+    updatePanSpeed();
+
+    const resize = () => {
+      const width = Math.max(1, element.clientWidth);
+      const height = Math.max(1, element.clientHeight);
+      camera.aspect = width / height;
+      camera.updateProjectionMatrix();
+      renderer.setSize(width, height, false);
+      dirty = true;
+    };
+    const observer = new ResizeObserver(resize);
+    observer.observe(element);
+    const visibilityChanged = () => {
+      // Hidden windows suspend playback; resuming does not jump to wall-clock now.
+      prev = performance.now();
+      if (renderVisibility.visible()) dirty = true;
+    };
+    document.addEventListener('visibilitychange', visibilityChanged);
+    resize();
+    // Package E performance correction: compile this scene's programs with
+    // KHR_parallel_shader_compile (prepareSceneAsync polls completion instead
+    // of blocking the main thread) BEFORE its first draw. Until then the
+    // canvas keeps the previous scene's last frame and the UI stays live;
+    // the clock still advances. Programs shared with the retired scene are
+    // reused (it is released only after this). Without the extension Three
+    // reports programs ready at once and the first draw links them.
+    // If the window is already HIDDEN at this point the scene is marked ready
+    // without preparation and its first visible draw links the programs
+    // (Package F probe: minimise -> switch -> restore prepared while minimised
+    // and showed no task > 50 ms; see the Package F audit, follow-up F-11).
+    let ready = false;
+    let skyApplied = false;
+    const applySky = () => {
+      if (disposed || skyApplied) return;
+      skyApplied = true;
+      sceneSky.apply(skyViewRef.current); // idempotent if a view/layer action already applied it
+      refreshLenses(); reportSky(); dirty = true;
+    };
+    const markReady = (failed?: unknown) => {
+      if (disposed) return;
+      if (failed) console.warn('Orbitographer: async program preparation failed; drawing directly.', failed);
+      ready = true;
+      releaseRetired(surfaceRef.current, renderer);
+      if (import.meta.env.DEV) renderer.domElement.dataset.scenePreparedMs = String(Math.round(performance.now() - preparationStarted));
+      dirty = true;
+    };
+    const preparationStarted = performance.now();
+    if (import.meta.env.DEV) { renderer.domElement.dataset.scenePreparedMs = ''; renderer.domElement.dataset.bakesPending = ''; renderer.domElement.dataset.sceneAddress = tree.address; }
+    // Three short tasks instead of one long one: this construction task, then
+    // the CPU sky model (sceneSky.warm), then the GPU bake (applySky) and
+    // asynchronous program preparation.
+    let skyTimer = window.setTimeout(() => {
+      if (disposed) return;
+      sceneSky.warm(skyViewRef.current);
+      skyTimer = window.setTimeout(() => {
+        if (disposed) return;
+        applySky();
+        if (renderVisibility.visible()) {
+          prepareSceneAsync(renderer, scene, camera, () => disposed || renderer.getContext().isContextLost()).then(() => markReady(), markReady);
+        } else markReady();
+      }, 0);
+    }, 0);
+
+    function frame(now: number) {
+      if (disposed) return;
+      // No arbitrary two-second clock cap while visible: a slow frame
+      // must not silently erase real elapsed time from the ephemeris.
+      const elapsed = Math.max(0, now - prev);
+      prev = now;
+      // Hidden/minimized window: no GPU rendering, no simulation backlog.
+      if (renderVisibility.visible() && warpRef.current > 0) {
+        clock = advanceClock(clock, elapsed, warpRef.current);
+        simulatedUtcRef.current = clock;
+        dirty = true;
+      }
+      if (renderVisibility.visible() && (activeLayoutSource || cameraFlight)) {
+        pendingMotionMs += elapsed;
+        dirty = true;
+      } else {
+        pendingMotionMs = 0;
+      }
+      if (ready && needsPrepare) {
+        needsPrepare = false;
+        ready = false;
+        prepareSceneAsync(renderer, scene, camera, () => disposed || renderer.getContext().isContextLost()).then(() => markReady(), markReady);
+      }
+      // Package E performance correction: pending texture uploads are spread
+      // over frames (uploadBudget.ts); the draw waits until none remain.
+      const drawDue = ready && renderVisibility.visible() && dirty && now >= renderDue;
+      const uploadsDone = drawDue ? uploadTexturesWithinBudget(renderer, scene) : true;
+      updateStatus(now, !uploadsDone);
+      if (drawDue && uploadsDone) {
+        // Clear BEFORE drawing. updatePositions/controls.update may trigger
+        // another camera change during this frame; don't erase that pending
+        // redraw when the scene is paused.
+        dirty = false;
+        // Both animations use wall-clock frame delta, not simulation warp.
+        // Their shared layout fraction is applied to paths and moving bodies.
+        const motionStep = pendingMotionMs;
+        pendingMotionMs = 0;
+        advanceVisualMotion(motionStep);
+        updatePositions();
+        animateCameraFlight(motionStep);
+        draw();
+        renderDue = nextRenderDue(renderDue, now);
+      }
+      if (now - latestClockReport > (precisionPairRef.current ? 150 : 500)) {
+        onTimeRef.current(clock);
+        latestClockReport = now;
+      }
+      rafId = requestAnimationFrame(frame);
+    }
+    rafId = requestAnimationFrame(frame);
+    return () => {
+      disposed = true;
+      clearTimeout(skyTimer);
+      renderer.domElement.removeEventListener('webglcontextlost', onWebglContextLost);
+      cancelAnimationFrame(rafId);
+      renderVisibility.dispose();
+      // React reconstructs a new WebGL scene for every accepted journal
+      // snapshot. Transfer the visible projection (even if mid-transition)
+      // and camera pose to the next instance; different systems discard it.
+      continuityRef.current = {
+        address: tree.address,
+        mode: modeRef.current,
+        projection: {
+          tree, scale: scaleContext, metresPerUnit: linearMetresPerUnit,
+          ...(activeLayoutSource ? { from: activeLayoutSource, blend: layoutAlpha } : {})
+        },
+        cameraPosition: camera.position.clone(),
+        cameraTarget: controls.target.clone(),
+        near: camera.near,
+        far: camera.far,
+        minDistance: controls.minDistance,
+        maxDistance: controls.maxDistance,
+        trackedId,
+        cameraUpSign,
+        cameraFlight: cameraFlight ? {
+          ...cameraFlight,
+          fromPosition: cameraFlight.fromPosition.clone(),
+          fromTarget: cameraFlight.fromTarget.clone(),
+          direction: cameraFlight.direction.clone()
+        } : null
+      };
+      sceneActions.current = null;
+      // Retire (don't dispose) this scene's GPU resources: the next scene may
+      // share its programs and textures' slots until its own compile is done.
+      const retire = () => {
+        sphere.dispose();
+        haloMap.dispose();
+        for (const texture of textures.values()) texture.dispose();
+        for (const terrain of terrains.values()) terrain.dispose();
+        for (const shells of terrainShells) shells.dispose();
+        for (const sky of atmosphereShells) sky.dispose();
+        for (const item of tracker.values()) for (const ring of item.rings) ring.dispose();
+        for (const views of beltHosts.values()) for (const view of views) view.dispose();
+        for (const geometry of freeGeometry) geometry.dispose();
+        for (const material of allMaterials) material.dispose();
+        for (const effects of stellarEffects.values()) effects.dispose();
+        for (const lens of lenses.values()) lens.dispose();
+        sceneSky.dispose();
+        interactionOverlay?.dispose();
+      };
+      observer.disconnect();
+      document.removeEventListener('visibilitychange', visibilityChanged);
+      controls.removeEventListener('change', changed);
+      element.removeEventListener('wheel', cancelFlightOnWheel);
+      element.removeEventListener('pointerdown', down);
+      element.removeEventListener('pointermove', move);
+      element.removeEventListener('pointerup', up);
+      element.removeEventListener('pointercancel', cancel);
+      element.removeEventListener('pointerdown', rotateDown);
+      element.removeEventListener('pointermove', rotateMove);
+      element.removeEventListener('pointerup', rotateEnd);
+      element.removeEventListener('pointercancel', rotateEnd);
+      controls.dispose();
+      labelLayer.removeEventListener('click', keyboardActivateLabel);
+      labelButtons.clear();
+      labelLayer.remove();
+      statusBadge.remove();
+      profiler?.dispose();
+      const surface = surfaceRef.current;
+      if (surface && surface.renderer === renderer) {
+        // Bounded: at most two retired scenes are kept (the oldest is released
+        // at once); all of them are released when the next scene is ready
+        // (markReady -> releaseRetired).
+        surface.retired.push(retire);
+        if (surface.retired.length > 2) surface.retired.shift()!();
+      } else retire();
+    };
+  }, [tree, webglGeneration, surfaceMode, brownEnhanced, youngEnvironment, evolvedEnvironment, compactEffects, terrestrialLibrary, reviewAtmosphere, reviewRings, reviewBelts,
+    featureCraters, featureAtmospheres, featurePlasma, featureLensing, featureBelts]);
+  // Declared AFTER the scene effect so, on unmount, the scene's cleanup has
+  // retired its resources before the persistent surface is released.
+  useEffect(() => () => {
+    if (surfaceRef.current) releaseOrrerySurface(surfaceRef.current);
+    surfaceRef.current = null;
+  }, []);
+
+  return <div ref={host} className="orbit-scene" aria-label="Interactive three-dimensional orrery" />;
+}

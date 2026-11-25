@@ -1,0 +1,28 @@
+# Orbital propagation and display scales
+
+Orbitographer models known bodies using a validated **Keplerian two-body solution**, preserving journal-supplied hierarchy and orbital elements. An inferred orbit or missing phase is not equivalent to an observed instantaneous location.
+
+## Physical solution
+
+For suitable recorded elements, mean anomaly evolves as M(t) = M0 + n(t - t0), where n = 2π/P. The Kepler solver finds the eccentric anomaly from M = E - e sin(E), then calculates the orbital radius and true anomaly. Orientation comes from the journal elements and parent hierarchy. Safeguards handle invalid periods, epochs, eccentricity and unresolved parent links.
+
+Barycentres and parent-relative offsets must be resolved consistently. Every calculation uses the **same simulated UTC**. The clock can pause, run at 1× or accelerate, and reset to Now without silently discarding a user-selected timeline when a view setting changes.
+
+The actual physical position is in metres. Lighting, eclipses, close-approach screening and other science use this physical representation, never the compressed screen position.
+
+## Display-only scaling
+
+- **REAL distance:** a consistent linear transform in metres per scene unit, preserving relative separations and orbital shapes.
+- **LOG distance:** parent-relative compression so wide hierarchies remain navigable; it is an explicitly illustrative transform.
+- **REAL body size:** known physical radii and ring radii follow the consistent size conversion; absent radii remain unknown.
+- **EXAG body size:** illustrative size curves for legibility, independent of physical irradiance and encounter calculations.
+
+An orbit path and its moving body must use the same transform at the same simulated time. LOG/EXAG does not constitute a physical scale model, and labels must not imply otherwise.
+
+## System orientation
+
+Sol uses an astronomical J2000 ecliptic orientation. Other systems use a deterministic identity-seeded whole-system rotation so orbital planes do not all share an artificial Galactic alignment. This display transform never changes internal relative inclinations or physics.
+
+## Confidence
+
+Distinguish recorded elements, derived positions, geometry-only orbits, illustrative orientation and unknown phase. Test extreme eccentricity, retrograde and inclined orbits, deep barycentre hierarchies, wide systems, large exact addresses and the continuity of visual transformations.

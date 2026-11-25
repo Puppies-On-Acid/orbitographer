@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="512" viewBox="0 0 1024 512">
+<!-- Orbitographer original M3 dark basaltic world study. No third-party pixels. -->
+<defs>
+  <linearGradient id="base" x2="0" y2="1">
+    <stop stop-color="#55505a"/>
+    <stop offset=".28" stop-color="#393c48"/>
+    <stop offset=".66" stop-color="#514347"/>
+    <stop offset="1" stop-color="#303641"/>
+  </linearGradient>
+  <filter id="crust">
+    <feTurbulence type="fractalNoise" baseFrequency=".045 .085" numOctaves="5" seed="43" result="n"/>
+    <feColorMatrix in="n" type="saturate" values="0" result="grey"/>
+    <feComponentTransfer in="grey"><feFuncA type="linear" slope=".27"/></feComponentTransfer>
+  </filter>
+  <filter id="fracture">
+    <feTurbulence type="fractalNoise" baseFrequency=".021 .056" numOctaves="4" seed="67" result="n"/>
+    <feDisplacementMap in="SourceGraphic" in2="n" scale="35" xChannelSelector="R" yChannelSelector="G"/>
+  </filter>
+  <radialGradient id="basin">
+    <stop stop-color="#252936" stop-opacity=".8"/>
+    <stop offset=".64" stop-color="#272e38" stop-opacity=".35"/>
+    <stop offset="1" stop-color="#5f4c45" stop-opacity="0"/>
+  </radialGradient>
+</defs>
+<rect width="1024" height="512" fill="url(#base)"/>
+<g filter="url(#fracture)" opacity=".75">
+  <path d="M0 126Q182 72 318 152T641 165T1024 98V118Q784 201 560 185T171 169T0 147Z" fill="#665056"/>
+  <path d="M0 351Q265 294 416 350T748 328T1024 370V392Q770 347 549 390T0 374Z" fill="#856655" opacity=".6"/>
+  <path d="M94 0Q125 108 213 176T295 358T367 512" stroke="#b06e50" stroke-width="12" opacity=".45" fill="none"/>
+  <path d="M521 0Q547 114 484 205T612 387T645 512" stroke="#bb7556" stroke-width="8" opacity=".45" fill="none"/>
+  <path d="M891 0Q847 145 923 238T828 512" stroke="#a36c57" stroke-width="11" opacity=".35" fill="none"/>
+</g>
+<ellipse cx="234" cy="223" rx="169" ry="116" fill="url(#basin)"/>
+<ellipse cx="755" cy="354" rx="151" ry="121" fill="url(#basin)"/>
+<rect width="1024" height="512" filter="url(#crust)" opacity=".7"/>
+</svg>

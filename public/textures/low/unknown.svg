@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="256" viewBox="0 0 512 256">
+<!-- Orbitographer original v0.5.6 Low-quality fallback for unknown or unsupported classifications (hatched). Equirectangular, filter-free; tinted per class at runtime. -->
+<defs><pattern id="h" width="16" height="16" patternUnits="userSpaceOnUse"><rect width="16" height="16" fill="#dcdcdc"/><path d="M-4 4L4 -4M0 16L16 0M12 20L20 12" stroke="#9c9c9c" stroke-width="3"/></pattern></defs>
+<rect width="512" height="256" fill="url(#h)"/>
+<rect y="116" width="512" height="24" fill="#bcbcbc"/>
+</svg>

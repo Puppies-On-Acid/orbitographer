@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="256" viewBox="0 0 512 256">
+<!-- Orbitographer original v0.5.6 Low-quality evolved giant photosphere (a few huge convective cells). Equirectangular, filter-free; tinted per class at runtime. -->
+<defs><radialGradient id="c"><stop stop-color="#fbfaf6"/><stop offset=".7" stop-color="#e6e2da"/><stop offset="1" stop-color="#c9c3b8"/></radialGradient></defs>
+<rect width="512" height="256" fill="#cfc9be"/>
+<ellipse cx="-26.3" cy="212.8" rx="67.6" ry="38.9" fill="url(#c)" opacity=".92"/>
+<ellipse cx="485.7" cy="212.8" rx="67.6" ry="38.9" fill="url(#c)" opacity=".92"/>
+<ellipse cx="217.0" cy="134.5" rx="56.9" ry="33.5" fill="url(#c)" opacity=".92"/>
+<ellipse cx="227.6" cy="67.7" rx="44.1" ry="30.3" fill="url(#c)" opacity=".92"/>
+<ellipse cx="43.9" cy="173.4" rx="38.8" ry="26.2" fill="url(#c)" opacity=".92"/>
+<ellipse cx="375.9" cy="97.5" rx="54.4" ry="30.9" fill="url(#c)" opacity=".92"/>
+<ellipse cx="301.6" cy="162.1" rx="63.1" ry="46.4" fill="url(#c)" opacity=".92"/>
+<ellipse cx="185.7" cy="184.1" rx="69.1" ry="45.6" fill="url(#c)" opacity=".92"/>
+<ellipse cx="338.2" cy="87.9" rx="56.3" ry="32.4" fill="url(#c)" opacity=".92"/>
+<ellipse cx="367.6" cy="147.6" rx="53.2" ry="36.4" fill="url(#c)" opacity=".92"/>
+<ellipse cx="93.2" cy="58.6" rx="58.6" ry="37.9" fill="url(#c)" opacity=".92"/>
+<ellipse cx="100.2" cy="44.7" rx="64.1" ry="37.2" fill="url(#c)" opacity=".92"/>
+<ellipse cx="141.1" cy="143.7" rx="39.2" ry="31.2" fill="url(#c)" opacity=".92"/>
+<ellipse cx="189.3" cy="82.3" rx="48.6" ry="31.2" fill="url(#c)" opacity=".92"/>
+<ellipse cx="281.1" cy="75.8" rx="62.9" ry="36.6" fill="url(#c)" opacity=".92"/>
+<ellipse cx="362.1" cy="199.0" rx="63.1" ry="39.2" fill="url(#c)" opacity=".92"/>
+<ellipse cx="-41.6" cy="148.0" rx="55.5" ry="46.2" fill="url(#c)" opacity=".92"/>
+<ellipse cx="470.4" cy="148.0" rx="55.5" ry="46.2" fill="url(#c)" opacity=".92"/>
+<ellipse cx="-12.8" cy="32.1" rx="43.4" ry="29.3" fill="url(#c)" opacity=".92"/>
+<ellipse cx="499.2" cy="32.1" rx="43.4" ry="29.3" fill="url(#c)" opacity=".92"/>
+<ellipse cx="414.5" cy="168.4" rx="38.7" ry="32.6" fill="url(#c)" opacity=".92"/>
+<ellipse cx="-26.2" cy="136.3" rx="63.8" ry="54.0" fill="url(#c)" opacity=".92"/>
+<ellipse cx="485.8" cy="136.3" rx="63.8" ry="54.0" fill="url(#c)" opacity=".92"/>
+<ellipse cx="177.2" cy="230.5" rx="62.0" ry="41.1" fill="url(#c)" opacity=".92"/>
+<ellipse cx="38.8" cy="120.6" rx="44.2" ry="26.9" fill="url(#c)" opacity=".92"/>
+<ellipse cx="550.8" cy="120.6" rx="44.2" ry="26.9" fill="url(#c)" opacity=".92"/>
+<ellipse cx="-25.4" cy="66.6" rx="67.9" ry="39.4" fill="url(#c)" opacity=".92"/>
+<ellipse cx="486.6" cy="66.6" rx="67.9" ry="39.4" fill="url(#c)" opacity=".92"/>
+</svg>

@@ -1,0 +1,40 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "identifier": "dev.orbitographer.beta",
+  "productName": "Orbitographer Beta",
+  "mainBinaryName": "orbitographer-beta",
+  "bundle": {
+    "active": true,
+    "targets": [
+      "nsis"
+    ],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/icon.ico"
+    ],
+    "publisher": "Orbitographer contributors",
+    "copyright": "Unofficial Elite Dangerous companion; not affiliated with Frontier Developments.",
+    "category": "Utility",
+    "shortDescription": "Orbitographer Beta: unofficial Elite Dangerous exploration orrery",
+    "longDescription": "Unsigned test installer for Orbitographer Beta. Uses a separate application identity and data folder. Not a public release.",
+    "resources": {
+      "../.local/m7-beta/THIRD-PARTY-NOTICES.txt": "THIRD-PARTY-NOTICES.txt"
+    },
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper",
+        "silent": true
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "displayLanguageSelector": false,
+        "languages": [
+          "English"
+        ],
+        "compression": "lzma",
+        "installerIcon": "icons/icon.ico"
+      }
+    }
+  }
+}
