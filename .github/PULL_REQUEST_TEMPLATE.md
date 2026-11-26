@@ -1,13 +1,13 @@
 ## Summary
 
-What changed, and why? Link the related public issue if there is one.
+What changed, and why? Link the related issue if there is one.
 
 ## Evidence and correctness
 
 - [ ] The change preserves exact 64-bit journal identifiers and factual/derived/illustrative distinctions, if applicable.
 - [ ] Orbital units, time, coordinates and physical/display-scale separation were reviewed, if applicable.
-- [ ] No personal journals, secrets, original Quixel/Fab scans or source archives, original EDAstro CSV, private references or other unapproved third-party assets/data were added. Any changed incorporated Fab resources or derived EDAstro records are explicitly approved, credited and validated against updated asset pins.
-- [ ] Any third-party code, data or artwork has documented source and compatible public redistribution rights.
+- [ ] No personal journals, secrets, original Quixel/Fab scans or source archives, original EDAstro CSV, private references or other unapproved third-party assets/data were added. If incorporated Fab resources or derived EDAstro data changed, the changes were reviewed, credited and checked against updated asset pins.
+- [ ] Any third-party code, data or artwork has a documented source and appropriate redistribution rights.
 - [ ] Documentation and regression tests were updated where appropriate.
 
 ## Validation
@@ -19,7 +19,7 @@ Describe the actual Windows environment and commands/results. If a check was not
 | TypeScript and frontend tests | |
 | Rust fmt, Clippy, tests | |
 | Native Windows launch / screenshots | |
-| Asset, license, and public-source boundary | |
+| Assets, licences and privacy | |
 | Performance (if relevant) | |
 
 ## Visual or UX changes
@@ -28,4 +28,4 @@ Provide sanitized before/after screenshots when appropriate. Remove usernames, j
 
 ## Risks and remaining work
 
-Known limitations, rollback considerations, outstanding validation and compatibility notes.
+List known limitations, anything left untested, compatibility concerns and how to undo the change if needed.

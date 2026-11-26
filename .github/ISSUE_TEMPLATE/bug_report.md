@@ -1,6 +1,6 @@
 ---
 name: Bug report
-about: Report a reproducible issue in the public Orbitographer beta
+about: Report an Orbitographer bug
 title: "[Bug] "
 labels: []
 assignees: []
@@ -10,13 +10,13 @@ assignees: []
 
 What went wrong? What did you expect?
 
-### Public version or commit
+### Version or commit
 
-Identify the public release version or commit SHA.
+Tell us the version you are using or the commit you built from.
 
 ### Windows environment
 
-Windows version, GPU/driver information (if relevant), and reproduction steps.
+Share your Windows version, GPU/driver details if relevant, and the steps needed to reproduce the bug.
 
 ### Actual / expected behavior
 
@@ -24,7 +24,7 @@ Describe the observed results and the expected results.
 
 ### Evidence and privacy
 
-Provide sanitized screenshots or logs if needed. **Do not upload personal Elite Dangerous journals, account identifiers, credentials or sensitive filesystem paths.**
+Attach sanitized screenshots or logs when useful. **Do not upload personal Elite Dangerous journals, account identifiers, credentials or sensitive file paths.**
 
 ### Tests or workarounds
 
