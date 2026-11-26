@@ -1,17 +1,17 @@
 # Security policy
 
-## Current status
+## Reporting a vulnerability
 
-This is a private staging repository for a future public beta. There is **no released public build or support/security-update commitment** yet. A supported-version policy will be published with the first public release.
+Please report security issues privately so maintainers can investigate before details are shared publicly.
 
-## Responsible reporting
+Use GitHub's **Security → Report a vulnerability** option if private vulnerability reporting is available for this repository. Otherwise, contact a maintainer through an established private channel. Do not open a public issue containing exploit instructions, secrets or sensitive personal data.
 
-Please **do not** publish exploit details, credentials, sensitive journal entries or private local file paths in public issues.
+Include a short description of the impact, the affected Orbitographer version or commit, steps to reproduce the issue, and sanitized logs or screenshots if needed. Never share another player's journal files without permission.
 
-When public participation opens, prefer the repository's GitHub **Security → Report a vulnerability** private reporting feature if it has been enabled. If that option is not available, contact the maintainers privately through an existing trusted channel; do not post sensitive details while seeking contact. No public security-reporting email address has been designated.
+## Supported versions
 
-Include a concise impact summary, affected version or commit, reproduction conditions, and sanitized evidence. Never upload another user's Elite Dangerous journals without permission.
+Security fixes are evaluated against the current source and distributed builds. Older builds may not receive separate updates. Check the repository's releases and commit history for the version you are using; do not assume that every commit has a published installer.
 
-## Scope reminders
+## Privacy and security boundaries
 
-Orbitographer's intended trust boundary is local journal ingestion and an offline system catalogue. Proposed changes must not read passwords, access game memory, modify Elite Dangerous files, silently upload journals or expose private user data.
+Orbitographer reads local Elite Dangerous journal files and stores a catalogue locally. It is not intended to read credentials, inspect game memory, modify game files or silently transmit journal information. Please report behavior that appears to cross these boundaries.
