@@ -33,7 +33,7 @@ The native app lets you select your Elite Dangerous journal folder and the locat
 npm.cmd run dev
 ~~~
 
-The source includes the assets required for the application build. For implementation details, see [system architecture](docs/architecture/system-architecture.md) and [validation](docs/quality/validation-plan.md). A packaged installer is not required to build and run from source.
+The source includes the assets required for the application build. For release highlights, see [What's New](WHATS_NEW.md); for the full version history, see the [changelog](CHANGELOG.md). For implementation details, see [system architecture](docs/architecture/system-architecture.md) and [validation](docs/quality/validation-plan.md). A packaged installer is not required to build and run from source.
 
 ## Contributing
 
@@ -45,6 +45,6 @@ Orbitographer's original application code is licensed under **GNU GPL version 3 
 
 Third-party libraries, processed Fab/Quixel textures, EDAstro-derived data and trademarks retain their own terms; they do **not** become GPL-licensed simply by appearing alongside the application. The repository includes 30 processed planetary composite maps, 29 processed detail tiles and the complete 5,875-entry derived EDAstro nebula catalogue. Original Quixel source scans and the original EDAstro CSV are not part of the application source.
 
-Orbitographer credits **EDAstro, CMDR Orvidius and CMDR Marx** for nebula data, **EDDiscovery/EliteDangerousCore** for classification references, and **Fab/Quixel** for licensed source materials used in processed planetary textures. Full terms, notices and credits are in [THIRD-PARTY.md](THIRD-PARTY.md).
+Orbitographer credits **EDAstro, CMDR Orvidius and CMDR Marx** for nebula data, **EDDiscovery/EliteDangerousCore** for classification references, and **Fab/Quixel** for licensed source materials used in processed planetary textures. Full terms, notices and credits are in [THIRD-PARTY.md](THIRD-PARTY.md). See the [trademark and branding notice](TRADEMARK.md) for how to identify independent forks.
 
 *Elite Dangerous* is a Frontier Developments game. Orbitographer is an independent fan-made companion and is not affiliated with, sponsored by or endorsed by Frontier Developments.

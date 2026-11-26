@@ -35,7 +35,7 @@ The upstream materials are under **Apache License 2.0**. The adaptation changes 
 
 ## Orbitographer icon
 
-The app's ringed-planet icon derives from an **owner-created original Canva Pro composition with no Canva stock illustrations, graphics or artwork**. Its AI-assisted stylized variants are part of the approved application artwork. This is Orbitographer's own application identity, **not** an Elite Dangerous or Frontier logo. The icon has been reviewed in the Windows application and installer. No claim of registered trademark or exclusive protection is made.
+The app's ringed-planet icon derives from an **owner-created original Canva Pro composition with no Canva stock illustrations, graphics or artwork**. Its AI-assisted stylized variants are part of the approved application artwork. This is Orbitographer's own application identity, **not** an Elite Dangerous or Frontier logo. The icon has been reviewed in the Windows application and installer. No registered-trademark status is claimed. See [TRADEMARK.md](TRADEMARK.md) for guidance on identifying official Orbitographer releases and independent forks.
 
 ## Runtime dependencies and notices
 

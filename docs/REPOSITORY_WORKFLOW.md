@@ -20,4 +20,6 @@ A community change merged here does not automatically update other development e
 
 Check the diff, provenance and final merge tree. Run relevant automated checks and native Windows tests; state clearly which checks were not run. A merged PR is not a promise of a packaged release. The release process includes a separate installer, licence, source-availability and user-experience review.
 
+For release notes, maintain the [changelog](../CHANGELOG.md) and the explorer-facing [What's New](../WHATS_NEW.md). Follow their Semantic Versioning rules and add dated, tagged entries only when releasing a build. Keep project branding and fork identification consistent with the [trademark notice](../TRADEMARK.md).
+
 The code is licensed under [GNU GPLv3 only](../LICENSE). Third-party data and assets retain their own terms, described in [THIRD-PARTY.md](../THIRD-PARTY.md).
