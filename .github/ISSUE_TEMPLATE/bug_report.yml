@@ -11,7 +11,7 @@ body:
 
         **Privacy:** Do not upload personal Elite Dangerous journals, local databases,
         account details, credentials, or screenshots/logs containing sensitive paths.
-        For security vulnerabilities, follow [SECURITY.md](../../SECURITY.md) instead.
+        For security vulnerabilities, follow [security policy](https://github.com/Puppies-On-Acid/orbitographer/blob/main/SECURITY.md) instead.
   - type: textarea
     id: summary
     attributes:
