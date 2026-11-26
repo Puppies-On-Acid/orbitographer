@@ -1,0 +1,92 @@
+name: Bug report
+description: Report something that is broken or behaving incorrectly in Orbitographer.
+title: "[Bug]: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a problem. Clear reproduction steps help us investigate.
+
+        **Privacy:** Do not upload personal Elite Dangerous journals, local databases,
+        account details, credentials, or screenshots/logs containing sensitive paths.
+        For security vulnerabilities, follow [security policy](https://github.com/Puppies-On-Acid/orbitographer/blob/main/SECURITY.md) instead.
+  - type: textarea
+    id: summary
+    attributes:
+      label: What's wrong?
+      description: In a sentence or two, describe the problem.
+      placeholder: The camera stops following a selected body when I change the time speed.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: List the smallest set of steps that reliably produces the problem.
+      placeholder: |
+        1. Open a system with multiple orbiting bodies.
+        2. Select a moon and choose Follow.
+        3. Increase the simulation speed.
+        4. Observe what happens.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+      description: What should Orbitographer do instead?
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What actually happened?
+      description: Include exact error messages if there were any.
+    validations:
+      required: true
+  - type: input
+    id: app_version
+    attributes:
+      label: Orbitographer version or commit
+      description: Provide the app version or source commit, or say "unknown" if you cannot find it.
+      placeholder: 0.5.6
+    validations:
+      required: true
+  - type: dropdown
+    id: runtime
+    attributes:
+      label: How are you running Orbitographer?
+      options:
+        - Windows app installed from a beta installer
+        - Windows app built from source
+        - Browser preview with synthetic example systems
+        - Other / not sure
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      description: Include the Windows edition/build if you know it.
+      placeholder: Windows 11 24H2
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where does the issue occur?
+      options:
+        - Journal import, indexing, or local catalog
+        - System search or browsing
+        - Orbital physics or simulation time
+        - 3D rendering, textures, or performance
+        - Camera, selection, or interface
+        - Installation or build
+        - Other / not sure
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Screenshots, sanitized logs, or other details
+      description: Optional. Include GPU/driver details for rendering bugs and any workaround you found. Remove personal journal content and private paths before attaching anything.
