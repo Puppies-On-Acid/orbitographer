@@ -79,7 +79,8 @@ test('both views pass the Exploration/Physical set to planet- AND star-hosted ri
   const orrery = readFileSync(new URL('../src/rendering/OrreryScene.tsx', import.meta.url), 'utf8');
   const inspector = readFileSync(new URL('../src/rendering/BodyPreview3D.tsx', import.meta.url), 'utf8');
   // M5 Package A: the same set, re-expressed in the rotated system frame.
-  assert.match(orrery, /view\.updateLights\(orientDisplayLightSet\(planetaryDisplay\(lit\.set, ringMode\), toWorld\), null, lit\.hostLight\);/);
+  assert.match(orrery, /view\.updateLights\(sceneLightSet\(planetaryDisplay\(lit\.set, ringMode\)\), null, lit\.hostLight\);/);
+  assert.match(orrery, /if \(!showingMap \|\| !set\.lights\.length\) return orientDisplayLightSet\(set, toWorld\);/);
   assert.match(orrery, /const ringMode = schematicLayout\?\.entries\.has\(id\) \? 'exploration' : planetDisplayRef\.current;/);
   assert.match(orrery, /ringView\?\.updateLights\(set\)/);
   assert.match(inspector, /ringView\.updateLights\(lit \? planetaryDisplay\(lit\.set, planetDisplayRef\.current\) : null, inspectorRotation, lit\?\.hostLight \?\? null\);/);

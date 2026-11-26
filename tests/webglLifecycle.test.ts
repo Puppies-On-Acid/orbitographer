@@ -51,10 +51,12 @@ test('both Three.js viewers keep ONE persistent context and release it explicitl
   for (const source of [preview, orrery]) {
     assert.match(source, /releaseWebGLRenderer\(surface\.renderer\)/);
     assert.match(source, /held\.generation === webglGeneration && !held\.renderer\.getContext\(\)\.isContextLost\(\)/);
-    assert.match(source, /prepareSceneAsync\(renderer, scene, camera, \(\) => disposed \|\| renderer\.getContext\(\)\.isContextLost\(\)\)/);
     assert.match(source, /surface\.retired\.push\(retire\)/);
     assert.doesNotMatch(source, /\brenderer\.dispose\(\)/);
   }
+  assert.match(preview, /prepareSceneAsync\(renderer, scene, camera, \(\) => disposed \|\| renderer\.getContext\(\)\.isContextLost\(\)\)/);
+  assert.match(orrery, /const cancelled = \(\) => disposed \|\| renderer\.getContext\(\)\.isContextLost\(\)/);
+  assert.match(orrery, /prepareSceneAsync\(renderer, scene, active\?\.camera \?\? camera, cancelled\)/);
 });
 
 test('orrery can rebuild the same system automatically after context loss', () => {

@@ -157,10 +157,11 @@ const FRAGMENT_BODY = `
         vec3 C = vRingCenter, P = vRingView;
         // Near half (ringSide > 0) keeps fragments in front of the plane
         // through the host centre facing the camera; far half the rest.
-        if ( ( dot( P - C, C ) > 0.0 ) == ( ringSide > 0.0 ) ) discard;
+        vec3 away = isOrthographic ? vec3( 0.0, 0.0, -1.0 ) : C;
+        if ( ( dot( P - C, away ) > 0.0 ) == ( ringSide > 0.0 ) ) discard;
         if ( tau < 1e-4 ) discard;
         vec3 n = normalize( vRingNormal );
-        vec3 V = normalize( -P );
+        vec3 V = isOrthographic ? vec3( 0.0, 0.0, 1.0 ) : normalize( -P );
         float vn = dot( V, n ), mu = max( abs( vn ), RING_MU_MIN );
         vec3 radial = P - C;
         radial -= dot( radial, n ) * n;

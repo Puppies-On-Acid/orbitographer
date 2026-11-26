@@ -262,6 +262,21 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
 /* Above the time dock (z 3) so the View Settings popover can overlay it in
    short windows; the bar itself is pointer-transparent outside its controls. */
 .canvas-topbar { position: absolute; top: 27px; left: 29px; right: 27px; display: flex; justify-content: flex-end; z-index: 4; pointer-events: none; }
+.canvas-topbar:has(.workspace-view) { justify-content: space-between; align-items: flex-start; gap: 7px; }
+.workspace-view { display: inline-flex; align-items: center; pointer-events: auto; border: 1px solid #405572; border-radius: 7px; padding: 2px; background: #111d2c; flex-shrink: 0; }
+.workspace-view button { font: inherit; font-size: 11px; line-height: 1.25; font-weight: 700; padding: 7px 9px; border: 0; border-radius: 5px; background: transparent; color: #a9bed2; white-space: nowrap; cursor: pointer; }
+.workspace-view button[aria-pressed="true"] { background: #2b4661; color: #f0f7ff; }
+.workspace-view button:focus-visible, .orbit-scene[data-workspace-view="system-map"]:focus-visible { outline: 2px solid #91dcff; outline-offset: -2px; }
+.system-map-disclosure { position: absolute; z-index: 2; right: 12px; bottom: calc(var(--time-dock-height) + 12px); margin: 0; width: max-content; max-width: calc(100% - 24px); padding: 5px 9px; border-radius: 5px; background: #101a28e8; color: #d6be9d; font-size: 11px; text-align: right; pointer-events: none; }
+.orbit-scene[data-workspace-view="system-map"] .orientation-gizmo { visibility: hidden; }
+@media (max-width: 1200px) {
+  .canvas-topbar:has(.workspace-view) { flex-wrap: wrap; }
+}
+.scene-body-label.map-centered { transform: translate(-50%, -50%); }
+.scene-body-label.map-incomplete { color: #efbc81; border-color: #9b7549; }
+.scene-body-label.map-bracket-label:not(.selected):not(:focus-visible),
+.map-labels-off .scene-body-label:not(:focus-visible) { opacity: 0; pointer-events: none; }
+.scene-body-label.map-bracket-label:focus-visible { z-index: 3; }
 .scene-actions { display: flex; flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 7px; pointer-events: auto; }
 .reset-orientation-button { text-transform: uppercase; }
 .scene-mode { pointer-events: auto; border: 1px solid #34475b; padding: 7px 11px; border-radius: 5px; height: 35px; font-size: 10px; font-weight: 780; letter-spacing: .1em; color: #c3d1e0; background: rgba(16,26,41,.94); display: flex; align-items: center; gap: 7px; white-space: nowrap; }

@@ -283,7 +283,8 @@ test('scene and inspector: identical light set; directions light the same surfac
   // Both renderers route the same calculation into the same material hook.
   const orrery = readFileSync(new URL('../src/rendering/OrreryScene.tsx', import.meta.url), 'utf8');
   const preview = readFileSync(new URL('../src/rendering/BodyPreview3D.tsx', import.meta.url), 'utf8');
-  assert.match(orrery, /dwarf\.update\.updateLights\(orientDisplayLightSet\(lit\.set, toWorld\)\)/);
+  assert.match(orrery, /dwarf\.update\.updateLights\(sceneLightSet\(lit\.set\)\)/);
+  assert.match(orrery, /if \(!showingMap \|\| !set\.lights\.length\) return orientDisplayLightSet\(set, toWorld\);/);
   assert.match(preview, /updateStellar\?\.updateLights\(ultracool\?\.set \?\? null, inspectorRotation\)/);
 });
 

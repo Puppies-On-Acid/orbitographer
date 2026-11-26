@@ -63,7 +63,7 @@ test('ORR-087: over the whole grid the corrected blend errs far less than before
 test('ORR-086: Fit System is a camera-only, accessible scene control distinct from FIT ORBIT', () => {
   const app = read('../src/ui/App.tsx'), scene = read('../src/rendering/OrreryScene.tsx');
   assert.match(app, /className="scene-mode fit-system-button"/);
-  assert.match(app, /aria-label="Fit system: frame every known body and orbit of this system"/);
+  assert.match(app, /aria-label=\{isSystemMap \? 'Fit system: frame the schematic diagram' : 'Fit system: frame every known body and orbit of this system'\}/);
   assert.match(app, /onClick=\{\(\) => setFitSystemToken\(token => token \+ 1\)\}/);
   assert.match(app, /fitSystemToken=\{fitSystemToken\}/);
   // Distinct from the time-warp control.
@@ -72,7 +72,7 @@ test('ORR-086: Fit System is a camera-only, accessible scene control distinct fr
   assert.doesNotMatch(fitHandler, /setWarp|setResetTimeToken|setSeek|selectBody|setSelected/);
   // The scene action reuses the overview flight and touches no clock/selection.
   const fit = scene.slice(scene.indexOf('fitSystem: () => {'), scene.indexOf('resetNow: () => {'));
-  assert.match(fit, /startScanOverviewFlight\(\)/);
+  assert.match(fit, /if \(showingMap\) \{ mapView!\.fit\(\); mapLabelsDirty = true; \}\s*else startScanOverviewFlight\(\)/);
   assert.doesNotMatch(fit, /clock|select\(|onSelect|warp/);
   const flight = scene.slice(scene.indexOf('const startScanOverviewFlight'), scene.indexOf('// Scale-mode changes only rewrite'));
   assert.match(flight, /trackedId = null/);
