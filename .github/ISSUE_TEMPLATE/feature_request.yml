@@ -1,0 +1,45 @@
+name: Feature request
+description: Suggest a feature or improvement for Orbitographer explorers.
+title: "[Feature]: "
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping shape Orbitographer. Describe what you want to do
+        before worrying about how it should be implemented. For general
+        questions, use [Discussions](../../discussions) instead.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What would you like to do?
+      description: Describe the exploration task or problem this feature would solve.
+      placeholder: I want to compare the orbital periods of two moons without switching between their inspectors.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: How could this work?
+      description: Your proposed workflow, controls, or behavior. Sketches are welcome.
+  - type: textarea
+    id: data
+    attributes:
+      label: What data or scientific assumptions would it need?
+      description: Optional. Distinguish journal-recorded values, calculated results, and illustrative behavior when relevant. How should missing data be handled?
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives or workarounds
+      description: Optional. What do you do today, or what other approaches have you considered?
+  - type: textarea
+    id: validation
+    attributes:
+      label: What would make this feature successful?
+      description: Optional. Describe how a player could tell that the feature works as expected.
+  - type: textarea
+    id: other
+    attributes:
+      label: Anything else?
+      description: Optional. Screenshots, related issues, Windows performance concerns, or accessibility considerations. Please do not attach personal journals or private data.
