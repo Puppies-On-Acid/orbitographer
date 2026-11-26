@@ -190,7 +190,7 @@ export function createStellarEffects(recipe: StellarRecipe, options: StellarEffe
     get environmentPixels() { return environmentPixels; },
     /** Orrery room for the environment; never applied in the inspector. */
     setEnvironmentFit: (next: EnvironmentFit | null) => { fit = next; young?.setFit(next); evolved?.setFit(next); setDetail(lastPixels); },
-    update: (utcMs: number, warp: number, camera: THREE.PerspectiveCamera, viewportHeight: number, meridian = 0) => {
+    update: (utcMs: number, warp: number, camera: THREE.PerspectiveCamera | THREE.OrthographicCamera, viewportHeight: number, meridian = 0) => {
       const state = stellarActivity(recipe.seed, utcMs, warp);
       phase.value = state.phase; activity.value = state.strength; pulse.value = state.pulse * profile.activity;
 
@@ -202,7 +202,8 @@ export function createStellarEffects(recipe: StellarRecipe, options: StellarEffe
         young.equator.rotation.set(0, 0, pose.tiltRad ?? 0, 'ZYX');
         young.update(utcMs, state.strength, state.phase, camera);
       }
-      const pixels = scale.x * viewportHeight / (2 * Math.tan(camera.fov * Math.PI / 360) * Math.max(1e-9, position.distanceTo(cameraPosition)));
+      const depth = camera instanceof THREE.OrthographicCamera ? 1 : Math.max(1e-9, position.distanceTo(cameraPosition));
+      const pixels = scale.x * viewportHeight * camera.projectionMatrix.elements[5] / (2 * depth);
       if (evolved) {
         // Environment follows the recorded pole/tilt, never the photospheric spin.
         evolvedFrame.rotation.set(0, 0, pose.tiltRad ?? 0, 'ZYX');

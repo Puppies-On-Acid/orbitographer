@@ -60,7 +60,7 @@ test('orrery canvas has no system-name heading overlay; Nebulae then View Settin
   assert.doesNotMatch(css, /\.nav-breadcrumb|\.canvas-topbar h1|\.canvas-topbar \.slash|\.canvas-topbar > div:first-child/);
   // M5 Package B: the Nebulae opener sits immediately left of View Settings;
   // M5 Package E (ORR-086): the camera-only Fit System control precedes them.
-  assert.match(app, /<div className="canvas-topbar">\s*<div className="scene-actions">\s*\{\/\*[^*]*\*\/\}\s*<button type="button" className="scene-mode fit-system-button"[\s\S]*?<\/button>\s*<button type="button" className="scene-mode reset-orientation-button"[\s\S]*?<\/button>\s*\{\/\*[^*]*\*\/\}\s*<NebulaPanel [^>]*?\/>\s*<ViewSettings /);
+  assert.match(app, /<div className="canvas-topbar">\s*<div className="workspace-view" role="group" aria-label="System view">[\s\S]*?>3D Orrery<\/button>[\s\S]*?>System Map<\/button>\s*<\/div>\s*<div className="scene-actions">\s*\{\/\*[^*]*\*\/\}\s*<button type="button" className="scene-mode fit-system-button"[\s\S]*?<\/button>\s*\{!isSystemMap && <button type="button" className="scene-mode reset-orientation-button"[\s\S]*?<\/button>\}\s*\{\/\*[^*]*\*\/\}\s*<NebulaPanel [^>]*?\/>\s*<ViewSettings /);
   assert.match(css, /\.canvas-topbar \{[^}]*justify-content: flex-end/);
 });
 

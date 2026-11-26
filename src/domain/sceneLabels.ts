@@ -10,10 +10,11 @@ export interface SceneLabelCandidate {
   depth: number;
   selected: boolean;
   star: boolean;
+  centered?: boolean;
 }
 
 export interface SceneLabelPlacement extends SceneLabelCandidate {
-  side: 'left' | 'right';
+  side: 'left' | 'right' | 'center';
 }
 
 export const MAX_VISIBLE_SCENE_LABELS = 80;
@@ -24,8 +25,8 @@ function estimatedWidth(name: string): number {
   return Math.min(185, Math.max(48, name.length * 6.5 + 22));
 }
 
-interface Rect { left: number; right: number; top: number; bottom: number }
-function intersects(a: Rect, b: Rect): boolean {
+export interface SceneLabelBounds { left: number; right: number; top: number; bottom: number }
+function intersects(a: SceneLabelBounds, b: SceneLabelBounds): boolean {
   return a.left < b.right && b.left < a.right &&
     a.top < b.bottom && b.top < a.bottom;
 }
@@ -37,7 +38,7 @@ function intersects(a: Rect, b: Rect): boolean {
  */
 export function layoutSceneLabels(
   candidates: readonly SceneLabelCandidate[], width: number, height: number,
-  maximum = MAX_VISIBLE_SCENE_LABELS
+  maximum = MAX_VISIBLE_SCENE_LABELS, bodies: readonly SceneLabelBounds[] = []
 ): SceneLabelPlacement[] {
   if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0 ||
       !Number.isSafeInteger(maximum) || maximum < 1) return [];
@@ -51,19 +52,37 @@ export function layoutSceneLabels(
   valid.sort((a, b) => Number(b.selected) - Number(a.selected) ||
     Number(b.star) - Number(a.star) ||
     a.depth - b.depth || a.id - b.id);
-  const occupied: Rect[] = [];
+  // Index visible body emblems by screen row. Dense overview labels can be
+  // tested against nearby emblems without traversing the entire map.
+  const bands = new Map<number, SceneLabelBounds[]>();
+  const band = (y: number) => Math.floor(y / 24);
+  for (const body of bodies) {
+    if (body.bottom < 0 || body.top > height) continue;
+    for (let row = band(Math.max(0, body.top)); row <= band(Math.min(height, body.bottom)); row++) {
+      const group = bands.get(row) ?? [];
+      group.push(body);
+      bands.set(row, group);
+    }
+  }
+  const occupied: SceneLabelBounds[] = [];
   const result: SceneLabelPlacement[] = [];
   for (const candidate of valid) {
     if (result.length >= maximum) break;
     const labelWidth = estimatedWidth(candidate.name);
-    const side: SceneLabelPlacement['side'] =
-      candidate.x + labelWidth > width - 10 ? 'left' : 'right';
-    const bounds: Rect = {
-      left: side === 'left' ? candidate.x - labelWidth + 4 : candidate.x - 4,
-      right: side === 'left' ? candidate.x + 4 : candidate.x + labelWidth - 4,
+    const fitsCentered = candidate.centered && candidate.x >= labelWidth / 2 + 4 && candidate.x <= width - labelWidth / 2 - 4;
+    const side: SceneLabelPlacement['side'] = fitsCentered ? 'center'
+      : candidate.x + labelWidth > width - 10 ? 'left' : 'right';
+    const bounds: SceneLabelBounds = {
+      left: side === 'center' ? candidate.x - labelWidth / 2 : side === 'left' ? candidate.x - labelWidth + 4 : candidate.x - 4,
+      right: side === 'center' ? candidate.x + labelWidth / 2 : side === 'left' ? candidate.x + 4 : candidate.x + labelWidth - 4,
       top: candidate.y - 12, bottom: candidate.y + 12
     };
     if (occupied.some(used => intersects(bounds, used))) continue;
+    let overlapsBody = false;
+    for (let row = band(bounds.top); row <= band(bounds.bottom) && !overlapsBody; row++) {
+      overlapsBody = bands.get(row)?.some(body => intersects(bounds, body)) ?? false;
+    }
+    if (overlapsBody) continue;
     occupied.push(bounds);
     result.push({ ...candidate, side });
   }

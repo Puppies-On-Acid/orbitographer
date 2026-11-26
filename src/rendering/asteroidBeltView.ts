@@ -166,7 +166,7 @@ void main() {
   for ( int i = 1; i < MAX_POPULATIONS; i ++ ) if ( i == population ) { albedo = beltPopAlbedo[ i ]; glint = beltPopGlint[ i ]; }
   albedo *= look.y;
 
-  vec3 V = normalize( cameraPosition - world.xyz );
+  vec3 V = isOrthographic ? normalize( vec3( viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2] ) ) : normalize( cameraPosition - world.xyz );
   float hostScale = beltHostOn > 0.5 ? 1.0 / max( rho * rho, 1e-12 ) : 0.0;
   float y = beltOtherY + beltHostY * hostScale;
   float key = beltDisplayKey( y );
@@ -221,7 +221,8 @@ void main() {
 
   // Sprite size: illustrative clump radius, floored to an unresolved swarm.
   float worldRadius = beltSpriteScale * look.x * ( 1.0 + 0.35 * beltHighlight );
-  float px = 2.0 * worldRadius * projectionMatrix[ 1 ][ 1 ] * 0.5 * beltViewportHeight / max( -mv.z, 1e-20 );
+  float viewScale = isOrthographic ? length( modelMatrix[0].xyz ) : 1.0 / max( -mv.z, 1e-20 );
+  float px = worldRadius * projectionMatrix[ 1 ][ 1 ] * beltViewportHeight * viewScale;
   float minPx = ${f(BELT_SPRITE_PX.min)} * beltPixelRatio;
   float alpha = mix( clamp( 0.42 + 0.11 * look.x, 0.0, 1.0 ), 1.0, smoothstep( 0.0, minPx, px ) );
   // Near-camera rocks fade out instead of becoming screen-filling blobs.
@@ -314,7 +315,7 @@ export interface BeltView {
   updateTime(utcMs: number): void;
   setSelected(selected: boolean): void;
   /** Per-frame level of detail; returns the drawn particle count. */
-  updateLod(camera: THREE.PerspectiveCamera, viewportHeightPx: number, pixelRatio: number): number;
+  updateLod(camera: THREE.PerspectiveCamera | THREE.OrthographicCamera, viewportHeightPx: number, pixelRatio: number): number;
   innerDisplayRadius(): number;
   outerDisplayRadius(): number;
   drawn(): number;
@@ -362,6 +363,7 @@ export function createBeltView(belt: ResolvedBelt, particles: BeltParticles, max
   group.add(points, innerLine, outerLine);
   group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(planeNormal.x, planeNormal.y, planeNormal.z));
   let inner = 1, outer = 2, drawn = particles.count, basis = '';
+  const worldScale = new THREE.Vector3();
   const center = new THREE.Vector3(), normal = new THREE.Vector3(), toCamera = new THREE.Vector3(), worldQuaternion = new THREE.Quaternion();
   return {
     belt, group, points,
@@ -412,14 +414,17 @@ export function createBeltView(belt: ResolvedBelt, particles: BeltParticles, max
       points.getWorldPosition(center);
       points.getWorldQuaternion(worldQuaternion);
       normal.set(0, 0, 1).applyQuaternion(worldQuaternion);
-      toCamera.copy(camera.position).sub(center);
-      const distance = toCamera.length();
+      const ortho = camera instanceof THREE.OrthographicCamera;
+      if (ortho) camera.getWorldDirection(toCamera).negate();
+      else toCamera.copy(camera.position).sub(center);
+      const distance = Math.max(toCamera.length(), 1e-20);
+      const scale = ortho ? points.getWorldScale(worldScale).x : 1;
       let count = particles.count;
-      if (distance > outer * BELT_LOD.nearReach) {
-        const pxPerUnit = 0.5 * viewportHeightPx * camera.projectionMatrix.elements[5] / distance;
+      if (ortho || distance > outer * BELT_LOD.nearReach) {
+        const pxPerUnit = 0.5 * viewportHeightPx * camera.projectionMatrix.elements[5] / (ortho ? 1 : distance);
         const tilt = Math.abs(normal.dot(toCamera) / distance);
         const edge = Math.min(1, 2 * BELT_THICKNESS.clip * uniforms.beltCap.value / Math.max(outer - inner, 1e-20));
-        const area = Math.PI * (outer * outer - inner * inner) * Math.max(tilt, 0.12 * edge, 0.06) * pxPerUnit * pxPerUnit;
+        const area = Math.PI * (outer * outer - inner * inner) * scale * scale * Math.max(tilt, 0.12 * edge, 0.06) * pxPerUnit * pxPerUnit;
         count = beltVisibleCount(particles.count, area, belt.densityFactor);
       }
       drawn = count;

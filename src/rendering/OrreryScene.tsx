@@ -91,11 +91,13 @@ import { isManualPanDrag, isSceneBodyPick, labelActivation, nearestTinyBodyPick,
 import { layoutSceneLabels } from '../domain/sceneLabels.ts';
 import { sphereOccludesBody } from '../domain/sceneOcclusion.ts';
 import { chooseSceneDepthMode } from './depthPolicy.ts';
-import type { SceneLabelCandidate } from '../domain/sceneLabels.ts';
+import type { SceneLabelBounds, SceneLabelCandidate } from '../domain/sceneLabels.ts';
 import { positionsAt } from '../domain/hierarchy.ts';
 import { numberField } from '../domain/types.ts';
 import type { BodyNode, BodyTree, OrbitalGeometry, Vector3 } from '../domain/types.ts';
 
+import { buildSystemMap, systemMapLabel, type SystemMapPose, type WorkspaceView } from '../domain/systemMap.ts';
+import { createSystemMapView, mapPortraitAxis, mapPortraitLighting } from './systemMapView.ts';
 import { displayPositionsAt, type SchematicLayout } from '../domain/schematicOrbits.ts';
 
 /** Opacity gain for orbit paths crossed by a LOG/EXAG illustrative disk. */
@@ -104,6 +106,7 @@ const ORBIT_CROSSING_LINE_GAIN = 1.75;
 const NO_SKY_LAYERS: readonly SkyBakeLayer[] = Object.freeze([]);
 
 type SceneProps = {
+  workspaceView?: WorkspaceView;
   schematicLayout?: SchematicLayout;
   tree: BodyTree;
   selectedId: number | null;
@@ -202,6 +205,7 @@ type OrientationMotion = {
 };
 type SceneContinuity = {
   address: string;
+  mapPose?: SystemMapPose;
   mode: DistanceMode;
   projection: DisplayProjection;
   cameraPosition: THREE.Vector3;
@@ -373,7 +377,7 @@ function releaseOrrerySurface(surface: OrrerySurface) {
 }
 
 export function OrreryScene({
-  tree, schematicLayout, selectedId, warp, distanceMode, bodySizeMode, showOrbitLines, showBodyLabels,
+  tree, workspaceView = 'orrery', schematicLayout, selectedId, warp, distanceMode, bodySizeMode, showOrbitLines, showBodyLabels,
   surfaceMode, precisionPair, focusToken, cameraIntent = 'focus', resetTimeToken, fitSystemToken = 0,
   cameraRotation = 'unrestricted', resetOrientationToken = 0, seekRequest, onSelect, onTime, onEnvironmentFit,
   galacticContext = null, skyLayers = NO_SKY_LAYERS, skyLayersFor, reviewAtmosphere = true,
@@ -418,6 +422,7 @@ export function OrreryScene({
   // Replaced only after a context loss (webglGeneration) or on unmount.
   const surfaceRef = useRef<OrrerySurface | null>(null);
   const selectedRef = useRef(selectedId);
+  const workspaceViewRef = useRef(workspaceView);
   const warpRef = useRef(warp);
   const modeRef = useRef<DistanceMode>(distanceMode);
   const sizeRef = useRef<BodySizeMode>(bodySizeMode);
@@ -441,6 +446,7 @@ export function OrreryScene({
     resetOrientation: () => void;
     setCameraRotation: (mode: CameraRotationMode) => void;
     seekTime: (utcMs: number) => void;
+    setWorkspaceView: (mode: WorkspaceView) => void;
     setMode: (mode: DistanceMode) => void;
     setSizeMode: (mode: BodySizeMode) => void;
     setOrbitLines: (visible: boolean) => void;
@@ -464,6 +470,10 @@ export function OrreryScene({
     planetDisplayRef.current = planetDisplayMode;
     sceneActions.current?.redraw();
   }, [planetDisplayMode]);
+  useEffect(() => {
+    workspaceViewRef.current = workspaceView;
+    sceneActions.current?.setWorkspaceView(workspaceView);
+  }, [workspaceView]);
   useEffect(() => { sceneActions.current?.setMode(distanceMode); }, [distanceMode]);
   useEffect(() => { sceneActions.current?.setSizeMode(bodySizeMode); }, [bodySizeMode]);
   useEffect(() => {
@@ -579,7 +589,11 @@ export function OrreryScene({
     const previousScene = continuityRef.current?.address === tree.address
       ? continuityRef.current : null;
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(SCENE_BACKGROUND);
+    const background = new THREE.Color(SCENE_BACKGROUND);
+    scene.background = background;
+    let mapView: ReturnType<typeof createSystemMapView> | undefined;
+    let showingMap = false;
+    let mapLabelsDirty = true;
     // M5 Package A: one rigid DISPLAY-ONLY rotation places this system's local
     // orbital frame (Kepler reference plane = local XY) in the Galactic display
     // frame of the sky. Sol: researched J2000 ecliptic; others: stable
@@ -599,6 +613,17 @@ export function OrreryScene({
     const toWorld = (v: Vector3): Vector3 => {
       const w = new THREE.Vector3(v.x, v.y, v.z).applyQuaternion(frameQuat);
       return { x: w.x, y: w.y, z: w.z };
+    };
+    const portraitRotation = new THREE.Quaternion();
+    const portraitDirection = new THREE.Vector3();
+    const toPortraitWorld = (v: Vector3): Vector3 => {
+      const w = portraitDirection.set(v.x, v.y, v.z).applyQuaternion(portraitRotation).applyQuaternion(frameQuat);
+      return { x: w.x, y: w.y, z: w.z };
+    };
+    const sceneLightSet = (set: DisplayLightSet) => {
+      if (!showingMap || !set.lights.length) return orientDisplayLightSet(set, toWorld);
+      mapPortraitLighting(set.lights, portraitRotation, portraitDirection);
+      return orientDisplayLightSet(set, toPortraitWorld);
     };
     /** World position of a local-frame object (its group sits directly under systemFrame). */
     const worldOf = (item: SceneObject, out = new THREE.Vector3()) => out.copy(item.group.position).applyQuaternion(frameQuat);
@@ -1164,7 +1189,11 @@ export function OrreryScene({
     // or its physical radius is unknown. Never invent belt-cluster positions.
     const labelLayer = document.createElement('div');
     labelLayer.className = 'scene-label-layer';
-    labelLayer.hidden = !bodyLabelsRef.current;
+    const syncLabelVisibility = () => {
+      labelLayer.hidden = !showingMap && !bodyLabelsRef.current;
+      labelLayer.classList.toggle('map-labels-off', showingMap && !bodyLabelsRef.current);
+    };
+    syncLabelVisibility();
     element.appendChild(labelLayer);
     // Package E performance correction: subtle, non-blocking status while a
     // new view is prepared (programs/uploads; previous frame still shown) or
@@ -1208,31 +1237,49 @@ export function OrreryScene({
     const keyboardActivateLabel = (event: MouseEvent) => {
       if (event.detail !== 0) return;
       const id = labelIdAt(event.target);
-      if (id !== null) onSelectRef.current(id);
+      if (id !== null) activateBody(id);
     };
     labelLayer.addEventListener('click', keyboardActivateLabel);
 
     const projected = new THREE.Vector3();
     const toCamera = new THREE.Vector3();
+    const mapLabelPoint = new THREE.Vector3();
     const forward = new THREE.Vector3();
     const updateBodyLabels = () => {
-      if (!bodyLabelsRef.current) return;
+      if (showingMap ? !mapLabelsDirty : !bodyLabelsRef.current) return;
+      mapLabelsDirty = false;
       const width = element.clientWidth;
       const height = element.clientHeight;
       if (width <= 0 || height <= 0) return;
-      camera.updateMatrixWorld();
-      camera.getWorldDirection(forward);
+      const labelCamera = showingMap ? mapView!.camera : camera;
+      labelCamera.updateMatrixWorld();
+      labelCamera.getWorldDirection(forward);
       const candidates: SceneLabelCandidate[] = [];
-      const opaqueBodies = [...tracker.entries()].filter(([, body]) =>
+      const quietBrackets: SceneLabelCandidate[] = [];
+      let selectedBracket: { label: SceneLabelCandidate; alternateY: number } | undefined;
+      const mapEmblems: SceneLabelBounds[] = [];
+      const disclosure = showingMap ? element.parentElement?.querySelector('#system-map-disclosure') : null;
+      const note = disclosure?.getBoundingClientRect();
+      const viewport = note && element.getBoundingClientRect();
+      const noteBounds = note && viewport ? {
+        left: note.left - viewport.left, right: note.right - viewport.left,
+        top: note.top - viewport.top, bottom: note.bottom - viewport.top
+      } : null;
+      if (noteBounds) mapEmblems.push(noteBounds);
+      const opaqueBodies = showingMap ? [] : [...tracker.entries()].filter(([, body]) =>
         !body.symbolic && body.group.visible && body.body.visible && body.body.scale.x > 0);
       // Camera-space tests need WORLD positions (the hierarchy is rotated by systemFrame).
       const world = new Map<number, THREE.Vector3>();
-      for (const [id, item] of tracker) if (item.group.visible) world.set(id, worldOf(item));
-      for (const [id, item] of tracker) {
-        if (!item.group.visible) continue;
-        const node = tree.nodes.get(id);
-        if (!node || node.inferred) continue;
-        const position = world.get(id)!;
+      if (!showingMap) for (const [id, item] of tracker) if (item.group.visible) world.set(id, worldOf(item));
+      const mapUnitsToPixels = showingMap ? height / mapView!.pose().height : 0;
+      const mapEntries = showingMap ? mapView!.layout.entries : undefined;
+      const labelIds = mapEntries?.keys() ?? world.keys();
+      for (const id of labelIds) {
+        const node = tree.nodes.get(id)!;
+        const mapEntry = mapEntries?.get(id);
+        if (!mapEntry && node.inferred) continue;
+        const position = mapEntry
+          ? mapLabelPoint.set(mapEntry.x, mapEntry.y, 0).applyQuaternion(frameQuat) : world.get(id)!;
         // Body labels are DOM controls and bypass WebGL's depth buffer.
         // Avoid showing a planet name through an opaque foreground sphere.
         if (opaqueBodies.some(([otherId, other]) =>
@@ -1241,20 +1288,43 @@ export function OrreryScene({
             other.body.scale.x
           )
         )) continue;
-        const depth = toCamera.copy(position).sub(camera.position).dot(forward);
-        if (depth <= camera.near || depth >= camera.far) continue;
-        projected.copy(position).project(camera);
+        const depth = toCamera.copy(position).sub(labelCamera.position).dot(forward);
+        if (depth <= labelCamera.near || depth >= labelCamera.far) continue;
+        projected.copy(position).project(labelCamera);
         if (!Number.isFinite(projected.x) || !Number.isFinite(projected.y) ||
             projected.z < -1 || projected.z > 1) continue;
-        candidates.push({
-          id, name: sceneBodyName(node.name, tree.name),
-          x: (projected.x + 1) * width / 2,
-          y: (1 - projected.y) * height / 2,
-          depth, selected: selectedRef.current === id,
+        const x = (projected.x + 1) * width / 2;
+        const y = (1 - projected.y) * height / 2;
+        const radius = mapEntry ? mapEntry.extent * mapUnitsToPixels : 0;
+        if (mapEntry && x + radius >= 0 && x - radius <= width) {
+          mapEmblems.push({ left: x - radius, right: x + radius, top: y - radius, bottom: y + radius });
+        }
+        // Offset marker labels face away from their connector. Nested
+        // planetary markers receive their incoming link from above.
+        const mapParent = mapEntry?.junction && mapEntry.parentId !== null ? mapEntries?.get(mapEntry.parentId) : undefined;
+        const labelAbove = mapEntry?.junction && (mapEntry.axis === 'down' || !mapParent?.junction);
+        const selected = selectedRef.current === id;
+        const labelOffset = mapEntry ? (labelAbove ? -1 : 1) * (radius + 15) : 0;
+        const label: SceneLabelCandidate = {
+          id, name: mapEntry ? systemMapLabel(node, tree.name) : sceneBodyName(node.name, tree.name),
+          x, y: y + labelOffset,
+          centered: showingMap, depth, selected,
           star: node.kind === 'Star'
-        });
+        };
+        if (mapEntry?.junction) {
+          if (selected) selectedBracket = { label, alternateY: y - labelOffset };
+          else quietBrackets.push(label);
+        } else candidates.push(label);
       }
-      const placements = layoutSceneLabels(candidates, width, height);
+      if (selectedBracket) {
+        // Tight tiers can leave only one side of an anchor clear of bodies.
+        const { label, alternateY } = selectedBracket;
+        const fits = layoutSceneLabels([label], width, height, 1, mapEmblems).length;
+        candidates.push(fits ? label : { ...label, y: alternateY });
+      }
+      const placements = layoutSceneLabels(candidates, width, height, undefined, mapEmblems);
+      // A bracket can receive keyboard focus without a permanent caption.
+      placements.push(...layoutSceneLabels(quietBrackets, width, height, undefined, noteBounds ? [noteBounds] : []));
       const visible = new Set(placements.map(item => item.id));
       for (const [id, button] of labelButtons) {
         if (!visible.has(id)) {
@@ -1270,7 +1340,6 @@ export function OrreryScene({
           button.className = 'scene-body-label';
           button.dataset.bodyId = String(item.id);
           button.title = tree.nodes.get(item.id)?.name ?? item.name;
-          button.setAttribute('aria-label', 'Select ' + button.title);
           const name = document.createElement('span');
           name.className = 'scene-body-label-text';
           name.textContent = item.name;
@@ -1278,21 +1347,30 @@ export function OrreryScene({
           labelLayer.appendChild(button);
           labelButtons.set(item.id, button);
         }
+        const mapIncomplete = showingMap && mapView?.layout.entries.get(item.id)?.incomplete === true;
+        const node = tree.nodes.get(item.id)!;
+        const spokenName = showingMap ? item.name : node.name;
+        const label = (node.inferred ? 'Focus ' : 'Select ') + spokenName + (mapIncomplete ? '. Incomplete journal data.' : '');
+        if (button.getAttribute('aria-label') !== label) button.setAttribute('aria-label', label);
+        button.classList.toggle('map-incomplete', mapIncomplete);
+        button.classList.toggle('map-bracket-label', mapEntries?.get(item.id)?.junction != null);
         button.classList.toggle('selected', item.selected);
         button.classList.toggle('is-star', item.star);
         button.classList.toggle('to-left', item.side === 'left');
+        button.classList.toggle('map-centered', item.side === 'center');
         button.style.left = item.x.toFixed(1) + 'px';
         button.style.top = item.y.toFixed(1) + 'px';
       }
     };
     const draw = () => {
+      const activeMap = showingMap ? mapView : undefined;
+      const activeCamera = activeMap?.camera ?? camera;
       // Billboard the sparse arcs so selection remains legible when orbiting,
       // without putting a wireframe over the body's texture or intercepting picks.
       for (const item of tracker.values()) {
         if (item.selectedRing.visible) {
-          // Parent groups carry only a position under systemFrame, so the
-          // local billboard rotation is frame^-1 * camera.
-          item.selectedRing.quaternion.copy(frameInverse).multiply(camera.quaternion);
+          item.selectedRing.quaternion.copy(frameInverse).multiply(activeCamera.quaternion);
+          if (activeMap) item.selectedRing.quaternion.premultiply(portraitRotation.copy(item.group.quaternion).invert());
         }
       }
       for (const update of stellarUpdates.values()) update(clock, warpRef.current);
@@ -1350,7 +1428,7 @@ export function OrreryScene({
         renderer.domElement.dataset.environmentFit = JSON.stringify(environmentFits);
         onEnvironmentFitRef.current?.({ ...environmentFits });
       }
-      for (const effects of stellarEffects.values()) effects.update(clock, warpRef.current, camera, renderer.domElement.height / renderer.getPixelRatio());
+      for (const effects of stellarEffects.values()) effects.update(clock, warpRef.current, activeCamera, renderer.domElement.height / renderer.getPixelRatio());
       if (import.meta.env.DEV) {
         // M5 Package C QA: neutron jet flow and pulsar-beam state per star.
         const neutrons = [...stellarEffects].map(([id, e]) => ({ id, state: e.neutronState() })).filter(n => n.state);
@@ -1358,7 +1436,7 @@ export function OrreryScene({
       }
       if (interactionOverlay) {
         interactionOverlay.update({
-          enabled: interactionsRef.current, utcMs: clock, warp: warpRef.current,
+          enabled: !showingMap && interactionsRef.current, utcMs: clock, warp: warpRef.current,
           physicalScale: modeRef.current === 'linear' && sizeRef.current === 'real',
           bodies: id => {
             if (schematicLayout?.entries.has(id) || activeLayoutSource?.schematic?.entries.has(id)) return null;
@@ -1373,7 +1451,7 @@ export function OrreryScene({
       }
       for (const [id, lens] of lenses) {
         const item = tracker.get(id);
-        if (!lensSky || !item || !item.group.visible || !item.body.visible ||
+        if (showingMap || !lensSky || !item || !item.group.visible || !item.body.visible ||
           schematicLayout?.entries.has(id) || activeLayoutSource?.schematic?.entries.has(id)) {
           lens.mesh.visible = false; continue;
         }
@@ -1383,15 +1461,22 @@ export function OrreryScene({
       if (beltHosts.size) {
         const pixelRatio = renderer.getPixelRatio();
         for (const views of beltHosts.values()) for (const view of views) {
-          if (view.group.visible) view.updateLod(camera, renderer.domElement.height, pixelRatio);
+          if (view.group.visible) view.updateLod(activeCamera, renderer.domElement.height, pixelRatio);
         }
         if (import.meta.env.DEV) {
           const report = JSON.stringify([...beltHosts].map(([hostId, views]) => ({ hostId, belts: views.map(view => ({ ...view.report(), visible: view.group.visible })) })));
           if (report !== beltReport) { beltReport = report; renderer.domElement.dataset.beltSystems = report; }
         }
       }
+      if (activeMap) {
+        // Render the existing angular sky with a perspective projection.
+        // The orthographic bodies pan and zoom independently of the sky.
+        renderer.render(activeMap.sky, activeMap.skyCamera);
+        renderer.autoClear = false;
+        renderer.clearDepth();
+      }
       if (profiler) {
-        profiler.render(scene, camera);
+        profiler.render(scene, activeCamera);
         renderer.domElement.dataset.stellarReady = String([...textures.values()].every(t => t.userData.stellarState !== 'generating'));
         renderer.domElement.dataset.terrestrialReady = String([...terrains.values()].every(t => t.state() !== 'generating'));
         // Package E performance QA: worker bakes still outstanding for this scene.
@@ -1399,10 +1484,12 @@ export function OrreryScene({
           + [...terrains.values()].filter(t => t.state() === 'generating').length);
         // Pre-M6 QA: gas giants still showing only the flat placeholder (no preview or 2K map yet).
         renderer.domElement.dataset.gasUnshown = String([...textures.values()].filter(t => t.userData.gasState === 'generating' && !t.userData.gasPreview).length);
-      } else renderer.render(scene, camera);
+      } else renderer.render(scene, activeCamera);
+      renderer.autoClear = true;
       updateBodyLabels();
-      gizmo.draw(camera.quaternion);
+      if (!showingMap) gizmo.draw(camera.quaternion);
       if (import.meta.env.DEV) {
+        renderer.domElement.dataset.mapState = activeMap ? JSON.stringify({ ...activeMap.pose(), nodes: activeMap.layout.entries.size }) : '';
         // DEV-only native QA hook (absent from production builds): the exact
         // camera pose and follow/flight state, to verify inspect-vs-focus.
         renderer.domElement.dataset.cameraState = JSON.stringify({
@@ -1417,7 +1504,7 @@ export function OrreryScene({
           // Pre-M6 Stage 4 QA: world centre and displayed radius (scene units)
           // appended, for native EXAG overlap checks.
           bodies: [...tracker].filter(([, item]) => item.group.visible).map(([id, item]) => {
-            const world = worldOf(item), ndc = world.clone().project(camera);
+            const world = worldOf(item), ndc = world.clone().project(activeCamera);
             return [id, +ndc.x.toFixed(4), +ndc.y.toFixed(4), +ndc.z.toFixed(6),
               ...world.toArray().map(v => +v.toPrecision(9)), +item.body.scale.x.toPrecision(6)];
           })
@@ -1440,7 +1527,7 @@ export function OrreryScene({
           const lit = starRingLights(tree, illumination, view.model, lightingExposure);
           const ringMode = schematicLayout?.entries.has(id) ? 'exploration' : planetDisplayRef.current;
           // M5: world light directions rotate with the system frame (n.L preserved).
-          view.updateLights(orientDisplayLightSet(planetaryDisplay(lit.set, ringMode), toWorld), null, lit.hostLight);
+          view.updateLights(sceneLightSet(planetaryDisplay(lit.set, ringMode)), null, lit.hostLight);
         }
         // M3 Priority 8: belts use the same per-star physical inputs; the
         // host star is evaluated per particle at its physical radius.
@@ -1462,7 +1549,7 @@ export function OrreryScene({
         const ultracoolReport: unknown[] = [];
         for (const [id, dwarf] of ultracoolBodies) {
           const lit = ultracoolLighting(tree, clock, id, dwarf.family, dwarf.temperatureK, lightingExposure, physical);
-          dwarf.update.updateLights(orientDisplayLightSet(lit.set, toWorld));
+          dwarf.update.updateLights(sceneLightSet(lit.set));
           if (lightingDiagnostics) ultracoolReport.push(ultracoolSummary(id, lit));
         }
         const summary: unknown[] = [];
@@ -1476,7 +1563,7 @@ export function OrreryScene({
           const illumination = computeSystemIllumination(tree, clock, id, physical);
           const set = withEclipses(planetaryDisplay(displayLightSet(illumination, lightingExposure), planetDisplayRef.current),
             id, occluders, eclipseBounds.get(id) ?? 1);
-          update(orientDisplayLightSet(set, toWorld));
+          update(sceneLightSet(set));
           if (lightingDiagnostics) summary.push(lightingSummary(illumination, set));
           if (lightingDiagnostics && set.eclipse) eclipseReport.push({ id, occluders: set.eclipse.occluders.map(o => o.id),
             masks: set.eclipse.masks, dropped: set.eclipse.dropped, events: eclipseEvents(set.eclipse) });
@@ -1489,6 +1576,7 @@ export function OrreryScene({
           renderer.domElement.dataset.planetDisplayMode = planetDisplayRef.current;
         }
       }
+      if (showingMap) return;
       const trackedBefore = followSelection && cameraFlight === null && trackedId !== null
         ? tracker.get(trackedId)?.group.position.clone() : null;
       const finalPositions = displayPositionsAt(
@@ -1577,14 +1665,23 @@ export function OrreryScene({
     };
     const select = (id: number | null, focus = true) => {
       updateDetailedOrbits(precisionIds(id));
+      if (showingMap && focus) {
+        if (id !== null) {
+          const node = tree.nodes.get(id);
+          mapView!.focus(node && isAsteroidBeltCluster(node) ? node.parentId ?? id : id);
+        }
+        if (trackedId !== id) { trackedId = null; cameraFlight = null; }
+      }
+      if (showingMap) mapLabelsDirty = true;
+      const cameraFocus = focus && !showingMap;
       const beltCluster = id === null ? undefined : beltClusters.get(id);
-      if (focus) trackedId = beltCluster?.hostId ?? id;
+      if (cameraFocus) trackedId = beltCluster?.hostId ?? id;
       for (const [bodyId, item] of tracker) {
         item.selectedRing.visible = bodyId === id && item.body.visible;
         for (const belt of item.belts) belt.setSelected(beltCluster?.belt === belt);
       }
-      if (focus) cameraFlight = null;
-      if (focus && id !== null) {
+      if (cameraFocus) cameraFlight = null;
+      if (cameraFocus && id !== null) {
         const hostId = beltCluster?.hostId ?? id;
         const item = tracker.get(hostId);
         if (item && item.group.visible) {
@@ -1791,6 +1888,7 @@ export function OrreryScene({
       cameraFlight = null; // Manual mode changes take precedence over an in-flight focus.
       sizeRef.current = mode;
       applySizes(mode);
+      if (showingMap) positionMapBodies();
     };
     const applySizes = (mode: BodySizeMode) => {
       for (const [id, item] of tracker) {
@@ -1849,6 +1947,66 @@ export function OrreryScene({
       camera.updateProjectionMatrix();
       dirty = true;
     };
+    // Normalize the portrait independently of its bands. Otherwise a wide
+    // ring or belt would reduce its host's disc to the size of a moon.
+    const positionMapBodies = () => {
+      if (!mapView) return;
+      for (const [id, item] of tracker) {
+        const entry = mapView.layout.entries.get(id);
+        if (!entry) { item.group.visible = false; continue; }
+        const scale = item.body.scale.x > 0 ? entry.radius / item.body.scale.x : 1;
+        item.group.position.set(entry.x, entry.y, 0);
+        item.group.scale.setScalar(scale);
+        const spin = spinFrames.get(id);
+        if (spin && !item.symbolic) item.group.quaternion.copy(spin.axis).invert().premultiply(mapPortraitAxis);
+        for (const band of [...item.rings, ...item.belts]) {
+          band.group.scale.setScalar(Math.min(1, entry.extent / (scale * band.outerDisplayRadius())));
+        }
+        item.group.visible = true;
+      }
+    };
+    const setWorkspaceView = (view: WorkspaceView) => {
+      if (showingMap === (view === 'system-map')) return;
+      showingMap = view === 'system-map';
+      mapLabelsDirty = true;
+      pendingMotionMs = 0;
+      if (showingMap) {
+        if (!mapView) {
+          const layout = buildSystemMap(tree);
+          mapView = createSystemMapView(layout, frameQuat, id => !!tracker.get(id)?.body.visible, previousScene?.mapPose);
+          mapView.sky.background = background;
+          systemFrame.add(mapView.diagram);
+        }
+        mapView.resize(Math.max(1, element.clientWidth), Math.max(1, element.clientHeight));
+        mapView.diagram.visible = true;
+        mapView.setLinks(orbitLinesRef.current);
+        scene.background = null;
+        sceneSky.setScene(mapView.sky);
+        for (const { line } of paths.values()) line.visible = false;
+        positionMapBodies();
+      } else {
+        mapView!.diagram.visible = false;
+        scene.background = background;
+        sceneSky.setScene(scene);
+        for (const item of tracker.values()) {
+          item.group.scale.setScalar(1);
+          item.group.quaternion.identity();
+          for (const band of [...item.rings, ...item.belts]) band.group.scale.setScalar(1);
+        }
+      }
+      updatePositions(false);
+      syncLabelVisibility();
+      labelButtons.clear();
+      labelLayer.replaceChildren();
+      dirty = true;
+    };
+    const activateBody = (id: number) => {
+      if (showingMap && tree.nodes.get(id)?.inferred) {
+        mapView!.focus(id);
+        mapLabelsDirty = true;
+        dirty = true;
+      } else onSelectRef.current(id);
+    };
     const setMode = (mode: DistanceMode) => {
       if (modeRef.current === mode) return;
       cameraFlight = null;
@@ -1857,25 +2015,27 @@ export function OrreryScene({
       layoutAlpha = 1;
       modeRef.current = mode;
       for (const id of paths.keys()) rebuildOrbit(id, detailedOrbitIds.has(id));
-      trackedId = null;
+      if (!showingMap) trackedId = null;
       // EXAG clearances depend on the distance mapping: re-limit the sizes.
       exagRadii = exaggeratedSpacingRadii(tree, mode, linearMetresPerUnit, scaleContext);
       if (sizeRef.current === 'exaggerated') applySizes('exaggerated');
       refreshBelts();
       updatePositions(false);
-      fitView();
+      if (showingMap) positionMapBodies();
+      else fitView();
       dirty = true;
     };
     const setOrbitLines = (visible: boolean) => {
       orbitLinesRef.current = visible;
+      mapView?.setLinks(visible);
       // Paths are still retained for later toggles and camera fitting.
       updatePositions(false);
       dirty = true;
     };
     const setBodyLabels = (visible: boolean) => {
       bodyLabelsRef.current = visible;
-      labelLayer.hidden = !visible;
-      if (!visible) {
+      syncLabelVisibility();
+      if (!visible && !showingMap) {
         labelButtons.clear();
         labelLayer.replaceChildren();
       }
@@ -1935,6 +2095,7 @@ export function OrreryScene({
         reportSky();
         dirty = true;
       },
+      setWorkspaceView,
       setReviewView: view => {
         // DEV review framing: centre the listed bodies, fixed view direction.
         updatePositions(false);
@@ -1986,7 +2147,8 @@ export function OrreryScene({
         orientTo(standardOrientation, 'reset');
       },
       fitSystem: () => {
-        startScanOverviewFlight();
+        if (showingMap) { mapView!.fit(); mapLabelsDirty = true; }
+        else startScanOverviewFlight();
         dirty = true;
       },
       resetNow: () => {
@@ -2009,7 +2171,7 @@ export function OrreryScene({
     if (previousScene) {
       const projected = displayPositionsAt(
         tree, clock, modeRef.current, linearMetresPerUnit, scaleContext, schematicLayout);
-      if (hasNewPositionedBody(previousScene.projection.tree, tree, projected)) {
+      if (workspaceViewRef.current === 'orrery' && hasNewPositionedBody(previousScene.projection.tree, tree, projected)) {
         // A new positioned star/world deserves a smooth system overview,
         // whether or not its Scan changed the LOG family extrema.
         startScanOverviewFlight();
@@ -2152,7 +2314,7 @@ export function OrreryScene({
       if (!pointerDown) return;
       const dx = event.clientX - pointerDown.x;
       const dy = event.clientY - pointerDown.y;
-      if (isManualPanDrag(pointerDown.button, event.buttons, dx, dy)) {
+      if (!showingMap && isManualPanDrag(pointerDown.button, event.buttons, dx, dy)) {
         // A meaningful right-drag, including one starting over a label,
         // disengages camera following without changing body selection.
         trackedId = null;
@@ -2168,23 +2330,35 @@ export function OrreryScene({
       const labelled = labelActivation(start.labelId, start.button, event.button,
         event.clientX - start.x, event.clientY - start.y);
       if (labelled !== null) {
-        onSelectRef.current(labelled);
+        activateBody(labelled);
         return;
       }
       if (!isSceneBodyPick(start.onCanvas, start.button, event.button,
         event.clientX - start.x, event.clientY - start.y)) return;
-      camera.updateMatrixWorld();
+      const pickCamera = showingMap ? mapView!.camera : camera;
+      pickCamera.updateMatrixWorld();
       const rect = renderer.domElement.getBoundingClientRect();
+      if (showingMap) {
+        const local = new THREE.Vector3(0, 0, 0);
+        const pixels: { id: number; x: number; y: number; radiusPx: number }[] = [];
+        for (const entry of mapView!.layout.entries.values()) {
+          local.set(entry.x, entry.y, 0).applyQuaternion(frameQuat).project(pickCamera);
+          pixels.push({ id: entry.id, x: (local.x + 1) * rect.width / 2, y: (1 - local.y) * rect.height / 2, radiusPx: 0 });
+        }
+        const picked = nearestTinyBodyPick(pixels, event.clientX - rect.left, event.clientY - rect.top);
+        if (picked !== null) { activateBody(picked); return; }
+      }
       mouse.set(
         ((event.clientX - rect.left) / rect.width) * 2 - 1,
         -((event.clientY - rect.top) / rect.height) * 2 + 1
       );
-      raycaster.setFromCamera(mouse, camera);
+      raycaster.setFromCamera(mouse, pickCamera);
       const found = raycaster.intersectObjects(pickables, false)[0];
       if (found && typeof found.object.userData.bodyId === 'number') {
         onSelectRef.current(found.object.userData.bodyId);
         return;
       }
+      if (showingMap) return;
       // Missed every mesh: tiny bodies (e.g. a REAL-size white dwarf) are
       // picked within a few pixels of their projected centre, without
       // enlarging their physical geometry.
@@ -2206,14 +2380,37 @@ export function OrreryScene({
       gizmo.show();
       dirty = true;
     };
+    const panMap = (dx: number, dy: number) => {
+      mapView!.pan(dx, dy, element.clientHeight);
+      mapLabelsDirty = true;
+      dirty = true;
+    };
+    const zoomMap = (factor: number) => { mapView!.zoom(factor); mapLabelsDirty = true; dirty = true; };
+    const mapKeys = (event: KeyboardEvent) => {
+      if (!showingMap || event.target !== element || event.ctrlKey || event.altKey || event.metaKey) return;
+      switch (event.key) {
+        case 'ArrowLeft': panMap(34, 0); break;
+        case 'ArrowRight': panMap(-34, 0); break;
+        case 'ArrowUp': panMap(0, 34); break;
+        case 'ArrowDown': panMap(0, -34); break;
+        case '+': case '=': zoomMap(0.8); break;
+        case '-': zoomMap(1.25); break;
+        case 'Home': mapView!.fit(); mapLabelsDirty = true; dirty = true; break;
+        default: return;
+      }
+      event.preventDefault();
+    };
+    element.addEventListener('keydown', mapKeys);
     const removeOrbitGestures = installOrbitGestures(element, {
       begin: down, move, pick: up, cancelPick: () => { pointerDown = null; },
       interruptFlight: () => {
+        if (showingMap) return;
         if (cameraFlight || (rotationMode === 'unrestricted' && orientationMotion)) dirty = true;
         cameraFlight = null;
         if (rotationMode === 'unrestricted') orientationMotion = null;
       },
       rotate: (dx, dy) => {
+        if (showingMap) { panMap(dx, dy); return; }
         if (orientationMotion || (dx === 0 && dy === 0)) return;
         const height = element.clientHeight;
         const distance = camera.position.distanceTo(navigation.target);
@@ -2223,6 +2420,7 @@ export function OrreryScene({
         showCameraMovement();
       },
       pan: (dx, dy) => {
+        if (showingMap) { panMap(dx, dy); return; }
         if ((dx === 0 && dy === 0) || element.clientHeight === 0) return;
         updatePanSpeed();
         const distance = camera.position.distanceTo(navigation.target);
@@ -2233,6 +2431,7 @@ export function OrreryScene({
         showCameraMovement();
       },
       dolly: factor => {
+        if (showingMap) { zoomMap(factor); return; }
         const distance = camera.position.distanceTo(navigation.target);
         const next = THREE.MathUtils.clamp(distance * factor, navigation.minDistance, navigation.maxDistance);
         if (distance === next) return;
@@ -2246,6 +2445,8 @@ export function OrreryScene({
       const height = Math.max(1, element.clientHeight);
       camera.aspect = width / height;
       camera.updateProjectionMatrix();
+      mapView?.resize(width, height);
+      mapLabelsDirty = true;
       renderer.setSize(width, height, false);
       dirty = true;
     };
@@ -2258,6 +2459,20 @@ export function OrreryScene({
     };
     document.addEventListener('visibilitychange', visibilityChanged);
     resize();
+    setWorkspaceView(workspaceViewRef.current);
+    const prepare = () => {
+      const cancelled = () => disposed || renderer.getContext().isContextLost();
+      const active = showingMap ? mapView : undefined;
+      // Compile both sets of materials in one submission/poll on this GL
+      // context. The sky uses ordinary camera uniforms, so its directional
+      // perspective camera is needed only for the backdrop draw.
+      if (active) sceneSky.setScene(scene);
+      try {
+        return prepareSceneAsync(renderer, scene, active?.camera ?? camera, cancelled);
+      } finally {
+        if (active) sceneSky.setScene(active.sky);
+      }
+    };
     // Package E performance correction: compile this scene's programs with
     // KHR_parallel_shader_compile (prepareSceneAsync polls completion instead
     // of blocking the main thread) BEFORE its first draw. Until then the
@@ -2297,7 +2512,7 @@ export function OrreryScene({
         if (disposed) return;
         applySky();
         if (renderVisibility.visible()) {
-          prepareSceneAsync(renderer, scene, camera, () => disposed || renderer.getContext().isContextLost()).then(() => markReady(), markReady);
+          prepare().then(markReady, markReady);
         } else markReady();
       }, 0);
     }, 0);
@@ -2314,7 +2529,7 @@ export function OrreryScene({
         simulatedUtcRef.current = clock;
         dirty = true;
       }
-      if (renderVisibility.visible() && (activeLayoutSource || cameraFlight || orientationMotion)) {
+      if (renderVisibility.visible() && (activeLayoutSource || (!showingMap && (cameraFlight || orientationMotion)))) {
         pendingMotionMs += elapsed;
         dirty = true;
       } else {
@@ -2323,7 +2538,7 @@ export function OrreryScene({
       if (ready && needsPrepare) {
         needsPrepare = false;
         ready = false;
-        prepareSceneAsync(renderer, scene, camera, () => disposed || renderer.getContext().isContextLost()).then(() => markReady(), markReady);
+        prepare().then(markReady, markReady);
       }
       // Package E performance correction: pending texture uploads are spread
       // over frames (uploadBudget.ts); the draw waits until none remain.
@@ -2339,8 +2554,10 @@ export function OrreryScene({
         pendingMotionMs = 0;
         advanceVisualMotion(motionStep);
         updatePositions();
-        if (orientationMotion) animateOrientation(motionStep);
-        else animateCameraFlight(motionStep);
+        if (!showingMap) {
+          if (orientationMotion) animateOrientation(motionStep);
+          else animateCameraFlight(motionStep);
+        }
         draw();
         renderDue = nextRenderDue(renderDue, now);
       }
@@ -2362,6 +2579,7 @@ export function OrreryScene({
       // and camera pose to the next instance; different systems discard it.
       continuityRef.current = {
         address: tree.address,
+        mapPose: mapView?.pose() ?? previousScene?.mapPose,
         mode: modeRef.current,
         projection: {
           tree, mode: modeRef.current, schematic: schematicLayout, scale: scaleContext, metresPerUnit: linearMetresPerUnit,
@@ -2401,10 +2619,12 @@ export function OrreryScene({
         for (const effects of stellarEffects.values()) effects.dispose();
         for (const lens of lenses.values()) lens.dispose();
         sceneSky.dispose();
+        mapView?.dispose();
         interactionOverlay?.dispose();
       };
       observer.disconnect();
       document.removeEventListener('visibilitychange', visibilityChanged);
+      element.removeEventListener('keydown', mapKeys);
       removeOrbitGestures();
       gizmo.dispose();
       labelLayer.removeEventListener('click', keyboardActivateLabel);
@@ -2430,5 +2650,8 @@ export function OrreryScene({
     surfaceRef.current = null;
   }, []);
 
-  return <div ref={host} className="orbit-scene" aria-label="Interactive three-dimensional orrery" />;
+  const map = workspaceView === 'system-map';
+  return <div ref={host} className="orbit-scene" data-workspace-view={workspaceView}
+    tabIndex={map ? 0 : undefined} aria-describedby={map ? 'system-map-disclosure' : undefined}
+    aria-label={map ? 'Interactive schematic system map. Arrow keys pan, plus and minus zoom, Home fits the system.' : 'Interactive three-dimensional orrery'} />;
 }

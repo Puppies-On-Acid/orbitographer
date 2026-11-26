@@ -374,7 +374,8 @@ test('ring material: premultiplied, non-depth-writing, two draw halves, constant
     const shader = shaderFrom('basic');
     material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
     assert.match(shader.vertexShader, /attribute float aRingU;/);
-    assert.match(shader.fragmentShader, /if \( \( dot\( P - C, C \) > 0\.0 \) == \( ringSide > 0\.0 \) \) discard;/);
+    assert.match(shader.fragmentShader, /vec3 away = isOrthographic \? vec3\( 0\.0, 0\.0, -1\.0 \) : C;/);
+    assert.match(shader.fragmentShader, /if \( \( dot\( P - C, away \) > 0\.0 \) == \( ringSide > 0\.0 \) \) discard;/);
     assert.match(shader.fragmentShader, /diffuseColor\.a = cover;\s*ringTransmit = 1\.0 - cover;\s*}\s*#include <opaque_fragment>/);
     // M5 Package E (ORR-087): blend factor corrected for display-encoded blending.
     assert.match(shader.fragmentShader, /#include <colorspace_fragment>\s*gl_FragColor\.a = clamp\( 1\.0 - \( linearToOutputTexel/);

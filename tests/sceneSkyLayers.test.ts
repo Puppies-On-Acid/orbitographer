@@ -39,6 +39,28 @@ function harness() {
 }
 const galactic = { mode: 'galactic', quality: 'enhanced', nebulaVisibility: 'natural', nebulaPreviews: 'illustrative' } as const;
 
+test('a map backdrop reuses the baked Galactic sky across view and layer changes', () => {
+  const { log, sky, layer, scene } = harness();
+  sky.apply(galactic);
+  const map = new THREE.Scene();
+  const baked = scene.children[0];
+  sky.setScene(map);
+  assert.equal(scene.children.length, 0);
+  assert.equal(map.children[0], baked);
+  assert.equal(log.bakes.length, 1);
+  sky.setLayers([layer('map-overlay')]);
+  assert.equal(map.children.length, 1);
+  assert.notEqual(map.children[0], baked);
+  assert.equal(log.bakes.length, 2);
+  sky.setScene(scene);
+  assert.equal(map.children.length, 0);
+  assert.equal(scene.children.length, 1);
+  assert.equal(log.bakes.length, 2);
+  sky.dispose();
+  assert.equal(scene.children.length, 0);
+  assert.equal(log.skyDisposed, 2);
+});
+
 test('a layer cache-key change rebuilds the background AND the matching lens; equal keys do not', () => {
   const { log, sky, layer } = harness();
   assert.equal(sky.apply(galactic), true);

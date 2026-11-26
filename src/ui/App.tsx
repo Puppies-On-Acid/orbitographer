@@ -45,6 +45,7 @@ import { bodyClassLabel, buildBodyReport } from '../domain/bodyKnowledge.ts';
 import { isAsteroidBeltCluster } from '../domain/orbitingBands.ts';
 import { shouldFollowJournalSystem } from '../domain/systemFollow.ts';
 import type { BodyNode, SystemSnapshot } from '../domain/types.ts';
+import type { WorkspaceView } from '../domain/systemMap.ts';
 import { OrreryScene } from '../rendering/OrreryScene.tsx';
 import { systemOrientation } from '../domain/systemOrientation.ts';
 import { BodyPreview3D } from '../rendering/BodyPreview3D.tsx';
@@ -140,13 +141,17 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
   const [bodySizeMode, setBodySizeMode] = useState<BodySizeMode>(() => initialViewPreferences().bodySizeMode);
   const [showOrbitLines, setShowOrbitLines] = useState(() => initialViewPreferences().showOrbitLines);
   const [showBodyLabels, setShowBodyLabels] = useState(() => initialViewPreferences().showBodyLabels);
+  const [showMapBodyLabels, setShowMapBodyLabels] = useState(() => initialViewPreferences().showMapBodyLabels);
+  const [workspaceView, setWorkspaceView] = useState<WorkspaceView>(() => initialViewPreferences().workspaceView);
+  const isSystemMap = workspaceView === 'system-map';
+  const showActiveBodyLabels = isSystemMap ? showMapBodyLabels : showBodyLabels;
   const [recordedDataOnly, setRecordedDataOnly] = useState(() => initialViewPreferences().recordedDataOnly);
   const [cameraRotation, setCameraRotation] = useState<CameraRotationMode>(() => initialViewPreferences().cameraRotation);
   // M5 Package B (ORR-080), extended to three tiers: Texture Quality Low/Standard/High selects
   // the material SOURCE (textureQuality.ts); Standard is the default and High
   // falls back to Standard without verified assets.
   const [textureQuality, setTextureQuality] = useState<TextureQuality>(() => initialViewPreferences().textureQuality);
-  useViewPreferencePersistence({ distanceMode, bodySizeMode, showOrbitLines, showBodyLabels, textureQuality, cameraRotation, recordedDataOnly });
+  useViewPreferencePersistence({ distanceMode, bodySizeMode, showOrbitLines, showBodyLabels, showMapBodyLabels, textureQuality, cameraRotation, recordedDataOnly, workspaceView });
   const [m3PreviewAvailable, setM3PreviewAvailable] = useState(false);
   const surfaceMode = surfaceModeForQuality(textureQuality, m3PreviewAvailable);
   const [error, setError] = useState<string | null>(null);
@@ -436,7 +441,7 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
     setCameraRequest(previous => nextCameraRequest(previous, 'focus'));
     // The camera can fly to either a recorded or an explicitly illustrated position.
     const resolution = resolutions.get(id) ?? null;
-    if (!visibleSchematic?.entries.has(id) && isUnresolved(resolution)) setNotice(orbitResolutionText(resolution, name => shortName(name, system.name)));
+    if (!isSystemMap && !visibleSchematic?.entries.has(id) && isUnresolved(resolution)) setNotice(orbitResolutionText(resolution, name => shortName(name, system.name)));
   };
   /** Select for the inspector only: the camera stays exactly where it is. */
   const inspectBody = (id: number) => {
@@ -612,7 +617,7 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
     const destinationTree = buildHierarchy(destination);
     const resolution = orbitResolution(destinationTree, id, systemAnchorId(destinationTree));
     setSelectedId(id);
-    if (isUnresolved(resolution) && (recordedDataOnly || !buildSchematicLayout(destinationTree)?.entries.has(id))) {
+    if (!isSystemMap && isUnresolved(resolution) && (recordedDataOnly || !buildSchematicLayout(destinationTree)?.entries.has(id))) {
       setCameraRequest(previous => nextCameraRequest(previous, 'inspect'));
       setNotice(orbitResolutionText(resolution, name => shortName(name, destination.name)) ??
         'This body has no resolved position in the available journal.');
@@ -815,40 +820,44 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
         {/* No system-name heading here: the active system is already shown in
             the System Catalog, so the canvas top carries only scene controls. */}
         <div className="canvas-topbar">
+          <div className="workspace-view" role="group" aria-label="System view">
+            <button type="button" aria-pressed={!isSystemMap} onClick={() => setWorkspaceView('orrery')}>3D Orrery</button>
+            <button type="button" aria-pressed={isSystemMap} onClick={() => setWorkspaceView('system-map')}>System Map</button>
+          </div>
           <div className="scene-actions">
             {/* M5 Package E (ORR-086): camera only. Not the FIT ORBIT 30s time control. */}
             <button type="button" className="scene-mode fit-system-button" data-fit-system=""
-              aria-label="Fit system: frame every known body and orbit of this system"
-              title="Fit system: smoothly frame every known body, orbit, ring and belt of the displayed system (camera only; time, speed and selection unchanged)"
+              aria-label={isSystemMap ? 'Fit system: frame the schematic diagram' : 'Fit system: frame every known body and orbit of this system'}
+              title={isSystemMap ? 'Fit the full hierarchy on the map' : 'Fit system: smoothly frame every known body, orbit, ring and belt of the displayed system (camera only; time, speed and selection unchanged)'}
               onClick={() => setFitSystemToken(token => token + 1)}>
               <span className="fit-system-glyph" aria-hidden="true">⤢</span>
               <span>FIT SYSTEM</span>
             </button>
-            <button type="button" className="scene-mode reset-orientation-button"
+            {!isSystemMap && <button type="button" className="scene-mode reset-orientation-button"
               title="Restore the upright overview angle while keeping the current target and zoom"
               onClick={() => setResetOrientationToken(token => token + 1)}>
               Reset Orientation
-            </button>
+            </button>}
             {/* M5 Package B: Nebulae sits immediately left of View Settings. */}
             <NebulaPanel open={nebulaPanel} onOpenChange={setNebulaPanel} state={nebulaState}
               systemName={system.name} galacticSky={skyView.mode === 'galactic'}
               markers={nebulaMarkers} onMarkers={setNebulaMarkers}/>
-            <ViewSettings distanceMode={distanceMode} onDistanceMode={setDistanceMode}
+            <ViewSettings distanceMode={distanceMode} systemMap={isSystemMap} onDistanceMode={setDistanceMode}
               bodySizeMode={bodySizeMode} onBodySizeMode={setBodySizeMode}
               showOrbitLines={showOrbitLines} onShowOrbitLines={setShowOrbitLines}
-              showBodyLabels={showBodyLabels} onShowBodyLabels={setShowBodyLabels}
+              showBodyLabels={showActiveBodyLabels} onShowBodyLabels={isSystemMap ? setShowMapBodyLabels : setShowBodyLabels}
               cameraRotation={cameraRotation} onCameraRotation={setCameraRotation}
               recordedDataOnly={recordedDataOnly} onRecordedDataOnly={setRecordedDataOnly}
               textureQuality={textureQuality} onTextureQuality={setTextureQuality}
               highQualityAvailable={m3PreviewAvailable}
               skyLegend={skyDisclosure.legend} skyNote={skyDisclosure.note}
               orientation={orientation}
-              interactionsShown={stellarInteractions && surfaceMode !== 'minimal' && interactionScreen.illustrated.length > 0} />
+              interactionsShown={!isSystemMap && stellarInteractions && surfaceMode !== 'minimal' && interactionScreen.illustrated.length > 0} />
           </div>
         </div>
-        <OrreryScene tree={tree} schematicLayout={visibleSchematic} selectedId={selectedId} warp={warp}
+        <OrreryScene tree={tree} workspaceView={workspaceView} schematicLayout={visibleSchematic} selectedId={selectedId} warp={warp}
           distanceMode={distanceMode} bodySizeMode={bodySizeMode}
-          showOrbitLines={showOrbitLines} showBodyLabels={showBodyLabels}
+          showOrbitLines={showOrbitLines} showBodyLabels={showActiveBodyLabels}
           surfaceMode={surfaceMode} precisionPair={monitoredPair}
           focusToken={cameraRequest.revision} cameraIntent={cameraRequest.intent}
           resetTimeToken={resetTimeToken} fitSystemToken={fitSystemToken} seekRequest={seekRequest}
@@ -859,6 +868,7 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
             strip. Scale, sky, plane-orientation and interaction disclosures
             and the camera guidance live in View Settings; per-body caveats
             live in the inspector. */}
+        {isSystemMap && <p className="system-map-disclosure" id="system-map-disclosure">Schematic spacing and sizes · Amber marks incomplete data</p>}
         <div className="time-dock">
           <div className="time-left">
             <span className="time-symbol">◷</span>

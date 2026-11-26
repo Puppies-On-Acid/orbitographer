@@ -53,7 +53,7 @@ test('label clicks no longer depend on a stale drag flag and keep camera drags w
   // Identity is captured at press time; activation goes through the established focus path.
   assert.match(scene, /labelId: event\.button === 0 \? labelIdAt\(event\.target\) : null/);
   assert.match(scene, /const labelled = labelActivation\(start\.labelId, start\.button, event\.button,/);
-  assert.match(scene, /if \(labelled !== null\) \{\s*onSelectRef\.current\(labelled\);\s*return;\s*\}/);
+  assert.match(scene, /if \(labelled !== null\) \{\s*activateBody\(labelled\);\s*return;\s*\}/);
   // Keyboard (Enter/Space) activation only; a mouse click can never select twice.
   assert.match(scene, /const keyboardActivateLabel = \(event: MouseEvent\) => \{\s*if \(event\.detail !== 0\) return;/);
   assert.match(scene, /labelLayer\.removeEventListener\('click', keyboardActivateLabel\)/);
@@ -62,9 +62,10 @@ test('label clicks no longer depend on a stale drag flag and keep camera drags w
   assert.match(app, /const selectBody = \(id: number\) => \{\s*setSelectedId\(id\);\s*setCameraRequest\(previous => nextCameraRequest\(previous, 'focus'\)\);/);
   // Body-list single click still only inspects.
   assert.match(app, /onClick=\{\(\) => inspectBody\(node\.id\)\}/);
-  // Labels are buttons with an accessible name and never invented for inferred bodies.
-  assert.match(scene, /button\.setAttribute\('aria-label', 'Select ' \+ button\.title\)/);
-  assert.match(scene, /if \(!node \|\| node\.inferred\) continue;/);
+  // Inferred markers have accessible focus labels in the diagram only.
+  assert.match(scene, /button\.setAttribute\('aria-label', label\)/);
+  assert.match(scene, /if \(!mapEntry && node\.inferred\) continue;/);
+  assert.match(scene, /if \(showingMap && tree\.nodes\.get\(id\)\?\.inferred\) \{[\s\S]*?\} else onSelectRef\.current\(id\);/);
 });
 
 // ------------------------------------------------------------ ORR-071/078
@@ -156,7 +157,7 @@ test('former status-strip disclosures are preserved in View Settings', () => {
   assert.match(settings, /<span className="view-setting-status" data-sky-legend>\{props\.skyLegend\}<\/span> \{props\.skyNote\}/);
   assert.match(app, /skyLegend=\{skyDisclosure\.legend\} skyNote=\{skyDisclosure\.note\}/);
   assert.match(settings, /drawn here, not observed' \+ \(physicalScale \? '' : ', schematic scale'\)/);
-  assert.match(app, /interactionsShown=\{stellarInteractions && surfaceMode !== 'minimal' && interactionScreen\.illustrated\.length > 0\}/);
+  assert.match(app, /interactionsShown=\{!isSystemMap && stellarInteractions && surfaceMode !== 'minimal' && interactionScreen\.illustrated\.length > 0\}/);
   // Belt-cluster caveat moved to the inspector.
   assert.match(app, /isAsteroidBeltCluster\(selected\) && <div className="data-note" data-belt-note>/);
   assert.match(app, /Orbital angle\/epoch conventions remain provisional/);

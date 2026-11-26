@@ -22,15 +22,19 @@ import type { CameraRotationMode } from './orbitNavigation.ts';
  * falls back to its default and never rejects the other fields. A different
  * schema version or malformed JSON restores the defaults.
  */
+import type { WorkspaceView } from './systemMap.ts';
+
 export const VIEW_PREFERENCES_VERSION = 1;
 export const VIEW_PREFERENCES_KEY = 'orbitographer.viewPreferences';
 
 export interface ViewPreferences {
+  readonly workspaceView: WorkspaceView;
   readonly distanceMode: DistanceMode;
   readonly bodySizeMode: BodySizeMode;
   readonly showOrbitLines: boolean;
   readonly recordedDataOnly: boolean;
   readonly showBodyLabels: boolean;
+  readonly showMapBodyLabels: boolean;
   readonly cameraRotation: CameraRotationMode;
   /** Requested quality (High may still fall back to Standard without verified assets). */
   readonly textureQuality: TextureQuality;
@@ -49,7 +53,7 @@ export interface ViewPreferences {
 
 /** The application defaults (identical to every store's own default). */
 export const DEFAULT_VIEW_PREFERENCES: ViewPreferences = Object.freeze({
-  distanceMode: 'logarithmic', bodySizeMode: 'exaggerated', showOrbitLines: true, showBodyLabels: false, recordedDataOnly: false, cameraRotation: 'unrestricted',
+  workspaceView: 'orrery', distanceMode: 'logarithmic', bodySizeMode: 'exaggerated', showOrbitLines: true, showBodyLabels: false, showMapBodyLabels: true, recordedDataOnly: false, cameraRotation: 'unrestricted',
   textureQuality: DEFAULT_TEXTURE_QUALITY, planetDisplayMode: 'exploration',
   brownDwarfEnhanced: false, youngStarEnvironment: false, evolvedStarEnvironment: false, compactStarEffects: false, stellarInteractions: false,
   skyMode: 'galactic', skyQuality: 'enhanced', nebulaVisibility: 'natural', nebulaPreviews: 'illustrative',
@@ -57,7 +61,7 @@ export const DEFAULT_VIEW_PREFERENCES: ViewPreferences = Object.freeze({
 });
 
 const ENUMS: { readonly [K in keyof ViewPreferences]?: readonly string[] } = {
-  cameraRotation: ['unrestricted', 'restricted'],
+  workspaceView: ['orrery', 'system-map'], cameraRotation: ['unrestricted', 'restricted'],
   distanceMode: ['logarithmic', 'linear'], bodySizeMode: ['exaggerated', 'real'], textureQuality: TEXTURE_QUALITIES,
   planetDisplayMode: ['exploration', 'physical'], skyMode: ['galactic', 'classic', 'off'], skyQuality: ['basic', 'enhanced'],
   nebulaVisibility: ['natural', 'enhanced'], nebulaPreviews: ['illustrative', 'established']

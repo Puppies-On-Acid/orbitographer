@@ -30,6 +30,8 @@ export interface SceneSkyState {
 }
 
 export interface SceneSky {
+  /** Reparent the same sky resources for another camera projection. */
+  setScene(next: THREE.Scene): void;
   /**
    * Package E performance correction: compute (and cache) the CPU-only parts
    * of a Galactic sky for `view` (star population, diffuse floor; ~50 ms at
@@ -123,13 +125,14 @@ export function createSceneSky(
   let bakedLayers: readonly SkyBakeLayer[] = [], deferred: readonly string[] = [];
 
   const disposeLens = () => { lens?.dispose(); lens = null; lensMs = 0; };
+  let target = scene;
   const disposeGalactic = () => {
     if (!galactic) return;
-    scene.remove(galactic.group); galactic.dispose(); galactic = null; galacticKey = '';
+    galactic.group.removeFromParent(); galactic.dispose(); galactic = null; galacticKey = '';
   };
   const disposeClassic = () => {
     if (!classic) return;
-    scene.remove(classic); classic.geometry.dispose(); (classic.material as THREE.Material).dispose(); classic = null;
+    classic.removeFromParent(); classic.geometry.dispose(); (classic.material as THREE.Material).dispose(); classic = null;
   };
   const request = (view: SkyView): GalacticSkyRequest => galacticSkyRequest(context, view.quality);
   const keyFor = (view: SkyView, baked: readonly SkyBakeLayer[]) => view.mode === 'galactic'
@@ -153,7 +156,7 @@ export function createSceneSky(
       galactic = makeGalactic(renderer, request(view), baked);
       galacticKey = wantedKey;
       bakedLayers = baked;
-      scene.add(galactic.group);
+      target.add(galactic.group);
       if (makePrewarm && galactic.stats.positional && !prewarm && !prewarmTimer) {
         prewarmTimer = setTimeout(() => { prewarmTimer = null; startPrewarm(); }, 0);
       }
@@ -167,7 +170,7 @@ export function createSceneSky(
       }));
       // Before the lens pass (-1) when a black hole is present, as before.
       if (options.lensWanted) classic.renderOrder = -2;
-      scene.add(classic);
+      target.add(classic);
     }
     current = view;
     deferred = pending;
@@ -175,6 +178,12 @@ export function createSceneSky(
   };
 
   return {
+    setScene(next: THREE.Scene) {
+      if (target === next) return;
+      target = next;
+      if (galactic) target.add(galactic.group);
+      if (classic) target.add(classic);
+    },
     apply,
     warm(view) {
       if (disposed || view.mode !== 'galactic') return;

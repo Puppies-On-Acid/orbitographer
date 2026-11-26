@@ -25,6 +25,8 @@ test('defaults match every store default (first launch looks exactly as before)'
   assert.equal(d.showOrbitLines, true); assert.equal(d.showBodyLabels, false); assert.equal(d.planetDisplayMode, 'exploration');
   assert.equal(d.cameraRotation, 'unrestricted');
   assert.equal(d.recordedDataOnly, false);
+  assert.equal(d.workspaceView, 'orrery');
+  assert.equal(d.showMapBodyLabels, true);
   for (const key of ['brownDwarfEnhanced', 'youngStarEnvironment', 'evolvedStarEnvironment', 'compactStarEffects', 'stellarInteractions'] as const) assert.equal(d[key], false, key);
   // App and stores still use the same literals.
   const app = read('../src/ui/App.tsx');
@@ -32,7 +34,7 @@ test('defaults match every store default (first launch looks exactly as before)'
 });
 
 test('a custom combination and both presets round-trip exactly', () => {
-  const custom: ViewPreferences = { ...DEFAULT_VIEW_PREFERENCES, distanceMode: 'linear', bodySizeMode: 'real', showOrbitLines: false, showBodyLabels: true, cameraRotation: 'restricted', recordedDataOnly: true,
+  const custom: ViewPreferences = { ...DEFAULT_VIEW_PREFERENCES, distanceMode: 'linear', bodySizeMode: 'real', showOrbitLines: false, showBodyLabels: true, showMapBodyLabels: false, cameraRotation: 'restricted', recordedDataOnly: true, workspaceView: 'system-map',
     textureQuality: 'high', planetDisplayMode: 'physical', brownDwarfEnhanced: true, youngStarEnvironment: true, evolvedStarEnvironment: true,
     compactStarEffects: true, stellarInteractions: true, skyMode: 'classic', skyQuality: 'basic', nebulaVisibility: 'enhanced', nebulaPreviews: 'established',
     features: { craters: false, atmospheres: true, stellarPlasma: false, lensing: true, belts: false, nebulae: true } };
@@ -58,7 +60,10 @@ test('validation is fail-safe per field; bad documents restore the defaults', ()
   assert.equal(mixed.cameraRotation, 'unrestricted', 'existing preferences without the field remain valid');
   assert.equal(parseViewPreferences({ version: 1, preferences: { cameraRotation: 'invalid' } }).cameraRotation, 'unrestricted');
   assert.equal(mixed.showBodyLabels, true);
+  assert.equal(mixed.showMapBodyLabels, true, 'existing preferences default to visible map labels');
+  assert.equal(parseViewPreferences({ version: 1, preferences: { showMapBodyLabels: 'off' } }).showMapBodyLabels, true);
   assert.equal(mixed.recordedDataOnly, false);
+  assert.equal(mixed.workspaceView, 'orrery');
   assert.equal(parseViewPreferences({ version: 1, preferences: { recordedDataOnly: 'yes' } }).recordedDataOnly, false);
   assert.equal(mixed.skyMode, 'off');
   assert.equal(mixed.skyQuality, 'enhanced');
@@ -80,7 +85,9 @@ test('preferences are restored before the first render and kept out of journal d
   // Every View Settings store is restored.
   for (const setter of ['setPlanetDisplayMode', 'setBrownDwarfView', 'setYoungStarEnvironment', 'setEvolvedStarEnvironment',
     'setCompactStarEffects', 'setStellarInteractions', 'setSkyView', 'setRenderFeatures']) assert.match(storage, new RegExp(setter + '\\('), setter);
-  assert.match(read('../src/ui/App.tsx'), /useViewPreferencePersistence\(\{ distanceMode, bodySizeMode, showOrbitLines, showBodyLabels, textureQuality, cameraRotation, recordedDataOnly \}\);/);
+  const app = read('../src/ui/App.tsx');
+  assert.match(app, /useViewPreferencePersistence\(\{ distanceMode, bodySizeMode, showOrbitLines, showBodyLabels, showMapBodyLabels, textureQuality, cameraRotation, recordedDataOnly, workspaceView \}\);/);
+  assert.match(app, /isSystemMap \? showMapBodyLabels : showBodyLabels/);
   assert.match(read('../src/ui/App.tsx'), /useState<CameraRotationMode>\(\(\) => initialViewPreferences\(\)\.cameraRotation\)/);
 });
 

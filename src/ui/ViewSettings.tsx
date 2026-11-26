@@ -38,6 +38,7 @@ import { setSkyView, useSkyView } from '../rendering/skyView.ts';
  * the interactions' schematic-scale caveat and the camera controls.
  */
 type Props = {
+  systemMap?: boolean;
   distanceMode: DistanceMode;
   onDistanceMode: (mode: DistanceMode) => void;
   bodySizeMode: BodySizeMode;
@@ -293,20 +294,25 @@ export function ViewSettings(props: Props) {
             { value: 'unrestricted', label: 'Unrestricted', title: 'Rotate around the current screen axes, including inverted views' },
             { value: 'restricted', label: 'Restricted', title: 'Stay upright and limit elevation to 85° above or below the reference plane' }
           ]} />
-        <Switch setting="orbits" label="Orbit lines" checked={props.showOrbitLines} onChange={props.onShowOrbitLines}
+        <Switch setting="orbits" label={props.systemMap ? 'Hierarchy links' : 'Orbit lines'} checked={props.showOrbitLines} onChange={props.onShowOrbitLines}
           stateText={props.showOrbitLines ? 'Shown' : 'Hidden'}
           title="Show or hide orbit lines without changing simulation or camera" />
-        <Switch setting="labels" label="Body labels" checked={props.showBodyLabels} onChange={props.onShowBodyLabels}
+        <Switch setting="labels" label={props.systemMap ? 'Map body labels' : 'Body labels'} checked={props.showBodyLabels} onChange={props.onShowBodyLabels}
           stateText={props.showBodyLabels ? 'Clickable labels shown' : 'Hidden'}
-          title="Show labels for positioned bodies, including tiny REAL-size worlds. Click a label to fly to and follow its body." />
+          title={props.systemMap ? 'Show Map body labels. Keyboard focus can still reveal a label when hidden.'
+            : 'Show labels for positioned bodies, including tiny REAL-size worlds. Click a label to fly to and follow its body.'} />
         <Switch setting="recorded-data-only" label="Recorded Data Only" checked={props.recordedDataOnly}
           onChange={props.onRecordedDataOnly} stateText={props.recordedDataOnly ? 'Schematic positions hidden' : 'Schematic positions shown where needed'}
           title="Hide illustrative positions while keeping every journal body and its recorded details available for inspection." />
+        {props.systemMap ? <p className="view-camera-help" data-camera-help>
+          Drag to pan. Scroll or pinch to zoom. Select a label to focus on its branch.
+          The distance and Recorded Data Only settings apply to the Orrery. Directional lensing and stellar interaction overlays stay in the Orrery.
+        </p> : <>
         <p className="view-camera-help" data-camera-help>
           Drag to orbit {'\u00b7'} Right-drag to pan and release tracking {'\u00b7'} Scroll to zoom {'\u00b7'} Click a label
           (or double-click a body in the list) to fly to and follow it.
         </p>
-        <p className="view-camera-help">During camera movement, X and Y mark the system reference plane and Z marks its normal.</p>
+        <p className="view-camera-help">During camera movement, X and Y mark the system reference plane and Z marks its normal.</p></>}
       </Group>
       <Group title="PERFORMANCE" hint="Presets change only rendering cost; orbits, positions, lighting and journal data are unchanged.">
         <div className="view-setting view-presets" data-view-setting="preset" data-preset={activePreset}>
