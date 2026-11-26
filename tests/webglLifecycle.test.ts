@@ -66,7 +66,7 @@ test('orrery can rebuild the same system automatically after context loss', () =
   // Texture-view changes rebuild the scene too, without breaking context recovery.
   // (reviewAtmosphere: DEV-only Priority 5 A/B switch; production always passes the default.)
   // v0.5.6: render features that change what the scene creates also rebuild it (never per frame).
-  assert.match(orrery, /\}, \[tree, webglGeneration, surfaceMode, brownEnhanced, youngEnvironment, evolvedEnvironment, compactEffects, terrestrialLibrary, reviewAtmosphere, reviewRings, reviewBelts,\s*featureCraters, featureAtmospheres, featurePlasma, featureLensing, featureBelts\]\)/);
+  assert.match(orrery, /\}, \[tree, schematicLayout, webglGeneration, surfaceMode, brownEnhanced, youngEnvironment, evolvedEnvironment, compactEffects, terrestrialLibrary, reviewAtmosphere, reviewRings, reviewBelts,\s*featureCraters, featureAtmospheres, featurePlasma, featureLensing, featureBelts\]\)/);
   assert.match(orrery, /continuityRef\.current = \{/);
 });
 

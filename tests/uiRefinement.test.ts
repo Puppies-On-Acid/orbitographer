@@ -51,7 +51,7 @@ test('removed text: heading, top-centre branding, body search and companion-app 
   assert.doesNotMatch(css, /\.head-center|\.prototype-label/);
   assert.doesNotMatch(app, /Search bodies|search-field/);
   assert.doesNotMatch(app, /No EDDiscovery or Observatory Core is required/);
-  assert.match(app, /Orbitographer reads the game's local journal folder directly\./);
+  assert.match(read('../src/ui/DataConnection.tsx'), /reads Elite Dangerous journals and stores your exploration catalog on this PC/);
 });
 
 test('orrery canvas has no system-name heading overlay; Nebulae then View Settings stay top-right', () => {
@@ -60,7 +60,7 @@ test('orrery canvas has no system-name heading overlay; Nebulae then View Settin
   assert.doesNotMatch(css, /\.nav-breadcrumb|\.canvas-topbar h1|\.canvas-topbar \.slash|\.canvas-topbar > div:first-child/);
   // M5 Package B: the Nebulae opener sits immediately left of View Settings;
   // M5 Package E (ORR-086): the camera-only Fit System control precedes them.
-  assert.match(app, /<div className="canvas-topbar">\s*<div className="scene-actions">\s*\{\/\*[^*]*\*\/\}\s*<button type="button" className="scene-mode fit-system-button"[\s\S]*?<\/button>\s*\{\/\*[^*]*\*\/\}\s*<NebulaPanel [^>]*?\/>\s*<ViewSettings /);
+  assert.match(app, /<div className="canvas-topbar">\s*<div className="scene-actions">\s*\{\/\*[^*]*\*\/\}\s*<button type="button" className="scene-mode fit-system-button"[\s\S]*?<\/button>\s*<button type="button" className="scene-mode reset-orientation-button"[\s\S]*?<\/button>\s*\{\/\*[^*]*\*\/\}\s*<NebulaPanel [^>]*?\/>\s*<ViewSettings /);
   assert.match(css, /\.canvas-topbar \{[^}]*justify-content: flex-end/);
 });
 
@@ -78,7 +78,7 @@ test('system catalog has a compact contents filter with clear and empty states',
   const picker = read('../src/ui/SystemPicker.tsx');
   assert.match(picker, /className=\{'contents-filter-button'/);
   assert.match(picker, /aria-haspopup="dialog" aria-expanded=\{filterOpen\}/);
-  assert.match(picker, /searchSystems\(search, 0, PAGE_SIZE, contents\)/);
+  assert.match(picker, /readSystemCatalogPrefix\(loadedCount,\s*offset => searchSystems\(search, offset, PAGE_SIZE, contents\), isCurrent/);
   assert.match(picker, /searchSystems\(search, offset, PAGE_SIZE, contents\)/);
   assert.match(picker, /Clear filter/);
   assert.match(picker, /Only scanned bodies are indexed; unscanned bodies are unknown\./);

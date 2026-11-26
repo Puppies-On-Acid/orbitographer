@@ -184,7 +184,8 @@ test('physical lighting depends only on system + UTC, never on LOG/REAL, EXAG/RE
   // M5 Package D: L/T/Y companion starlight shares the same block.
   const block = scene.slice(scene.indexOf('if (physicalLights.size || starRingViews.size || beltHosts.size || ultracoolBodies.size)'), scene.indexOf('const trackedBefore')).replace(/\/\/.*$/gm, '');
   assert.ok(block.length > 100, 'physical lighting block found');
-  assert.match(block, /starRingLights\(tree, computeSystemIllumination\(tree, clock, id, physical\), view\.model, lightingExposure\)/);
+  assert.match(block, /const illumination = computeSystemIllumination\(tree, clock, id, physical\);\s*const lit = starRingLights\(tree, illumination, view\.model, lightingExposure\)/);
+  assert.doesNotMatch(block, /displayPositionsAt\(/);
   assert.match(block, /positionsAt\(tree, clock, 'linear', 1\)/);
   assert.match(block, /beltLightInputs\(tree, illumination, id, lightingExposure,/);
   assert.match(block, /ultracoolLighting\(tree, clock, id, dwarf\.family, dwarf\.temperatureK, lightingExposure, physical\)/);

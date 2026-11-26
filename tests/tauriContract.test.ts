@@ -13,8 +13,13 @@ import { readFileSync } from 'node:fs';
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
 const mainRs = read('../src-tauri/src/main.rs');
 const catalogRs = read('../src-tauri/src/catalog.rs');
+const recordsRs = read('../src-tauri/src/records.rs');
+const backgroundRs = read('../src-tauri/src/background_tasks.rs');
+const storageRs = read('../src-tauri/src/data_storage.rs');
 const service = read('../src/services/catalog.ts');
-const types = read('../src/domain/types.ts') + read('../src/domain/catalogContents.ts') + read('../src/domain/galacticCoordinates.ts');
+const types = read('../src/domain/types.ts') + read('../src/domain/catalogContents.ts') +
+  read('../src/domain/galacticCoordinates.ts') + read('../src/domain/galacticRecords.ts') +
+  read('../src/domain/backgroundTasks.ts');
 
 const camel = (snake: string) => snake.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());
 
@@ -23,7 +28,7 @@ function rustCommands(): Map<string, string[]> {
   const out = new Map<string, string[]>();
   for (const m of mainRs.matchAll(/#\[tauri::command\]\s*(?:async\s+)?fn\s+(\w+)\s*\(([^)]*)\)/g)) {
     const args = m[2].replace(/<[^>]*>/g, '').split(',').map(a => a.trim()).filter(Boolean)
-      .map(a => a.split(':')[0].trim()).filter(a => a !== 'state');
+      .map(a => a.split(':')[0].trim()).filter(a => a !== 'state' && a !== 'app');
     out.set(m[1], args);
   }
   return out;
@@ -31,10 +36,10 @@ function rustCommands(): Map<string, string[]> {
 
 /** Fields of a Rust struct as JSON keys (camelCase when the struct renames). */
 function rustFields(struct: string): string[] {
-  const m = catalogRs.match(new RegExp(`((?:#\\[[^\\]]*\\]\\s*|///[^\\n]*\\n\\s*)*)pub struct ${struct}\\s*\\{([^}]*)\\}`));
+  const m = (catalogRs + recordsRs + backgroundRs + storageRs).match(new RegExp(`((?:#\\[[^\\]]*\\]\\s*|///[^\\n]*\\n\\s*)*)pub struct ${struct}\\s*\\{([^}]*)\\}`));
   assert.ok(m, 'Rust struct ' + struct);
   const renames = /rename_all\s*=\s*"camelCase"/.test(m[1]);
-  return [...m[2].matchAll(/^\s*(?:pub\s+)?(\w+)\s*:/gm)].map(f => renames ? camel(f[1]) : f[1]).sort();
+  return [...m[2].matchAll(/^\s*(?:pub(?:\([^)]*\))?\s+)?(\w+)\s*:/gm)].map(f => renames ? camel(f[1]) : f[1]).sort();
 }
 
 /** Fields of a TypeScript interface (optional markers stripped). */
@@ -67,7 +72,10 @@ test('Rust payload structs and their TypeScript mirror types have the same field
     ['SystemSearchPage', 'SystemSearchPage'], ['SystemSummary', 'SystemSummary'], ['BodyMatch', 'BodyMatch'],
     ['SystemSnapshot', 'SystemSnapshot'], ['BodyRecord', 'BodyRecord'], ['GalacticPosition', 'GalacticPositionRecord'],
     ['ImportReport', 'ImportReport'], ['CoordinateBackfillReport', 'CoordinateBackfillReport'],
-    ['ContentsFilter', 'ContentsQuery']
+    ['ContentsFilter', 'ContentsQuery'],
+    ['AvailableRecord', 'AvailableRecord'], ['RecordHolder', 'RecordHolder'],
+    ['RecordLeaderboard', 'RecordLeaderboard'], ['BodyRecordBadge', 'BodyRecordBadge'],
+    ['BackgroundTask', 'BackgroundTask'], ['DataConnection', 'DataConnection']
   ];
   for (const [rust, ts] of pairs) assert.deepEqual(tsFields(ts), rustFields(rust), `${rust} <-> ${ts}`);
 });

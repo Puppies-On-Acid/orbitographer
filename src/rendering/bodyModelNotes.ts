@@ -313,8 +313,10 @@ export function buildBodyModelNotes(input: BodyModelNoteInput): BodyModelNote[] 
       warning: low.fallback, chip: low.fallback ? 'Unsupported class · placeholder' : 'Low quality view', data: { 'low-quality': low.id } });
   }
 
-  // High texture quality only: what of the terrestrial surface is recorded vs illustrative.
-  const terrain = surfaceMode === 'm3-preview' ? terrestrialRecipe(body, systemAddress, input.terrestrialLibrary, { craters: plan.craters, clouds: plan.clouds }) : null;
+  // Standard and High share the enhanced terrestrial base art; only High
+  // generates crater and atmosphere/cloud effects.
+  const terrain = surfaceMode === 'm3-preview' || surfaceMode === 'm3-standard'
+    ? terrestrialRecipe(body, systemAddress, input.terrestrialLibrary, { craters: plan.craters, clouds: plan.clouds }) : null;
   if (terrain) {
     const lines = [...terrain.notes.recorded.map(n => 'Recorded: ' + n), ...terrain.notes.derived.map(n => 'Derived: ' + n),
       ...terrain.notes.illustrative.map(n => 'Illustrative: ' + n)];
@@ -327,7 +329,9 @@ export function buildBodyModelNotes(input: BodyModelNoteInput): BodyModelNote[] 
         ...atmosphere.notes.illustrative.map(n => 'Illustrative: ' + n), ...atmosphere.notes.unknown.map(n => 'Unknown: ' + n)];
       // Missing data only: an airless body or a recorded zero pressure is not a warning.
       const missing = atmosphere.state === 'unrecorded' || (atmosphere.optics === null && /unavailable/.test(atmosphere.summary));
-      if (!plan.atmospheres) lines2.push('Display: atmospheric scattering switched off in View Settings (not generated; recorded values unchanged).');
+      if (!plan.atmospheres) lines2.push(surfaceMode === 'm3-standard'
+        ? 'Display: atmospheric scattering and clouds are not generated at Standard quality (recorded values unchanged).'
+        : 'Display: atmospheric scattering switched off in View Settings (not generated; recorded values unchanged).');
       notes.push({ id: 'atmosphere', title: 'Atmosphere', summary: atmosphere.summary, detail: lines2.join('\n'), warning: missing,
         chip: atmosphere.state === 'unrecorded' ? 'Atmosphere not recorded' : missing ? 'Atmosphere optics unavailable' : null,
         data: { 'atmosphere-state': atmosphere.state } });

@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { BodySizeMode, DistanceMode } from '../domain/displayScale.ts';
 import type { SystemOrientation } from '../domain/systemOrientation.ts';
+import type { CameraRotationMode } from '../domain/orbitNavigation.ts';
 import {
   TEXTURE_QUALITY_TEXT, effectiveTextureQuality, textureQualityNote, type TextureQuality
 } from '../domain/textureQuality.ts';
@@ -45,6 +46,10 @@ type Props = {
   onShowOrbitLines: (visible: boolean) => void;
   showBodyLabels: boolean;
   onShowBodyLabels: (visible: boolean) => void;
+  recordedDataOnly: boolean;
+  onRecordedDataOnly: (value: boolean) => void;
+  cameraRotation: CameraRotationMode;
+  onCameraRotation: (mode: CameraRotationMode) => void;
   /** M5 Package B (ORR-080), v0.5.6: requested Low/Standard/High texture quality (see textureQuality.ts). */
   textureQuality: TextureQuality;
   onTextureQuality: (quality: TextureQuality) => void;
@@ -145,10 +150,13 @@ export function ViewSettings(props: Props) {
   /** A render-feature switch: label, honest state and inactive reason from renderFeatures.ts. */
   const feature = (key: RenderFeature, setting: string) => {
     const text = RENDER_FEATURE_TEXT[key];
-    return <Switch setting={setting} label={text.label} checked={features[key]}
+    const applies = featureApplies(key, texture);
+    // A disabled effect is visibly off, not misleadingly shown as enabled.
+    // Preserve the saved preference so switching back to High restores it.
+    return <Switch setting={setting} label={text.label} checked={applies && features[key]}
       onChange={next => setRenderFeature(key, next)} title={text.title}
-      stateText={features[key] ? text.on : text.off}
-      disabled={!featureApplies(key, texture)} disabledNote={featureInactiveNote(key, texture)} />;
+      stateText={applies && features[key] ? text.on : text.off}
+      disabled={!applies} disabledNote={featureInactiveNote(key, texture)} />;
   };
   /** Apply a performance preset across the texture, feature, sky and stellar stores (one event, one rebuild). */
   const applyPreset = (preset: ViewPreset) => {
@@ -280,23 +288,32 @@ export function ViewSettings(props: Props) {
           ]} />
       </Group>
       <Group title="NAVIGATION & OVERLAYS">
+        <Segmented setting="camera-rotation" label="Camera rotation" value={props.cameraRotation}
+          onChange={props.onCameraRotation} stacked options={[
+            { value: 'unrestricted', label: 'Unrestricted', title: 'Rotate around the current screen axes, including inverted views' },
+            { value: 'restricted', label: 'Restricted', title: 'Stay upright and limit elevation to 85° above or below the reference plane' }
+          ]} />
         <Switch setting="orbits" label="Orbit lines" checked={props.showOrbitLines} onChange={props.onShowOrbitLines}
           stateText={props.showOrbitLines ? 'Shown' : 'Hidden'}
           title="Show or hide orbit lines without changing simulation or camera" />
         <Switch setting="labels" label="Body labels" checked={props.showBodyLabels} onChange={props.onShowBodyLabels}
           stateText={props.showBodyLabels ? 'Clickable labels shown' : 'Hidden'}
-          title="Show labels for bodies with known positions, including tiny REAL-size worlds. Click a label to fly to and follow its body." />
+          title="Show labels for positioned bodies, including tiny REAL-size worlds. Click a label to fly to and follow its body." />
+        <Switch setting="recorded-data-only" label="Recorded Data Only" checked={props.recordedDataOnly}
+          onChange={props.onRecordedDataOnly} stateText={props.recordedDataOnly ? 'Schematic positions hidden' : 'Schematic positions shown where needed'}
+          title="Hide illustrative positions while keeping every journal body and its recorded details available for inspection." />
         <p className="view-camera-help" data-camera-help>
           Drag to orbit {'\u00b7'} Right-drag to pan and release tracking {'\u00b7'} Scroll to zoom {'\u00b7'} Click a label
           (or double-click a body in the list) to fly to and follow it.
         </p>
+        <p className="view-camera-help">During camera movement, X and Y mark the system reference plane and Z marks its normal.</p>
       </Group>
       <Group title="PERFORMANCE" hint="Presets change only rendering cost; orbits, positions, lighting and journal data are unchanged.">
         <div className="view-setting view-presets" data-view-setting="preset" data-preset={activePreset}>
           <span className="view-setting-label">Preset</span>
           <div className="view-preset-buttons" role="group" aria-label="Rendering presets">
             <button type="button" className="view-preset" aria-pressed={activePreset === 'default'} data-preset-apply="default"
-              title="Standard textures, every rendering feature on, Enhanced sky (the defaults)."
+              title="Standard uses High-quality base textures without crater/ejecta or Atmospheres & Clouds generation; other available features on, Enhanced sky."
               onClick={() => applyPreset(VIEW_PRESETS.default)}>Default</button>
             <button type="button" className="view-preset" aria-pressed={activePreset === 'lightweight'} data-preset-apply="lightweight"
               title="Low textures, Basic sky; craters, atmospheres, stellar plasma, lensing, asteroid belts, nebulae and illustrative stellar layers off. For weaker PCs or running beside Elite Dangerous."

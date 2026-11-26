@@ -19,11 +19,19 @@ export function nearCatalogPageEnd(
   return hasNextPage && scrollTop + clientHeight >= scrollHeight - 90;
 }
 
-/** A remembered page/scroll position takes precedence over background catalog updates. */
-export function shouldRefreshCatalogSnapshot(
-  isOpen: boolean, hasSavedBrowsingPosition: boolean
-): boolean {
-  return !isOpen && !hasSavedBrowsingPosition;
+/** Re-read the loaded prefix so later pages continue from the new catalog's order. */
+export async function readSystemCatalogPrefix(
+  loadedCount: number,
+  fetchPage: (offset: number) => Promise<SystemSearchPage>,
+  isCurrent: () => boolean
+): Promise<SystemSearchPage | null> {
+  let page = await fetchPage(0);
+  while (isCurrent()) {
+    const offset = page.nextOffset;
+    if (offset === null || offset >= loadedCount) return page;
+    page = appendSystemPage(page, await fetchPage(offset));
+  }
+  return null;
 }
 
 /**

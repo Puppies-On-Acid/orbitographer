@@ -19,9 +19,17 @@ The actual physical position is in metres. Lighting, eclipses, close-approach sc
 
 An orbit path and its moving body must use the same transform at the same simulated time. LOG/EXAG does not constitute a physical scale model, and labels must not imply otherwise.
 
+## Historical and incomplete orbits
+
+Orbital completeness is evaluated field by field for journals of any date. When the full position is unknown, the viewport can use recorded geometry and a deterministic illustrative node or starting phase. Dashed paths mark schematic orbits. Diamonds mark unscanned ancestors or bodies without a usable shape. A recorded period can animate the illustration. Without a usable period, the placement stays static relative to its parent.
+
+Use **View Settings → Navigation & Overlays → Recorded Data Only** to hide schematic positions and keep listed bodies and inspector measurements. Schematic placement remains illustrative in REAL view and cannot supply lighting, eclipses or encounter forecasts. Later observations can resolve an orbit without changing the body's identity.
+
 ## System orientation
 
 Sol uses an astronomical J2000 ecliptic orientation. Other systems use a deterministic identity-seeded whole-system rotation so orbital planes do not all share an artificial Galactic alignment. This display transform never changes internal relative inclinations or physics.
+
+Camera drag uses the current screen axes by default, including when the view is upside down. **View Settings → Navigation & Overlays → Camera rotation** offers **Restricted** mode for upright navigation, limited to 85° above or below the system plane. **Reset Orientation**, beside **Fit System**, restores the upright overview angle while keeping the current target and zoom. The three-axis reference appears during camera motion.
 
 ## Confidence
 

@@ -29,6 +29,9 @@ test('orientation honesty disclosure is shown in View Settings', () => {
   assert.match(settings, /'J2000 ecliptic plane'/);
   assert.match(settings, /'Illustrative plane tilt'/);
   assert.match(settings, /Display only; orbital calculations are unaffected\./);
+  assert.match(settings, /<Group title="NAVIGATION & OVERLAYS">\s*<Segmented setting="camera-rotation"/);
+  assert.match(css, /\.orientation-gizmo \{[^}]*pointer-events: none/);
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.orientation-gizmo \{ transition: none;/);
 });
 
 const el = (tagName: string, extra: Partial<ContextTarget> = {}): ContextTarget => ({ tagName, closest: () => null, ...extra });

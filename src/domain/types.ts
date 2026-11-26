@@ -21,6 +21,10 @@ export interface SystemSnapshot {
    * derived from names or addresses; see domain/galacticCoordinates.ts.
    */
   galacticPosition?: GalacticPositionRecord | null;
+  /** Earliest available valid journal body Scan; not a first-discovery claim. */
+  firstScanAt?: string | null;
+  /** Latest observed Location/FSDJump visit; distinct from later Scan events. */
+  lastVisitedAt?: string | null;
 }
 /** A cached body that satisfied a contents filter (exact journal facet). */
 export interface BodyMatch {
@@ -53,6 +57,15 @@ export interface ImportReport {
   invalidCoordinates?: number;
   /** Present only when the one-time historical coordinate backfill ran. */
   coordinateBackfill?: CoordinateBackfillReport;
+}
+
+export interface DataConnection {
+  configured: boolean;
+  journalDirectory: string;
+  databaseDirectory: string;
+  databasePath: string;
+  effectiveJournalDirectory: string;
+  databaseOverride: boolean;
 }
 export interface CoordinateBackfillReport {
   filesScanned: number;

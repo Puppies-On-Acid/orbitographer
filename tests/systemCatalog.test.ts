@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
-  appendSystemPage, bookmarkSystemScroll, nearCatalogPageEnd, shouldRefreshCatalogSnapshot
+  appendSystemPage, bookmarkSystemScroll, nearCatalogPageEnd, readSystemCatalogPrefix
 } from '../src/domain/systemCatalog.ts';
 import type { SystemSearchPage } from '../src/domain/types.ts';
 
@@ -34,11 +35,25 @@ test('catalog loads another page only when scrolling near the bottom', () => {
   assert.equal(nearCatalogPageEnd(900, 300, 1000, false), false);
 });
 
-test('opening and closing a bookmarked dropdown does not invalidate its loaded pages', () => {
-  assert.equal(shouldRefreshCatalogSnapshot(true, true), false);
-  assert.equal(shouldRefreshCatalogSnapshot(false, true), false);
-  assert.equal(shouldRefreshCatalogSnapshot(true, false), false);
-  assert.equal(shouldRefreshCatalogSnapshot(false, false), true);
+test('opening and closing during indexing cannot suppress the committed refresh', async () => {
+  const picker = readFileSync(new URL('../src/ui/SystemPicker.tsx', import.meta.url), 'utf8');
+  const app = readFileSync(new URL('../src/ui/App.tsx', import.meta.url), 'utf8');
+  const refreshEffect = picker.match(/useLayoutEffect\(\(\) => \{\s*const sequence = \+\+sequenceRef\.current;([\s\S]*?)\}, \[desktop, search, contentsKey, catalogRevision, retryKey\]\);/);
+  assert.ok(refreshEffect, 'the request observes commits and criteria independently of picker visibility');
+  assert.doesNotMatch(refreshEffect[1], /\bopen(?:Ref)?\b|preserveBrowsing/);
+  assert.match(refreshEffect[1], /readSystemCatalogPrefix\(loadedCount,/);
+  assert.match(picker, /scrollRef\.current\.scrollTop = savedScrollTopRef\.current;\s*\}\s*\}, \[open, page\]\);/);
+  assert.match(app, /await refreshCatalog\(\)[\s\S]*?report\.processedEvents > 0[\s\S]*?setCatalogRevision[\s\S]*?await getCurrentSystemAddress\(\)/);
+
+  const imported: SystemSearchPage = {
+    items: [{ address: '18446744073709551610', name: 'New Reach', bodyCount: 1, updatedAt: '2026-11' }],
+    total: 1, nextOffset: null
+  };
+  const fetchPage = async (offset: number) => {
+    assert.equal(offset, 0);
+    return imported;
+  };
+  assert.deepEqual(await readSystemCatalogPrefix(0, fetchPage, () => true), imported);
 });
 
 test('outside clicks cannot erase the hidden system picker scroll bookmark', () => {
@@ -60,8 +75,26 @@ test('outside clicks cannot erase the hidden system picker scroll bookmark', () 
   assert.equal(bookmarkSystemScroll(true, saved, 0), 0);
 });
 
-test('saved browsing position keeps pages stable on background journal refresh', () => {
-  assert.equal(shouldRefreshCatalogSnapshot(false, true), false);
-  assert.equal(shouldRefreshCatalogSnapshot(true, true), false);
-  assert.equal(shouldRefreshCatalogSnapshot(false, false), true);
+test('refresh re-reads the loaded prefix in the new order and continues at the new offset', async () => {
+  const addresses = ['18446744073709551610', '9007199254740993', '9007199254740992', '1234', '1235'];
+  const items = addresses.map(address => ({ address, name: address, bodyCount: 1, updatedAt: '2026-11' }));
+  const offsets: number[] = [];
+  const page = await readSystemCatalogPrefix(4, async offset => {
+    offsets.push(offset);
+    return { items: items.slice(offset, offset + 2), total: items.length, nextOffset: offset + 2 };
+  }, () => true);
+  assert.deepEqual(offsets, [0, 2]);
+  assert.deepEqual(page, { items: items.slice(0, 4), total: 5, nextOffset: 4 });
+});
+
+test('a superseded refresh stops fetching pages and returns no stale results', async () => {
+  const offsets: number[] = [];
+  let current = true;
+  const pending = readSystemCatalogPrefix(120, async offset => {
+    offsets.push(offset);
+    return { items: [], total: 150, nextOffset: 60 };
+  }, () => current);
+  current = false;
+  assert.equal(await pending, null);
+  assert.deepEqual(offsets, [0]);
 });

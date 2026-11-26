@@ -163,26 +163,32 @@ test('former status-strip disclosures are preserved in View Settings', () => {
 });
 
 // ---------------------------------------------------------------- ORR-080
-test('Texture Quality: honest Low/Standard/High contract with fallback, default Standard (v0.5.6)', () => {
-  // Owner decision 2026-11-22: the former Low is now Standard (still the default, unchanged visuals);
-  // the new Low is the minimal lightweight-SVG path.
+test('Texture Quality: public-beta Low/Standard/High contract, enhanced Standard and verified-asset fallback', () => {
+  // ALPHA-002: Low remains lightweight. Standard (still the default) shares
+  // High's enhanced base materials, but suppresses crater/atmosphere work.
   assert.equal(DEFAULT_TEXTURE_QUALITY, 'standard');
   assert.equal(surfaceModeForQuality('low', true), 'minimal');
   assert.equal(surfaceModeForQuality('low', false), 'minimal', 'Low never needs the 2K assets');
-  assert.equal(surfaceModeForQuality('standard', true), 'original');
+  assert.equal(surfaceModeForQuality('standard', true), 'm3-standard');
+  assert.equal(surfaceModeForQuality('standard', false), 'original', 'Standard falls back to original art without verified assets');
   assert.equal(surfaceModeForQuality('high', true), 'm3-preview');
   assert.equal(surfaceModeForQuality('high', false), 'original', 'never High without verified assets');
+  assert.equal(effectiveTextureQuality('standard', true), 'standard');
+  assert.equal(effectiveTextureQuality('standard', false), 'standard');
   assert.equal(effectiveTextureQuality('high', false), 'standard');
   assert.equal(effectiveTextureQuality('high', true), 'high');
   assert.equal(effectiveTextureQuality('low', false), 'low');
   assert.match(TEXTURE_QUALITY_TEXT.low, /lightweight SVG appearance[\s\S]*Positions, orbits, lighting, labels and journal data are unchanged/);
-  assert.match(TEXTURE_QUALITY_TEXT.standard, /original lightweight materials for terrestrial worlds/);
-  assert.match(TEXTURE_QUALITY_TEXT.high, /2K composite maps[\s\S]*atmospheric scattering[\s\S]*Stars, gas giants, rings, belts and the sky are as in Standard/);
-  assert.equal(textureQualityNote('standard', false, false), 'High-quality textures are not installed, so Standard is used.');
+  assert.match(TEXTURE_QUALITY_TEXT.standard, /same enhanced 2K terrestrial base materials[\s\S]*without impact craters\/ejecta or Atmospheres & Clouds/);
+  assert.match(TEXTURE_QUALITY_TEXT.high, /same enhanced terrestrial surfaces as Standard[\s\S]*craters\/ejecta and Atmospheres & Clouds/);
+  assert.equal(textureQualityNote('standard', false, false),
+    'Enhanced 2K textures are not installed or verified. Original terrestrial materials are used; High falls back to Standard.');
+  assert.equal(textureQualityNote('standard', true, true),
+    'Enhanced terrestrial surfaces without crater/ejecta or atmosphere/cloud generation.');
   assert.match(textureQualityNote('low', false, false), /Lightweight SVG appearance for every body/);
   assert.match(textureQualityNote('high', true, false), /detail tiles not installed/);
   assert.equal(textureQualityNote('high', true, true), 'Terrestrial worlds use the enhanced materials.');
-  // UI: three options; only High depends on the verified assets.
+  // UI: three options. Standard degrades gracefully; High requires verified assets.
   assert.match(settings, /setting="texture-quality" label="Texture Quality"/);
   assert.match(settings, /\{ value: 'low', label: 'Low', title: TEXTURE_QUALITY_TEXT\.low \}/);
   assert.match(settings, /\{ value: 'standard', label: 'Standard', title: TEXTURE_QUALITY_TEXT\.standard \}/);

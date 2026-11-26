@@ -61,11 +61,11 @@ The local SQLite catalogue supports historical search, paged results and journal
 
 ## Celestial hierarchy and orbital motion
 
-The domain layer builds parent and barycentre relationships, preserving unresolved ancestors where scans are incomplete. For bodies with sufficient recorded elements, a validated Keplerian two-body solution advances positions against a shared simulated UTC. Missing phase data may still allow an orbital path without a trustworthy instantaneous location.
+The domain layer builds parent and barycentre relationships, preserving unresolved ancestors where scans are incomplete. For bodies with sufficient recorded elements, a validated Keplerian two-body solution advances positions against a shared simulated UTC. Incomplete bodies can be explored through dashed schematic paths and symbolic markers. Recorded Data Only hides those viewport positions and leaves the inspector available.
 
 The **physical** solution in metres drives radiometry, eclipses, encounter forecasts and other scientific calculations. **LOG** compresses parent-relative displacements for legible exploration; **REAL** uses consistent linear scale. **EXAG** affects displayed body sizes only. These transformations must never change the underlying orbital elements or simulated physical positions.
 
-The displayed system frame is rotated for presentation: Sol uses a researched J2000 ecliptic reference; other systems use a deterministic identity-derived rotation. The scientific solution itself is not rotated.
+The displayed system frame is rotated for presentation: Sol uses a researched J2000 ecliptic reference; other systems use a deterministic identity-derived rotation. The scientific solution itself is not rotated. The default camera rotates around screen axes. Restricted rotation and Reset Orientation are available for upright navigation.
 
 ## Rendering and responsiveness
 
@@ -79,7 +79,7 @@ A rendering improvement must not silently conflate recorded stellar irradiance, 
 
 ## Application lifecycle and safeguards
 
-Startup opens or creates a local SQLite catalogue, runs idempotent migrations and initializes the interface. The journal location is configurable. The application can run without Elite Dangerous using its synthetic demonstration data, but that demo must never be confused with journal observations.
+On first native launch, confirm the journal and database folders before catalog access or indexing. Existing default catalogs are adopted in place. **Journal & Database Connection** handles later folder changes and verified relocation. The **Activity** panel reports catalog work, and **Highlights & Records** summarizes the active system and eligible observations across the local catalog. The browser preview uses separate synthetic examples.
 
 At runtime, renderer resources, worker jobs, and caches are bounded and disposed when their owning scenes or systems change. Journal polling must not reset a user's deliberate historical selection or simulation timeline unexpectedly.
 

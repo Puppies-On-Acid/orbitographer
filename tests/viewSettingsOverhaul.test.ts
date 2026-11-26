@@ -17,6 +17,7 @@ import {
 import { DEMO_SYSTEMS } from '../src/domain/demoGallery.ts';
 import { terrestrialRecipe, type TerrestrialRecipe } from '../src/domain/terrestrialRecipe.ts';
 import { CRATER_MODEL_VERSION } from '../src/domain/craters.ts';
+import { effectiveTextureQuality, surfaceModeForQuality, textureQualityNote } from '../src/domain/textureQuality.ts';
 import { surfaceRecipe } from '../src/rendering/materials.ts';
 import { needsTerrestrialBake } from '../src/rendering/terrestrialMaterial.ts';
 import { createStellarEffects } from '../src/rendering/stellarEffects.ts';
@@ -113,13 +114,15 @@ test('Low SVGs: 12 small filter-free 512x256 maps exist for every pattern', () =
 // ---------------------------------------------------------------- Render plan
 test('render plan: defaults keep every feature on; Low forces every body effect off', () => {
   assert.deepEqual({ ...DEFAULT_RENDER_FEATURES }, { craters: true, atmospheres: true, stellarPlasma: true, lensing: true, belts: true, nebulae: true });
-  const standard = renderPlan('original');
+  const standard = renderPlan('m3-standard');
   assert.equal(standard.minimal, false);
-  assert.equal(standard.craters, false, 'craters exist only in High');
-  assert.equal(standard.clouds, false, 'cloud decks exist only in High');
-  assert.ok(standard.atmospheres && standard.stellarPlasma && standard.lensing && standard.eclipses && standard.ringShadows && standard.interactions);
+  assert.equal(standard.craters, false, 'no crater generation at Standard');
+  assert.equal(standard.clouds, false, 'no cloud deck generation at Standard');
+  assert.equal(standard.atmospheres, false, 'no gas or terrestrial atmospheric work at Standard');
+  assert.ok(standard.stellarPlasma && standard.lensing && standard.eclipses && standard.ringShadows && standard.interactions);
   const high = renderPlan('m3-preview');
-  assert.ok(high.craters && high.clouds);
+  assert.ok(high.craters && high.clouds && high.atmospheres);
+  assert.equal(renderPlan('original').atmospheres, false, 'missing-asset Standard fallback has no atmospheric work');
   const minimal = renderPlan('minimal');
   for (const key of ['craters', 'atmospheres', 'clouds', 'stellarPlasma', 'stellarIllustrations', 'lensing', 'eclipses', 'ringShadows', 'interactions'] as const) {
     assert.equal(minimal[key], false, key);
@@ -136,7 +139,10 @@ test('render plan: defaults keep every feature on; Low forces every body effect 
 test('feature applicability is honest per Texture Quality', () => {
   assert.equal(featureApplies('craters', 'high'), true);
   assert.equal(featureApplies('craters', 'standard'), false);
-  assert.equal(featureInactiveNote('craters', 'standard'), 'Craters are generated only at High texture quality.');
+  assert.equal(featureInactiveNote('craters', 'standard'), 'Craters are generated only at High texture quality; your switch setting is saved.');
+  assert.equal(featureApplies('atmospheres', 'standard'), false);
+  assert.equal(featureInactiveNote('atmospheres', 'standard'), 'Atmospheres and clouds are generated only at High texture quality; your switch setting is saved.');
+  assert.equal(featureApplies('atmospheres', 'high'), true);
   for (const feature of ['craters', 'atmospheres', 'stellarPlasma', 'lensing'] as const) {
     assert.equal(featureApplies(feature, 'low'), false, feature);
     assert.equal(featureInactiveNote(feature, 'low'), 'Not drawn at Low texture quality.');
@@ -147,6 +153,54 @@ test('feature applicability is honest per Texture Quality', () => {
   assert.equal(VIEW_PRESETS.lightweight.textureQuality, 'low');
   assert.equal(VIEW_PRESETS.lightweight.skyQuality, 'basic');
   assert.ok(Object.values(VIEW_PRESETS.lightweight.features).every(value => value === false));
+});
+
+test('Standard is the enhanced High base with an honest missing-assets fallback', () => {
+  assert.equal(surfaceModeForQuality('low', true), 'minimal');
+  assert.equal(surfaceModeForQuality('low', false), 'minimal');
+  assert.equal(surfaceModeForQuality('standard', true), 'm3-standard');
+  assert.equal(surfaceModeForQuality('high', true), 'm3-preview');
+  assert.equal(surfaceModeForQuality('standard', false), 'original');
+  assert.equal(surfaceModeForQuality('high', false), 'original');
+  assert.equal(effectiveTextureQuality('standard', true), 'standard');
+  assert.equal(effectiveTextureQuality('high', false), 'standard');
+  assert.match(textureQualityNote('standard', true, true), /Enhanced terrestrial surfaces/);
+  assert.match(textureQualityNote('standard', false, false), /not installed or verified/);
+  const savedHighFeatures = { ...DEFAULT_RENDER_FEATURES };
+  const standard = renderPlan('m3-standard', savedHighFeatures);
+  const high = renderPlan('m3-preview', savedHighFeatures);
+  assert.equal(standard.atmospheres, false);
+  assert.equal(standard.craters, false);
+  assert.equal(high.atmospheres, true);
+  assert.equal(high.craters, true);
+  assert.equal(savedHighFeatures.atmospheres, true, 'temporarily suppressed preferences must remain intact');
+  assert.equal(savedHighFeatures.craters, true);
+});
+
+test('Standard shares High base material IDs, texture paths and colour settings across classes', () => {
+  const examples = [
+    planet(11, 'Rocky body', { SurfaceGravity: 1.6, AtmosphereType: 'None' }),
+    planet(12, 'High metal content body', { SurfaceGravity: 2.4, Volcanism: 'minor metallic magma volcanism' }),
+    planet(13, 'Icy body', { SurfaceGravity: 1.9, AtmosphereType: 'None' }),
+    planet(14, 'Earthlike body', { SurfacePressure: 101325, SurfaceGravity: 9.8, AtmosphereType: 'EarthLike' }),
+    planet(15, 'Water world', { SurfacePressure: 100000, SurfaceGravity: 9.8 }),
+    planet(16, 'Ammonia world', { SurfacePressure: 150000, SurfaceGravity: 6.2 }),
+    planet(17, 'Class III gas giant'),
+    star(18, 'K')
+  ];
+  for (const body of examples) {
+    const appearance = classifyAppearance(body);
+    const standard = surfaceRecipe(body, appearance, ADDRESS, 'm3-standard', false, false, false, false, true);
+    const highWithoutExtras = surfaceRecipe(body, appearance, ADDRESS, 'm3-preview', false, false, false, false, true, { craters: false, clouds: false });
+    for (const key of ['texturePath', 'normalTexturePath', 'roughnessTexturePath', 'reviewMaterialId', 'roughness', 'metalness'] as const) {
+      assert.deepEqual(standard[key], highWithoutExtras[key], body.name + ': ' + key);
+    }
+    assert.deepEqual(standard.terrestrial, highWithoutExtras.terrestrial, body.name + ': enhanced base recipe and key');
+    assert.deepEqual(standard.gas, highWithoutExtras.gas);
+    assert.deepEqual(standard.stellar, highWithoutExtras.stellar);
+    assert.equal(standard.terrestrial?.craters ?? null, null, body.name + ': crater regime absent');
+    assert.equal(standard.terrestrial?.clouds ?? null, null, body.name + ': cloud deck absent');
+  }
 });
 
 // ---------------------------------------------------------------- Low creates no expensive recipes
@@ -264,7 +318,7 @@ test('orrery and inspector consume one render plan; off creates no work', () => 
     assert.match(source, /surface\.stellar && \(plan\.stellarPlasma \|\| surface\.stellar\.environment\)/);
     assert.match(source, /plasma: plan\.stellarPlasma \}/);
   }
-  assert.match(orrery, /if \(plan\.lensing && surface\.stellar\?\.lens\?\.lensing\) lensCandidates\.push\(node\.id\);/);
+  assert.match(orrery, /if \(!schematic && plan\.lensing && surface\.stellar\?\.lens\?\.lensing\) lensCandidates\.push\(node\.id\);/);
   assert.match(orrery, /if \(reviewBelts && plan\.belts\) \{/);
   assert.match(orrery, /const interactionOverlay = plan\.interactions \? createInteractionOverlay\(interactionScreen, tree\) : null;/);
   assert.match(orrery, /const occluders = !plan\.eclipses \|\|/);

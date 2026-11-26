@@ -18,7 +18,7 @@ The M7 public beta retains its complete derived texture library and complete val
 | ORR-010 | P1 | Original realistic asset-driven planets and star effects with lightweight shaders |
 | ORR-011 | P1 | Corrected EDDiscovery environmental classifications, 212 planetary IDs + 27 stellar reference IDs mapped/reserved |
 | ORR-012 | P1 | Separate rings, atmosphere and cloud rendering as journal data allows |
-| ORR-013 | P1 | Honest distinctions between full-phase, geometry-only, approximate, and unknown data |
+| ORR-013 | P1 | Distinguish full-phase, geometry-only, schematic and unknown positions. Inspect the available recorded fields and disclose missing or invalid constraints. |
 | ORR-014 | P1 | Resource-conscious operation beside Elite Dangerous, reduced idle/unfocused/minimized rendering |
 | ORR-015 | P1 | License/provenance compliance, reproducible Windows builds and representative end-to-end tests |
 | ORR-016 | P0 | Switch on demand between logarithmically compressed and genuine linear relative orbital distances; disclose exaggerated body sizes |

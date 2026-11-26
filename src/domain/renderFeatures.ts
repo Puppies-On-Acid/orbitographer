@@ -11,12 +11,13 @@ import type { SkyQuality } from './galacticSky.ts';
  * result. Each flag is consumed where the work is created:
  *
  * - `craters`       Stage 4 impact craters/ejecta are left out of the
- *                   terrestrial RECIPE (High only), so the bake key changes and
+ *                   terrestrial RECIPE (High only; always absent at Standard), so the bake key changes and
  *                   the worker never rasterises them (a body with no other
  *                   overlay then needs no bake at all, only its 2K composite).
  * - `atmospheres`   journal-derived atmospheric scattering shells and lighting
  *                   (terrestrial, High), the gas-giant column layer and the
- *                   High cloud decks: no shell meshes or atmospheric programs
+ *                   High cloud decks: at Standard the entire feature is
+ *                   unavailable; no shell meshes or atmospheric programs
  *                   are created, and clouds are left out of the recipe so the
  *                   bake never generates a cloud map.
  * - `stellarPlasma` chromosphere/corona shells, prominence loops, neutron-star
@@ -54,8 +55,10 @@ export const DEFAULT_RENDER_FEATURES: RenderFeatures = Object.freeze({
 /**
  * What a scene actually draws for one material source and feature set.
  * Low (`minimal`) is a fixed, genuinely inexpensive body-rendering path: it
- * forces every advanced BODY effect off regardless of the switches (the
- * switches keep their values for when the user returns to Standard/High).
+ * forces every advanced BODY effect off regardless of the switches.
+ * Standard (`m3-standard`) shares High's enhanced base materials but forces
+ * craters and atmospheres/clouds OFF before any baking or shader preparation.
+ * Switch preferences are preserved for a later switch to High.
  * Belts and nebulae are not body surfaces and keep their own switches.
  */
 export interface RenderPlan {
@@ -83,9 +86,10 @@ export function renderPlan(source: MaterialSource, features: RenderFeatures = DE
   const minimal = source === 'minimal';
   return Object.freeze({
     source, minimal,
-    // Craters exist only in the High terrestrial recipe.
+    // Standard uses the High base art, but never builds expensive crater or
+    // atmosphere/cloud work; the saved switches still apply when High is chosen.
     craters: source === 'm3-preview' && features.craters,
-    atmospheres: !minimal && features.atmospheres,
+    atmospheres: !minimal && source === 'm3-preview' && features.atmospheres,
     clouds: source === 'm3-preview' && features.atmospheres,
     stellarPlasma: !minimal && features.stellarPlasma,
     stellarIllustrations: !minimal,
@@ -101,7 +105,7 @@ export function renderPlan(source: MaterialSource, features: RenderFeatures = DE
 /** Whether a switch has any effect at the current Texture Quality (for the UI). */
 export function featureApplies(feature: RenderFeature, quality: TextureQuality): boolean {
   if (feature === 'belts' || feature === 'nebulae') return true;
-  if (feature === 'craters') return quality === 'high';
+  if (feature === 'craters' || feature === 'atmospheres') return quality === 'high';
   return quality !== 'low';
 }
 
@@ -109,7 +113,9 @@ export function featureApplies(feature: RenderFeature, quality: TextureQuality):
 export function featureInactiveNote(feature: RenderFeature, quality: TextureQuality): string | null {
   if (featureApplies(feature, quality)) return null;
   if (quality === 'low') return 'Not drawn at Low texture quality.';
-  return feature === 'craters' ? 'Craters are generated only at High texture quality.' : null;
+  if (feature === 'craters') return 'Craters are generated only at High texture quality; your switch setting is saved.';
+  if (feature === 'atmospheres') return 'Atmospheres and clouds are generated only at High texture quality; your switch setting is saved.';
+  return null;
 }
 
 export const RENDER_FEATURE_TEXT: Readonly<Record<RenderFeature, { label: string; on: string; off: string; title: string }>> = Object.freeze({
@@ -119,7 +125,7 @@ export const RENDER_FEATURE_TEXT: Readonly<Record<RenderFeature, { label: string
   },
   atmospheres: {
     label: 'Atmospheres & clouds', on: 'Scattering and cloud decks', off: 'Off (not generated)',
-    title: 'Journal-derived atmospheric scattering on terrestrial worlds and cloud decks (High), and the gas-giant upper-atmosphere layer. Off creates no atmosphere shells or cloud maps; recorded atmosphere data stays in the inspector.'
+    title: 'High quality only. Journal-derived atmospheric scattering on terrestrial worlds and cloud decks, and the gas-giant upper-atmosphere layer. Standard and Low generate none of this work; recorded atmosphere data stays in the inspector.'
   },
   stellarPlasma: {
     label: 'Stellar plasma', on: 'Coronae, prominences, jets, winds', off: 'Off (photosphere only)',

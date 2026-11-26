@@ -51,6 +51,7 @@ export function initialViewPreferences(): ViewPreferences {
 /** Save every View Settings value whenever any of them changes. */
 export function useViewPreferencePersistence(app: {
   distanceMode: DistanceMode; bodySizeMode: BodySizeMode; showOrbitLines: boolean; showBodyLabels: boolean; textureQuality: TextureQuality;
+  cameraRotation: ViewPreferences['cameraRotation']; recordedDataOnly: boolean;
 }) {
   const planetDisplayMode = usePlanetDisplayMode();
   const brownDwarfEnhanced = useBrownDwarfView();
@@ -62,10 +63,10 @@ export function useViewPreferencePersistence(app: {
   const features = useRenderFeatures();
   const text = useMemo(() => encodeViewPreferences({
     distanceMode: app.distanceMode, bodySizeMode: app.bodySizeMode, showOrbitLines: app.showOrbitLines, showBodyLabels: app.showBodyLabels,
-    textureQuality: app.textureQuality, planetDisplayMode, brownDwarfEnhanced, youngStarEnvironment, evolvedStarEnvironment,
+    cameraRotation: app.cameraRotation, recordedDataOnly: app.recordedDataOnly, textureQuality: app.textureQuality, planetDisplayMode, brownDwarfEnhanced, youngStarEnvironment, evolvedStarEnvironment,
     compactStarEffects, stellarInteractions, skyMode: sky.mode, skyQuality: sky.quality, nebulaVisibility: sky.nebulaVisibility,
     nebulaPreviews: sky.nebulaPreviews, features
-  }), [app.distanceMode, app.bodySizeMode, app.showOrbitLines, app.showBodyLabels, app.textureQuality, planetDisplayMode, brownDwarfEnhanced,
+  }), [app.distanceMode, app.bodySizeMode, app.showOrbitLines, app.showBodyLabels, app.cameraRotation, app.recordedDataOnly, app.textureQuality, planetDisplayMode, brownDwarfEnhanced,
     youngStarEnvironment, evolvedStarEnvironment, compactStarEffects, stellarInteractions, sky, features]);
   useEffect(() => {
     try { if (readStorage() !== text) globalThis.localStorage?.setItem(VIEW_PREFERENCES_KEY, text); } catch { /* storage unavailable: keep defaults */ }
