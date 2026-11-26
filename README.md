@@ -4,7 +4,7 @@
 
 Orbitographer is an unofficial Windows desktop companion for *Elite Dangerous*. It turns the star systems recorded in your game journals into an interactive 3D orrery. Explore planets, stars, moons, rings and orbital relationships, revisit places you have discovered, and see how known bodies move over time.
 
-Orbitographer runs locally. It reads your journal files without changing them, keeps its system catalogue in a local SQLite database, and does not need an online account, game-memory access or EDDiscovery.
+Orbitographer runs locally. It reads your journal files without changing them, keeps its system catalogue in a local SQLite database, and does not need an online account, game-memory access or any other third-party apps.
 
 ## What you can explore
 
