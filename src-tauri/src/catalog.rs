@@ -1,6 +1,6 @@
 //! Local, offline-first journal importer and SQLite catalog.
 //! All 64-bit SystemAddress IDs are kept as decimal TEXT across the JS boundary.
-use rusqlite::{params, params_from_iter, Connection, OptionalExtension, Transaction, TransactionBehavior};
+use rusqlite::{params, params_from_iter, Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::{BTreeSet, HashMap};
@@ -12,10 +12,6 @@ use std::path::{Path, PathBuf};
 /// `String`, which the frontend receives as the rejected `invoke` promise.
 type CatalogError = Box<dyn std::error::Error + Send + Sync>;
 
-#[derive(Clone)]
-pub struct AppState {
-    pub database: PathBuf,
-}
 /// One cached body whose recorded journal data satisfied a contents filter.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -71,6 +67,10 @@ pub struct SystemSnapshot {
     /// Journal-recorded Elite galactic position, or `null` when no valid
     /// `StarPos` has been observed for this system (unknown, never guessed).
     galactic_position: Option<GalacticPosition>,
+    /// Earliest valid UTC body Scan in the owner's available local journals.
+    first_scan_at: Option<String>,
+    /// Most recent valid Location/FSDJump event, not the last Scan.
+    last_visited_at: Option<String>,
 }
 
 /// One system's journal `StarPos` in Elite Dangerous galactic coordinates:
@@ -117,9 +117,9 @@ pub struct CoordinateBackfillReport {
 #[serde(rename_all = "camelCase")]
 pub struct ImportReport {
     journal_directory: String,
-    processed_events: usize,
+    pub(crate) processed_events: usize,
     body_updates: usize,
-    system_count: i64,
+    pub(crate) system_count: i64,
     /// Valid `StarPos` observations processed by this incremental import.
     coordinate_updates: usize,
     /// Malformed `StarPos` values rejected by this incremental import.
@@ -129,13 +129,18 @@ pub struct ImportReport {
     coordinate_backfill: Option<CoordinateBackfillReport>,
 }
 
-/// Create or migrate the catalog schema (idempotent; WAL mode). Called once at
-/// startup before any command runs. Tables: `systems` (decimal-TEXT address,
-/// name), `bodies` (merged Scan JSON per system/BodyID), `cursors` (per-journal
-/// byte offsets for incremental import), `settings`, `system_coordinates`
-/// (journal `StarPos`) and the trigger-maintained `body_facets` search index.
+#[cfg(test)]
 pub fn initialize(path: &Path) -> rusqlite::Result<()> {
-    let mut conn = Connection::open(path)?;
+    initialize_connection(Connection::open(path)?)
+}
+
+/// Initialize a reserved file or upgrade a recognized catalog before its
+/// connection is exposed to commands. Opening without CREATE fails closed.
+pub fn initialize_existing(path: &Path) -> rusqlite::Result<()> {
+    initialize_connection(open(path)?)
+}
+
+fn initialize_connection(mut conn: Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
         "PRAGMA journal_mode=WAL;
          PRAGMA foreign_keys=ON;
@@ -168,6 +173,11 @@ pub fn initialize(path: &Path) -> rusqlite::Result<()> {
            PRIMARY KEY(system_address, body_id, facet)
          ) WITHOUT ROWID;
          CREATE INDEX IF NOT EXISTS body_facets_facet_idx ON body_facets(facet, system_address);
+         CREATE TABLE IF NOT EXISTS system_history (
+           system_address TEXT PRIMARY KEY,
+           first_scan_at TEXT,
+           last_visited_at TEXT
+         ) WITHOUT ROWID;
          CREATE TABLE IF NOT EXISTS system_coordinates (
            system_address TEXT PRIMARY KEY,
            x REAL NOT NULL,
@@ -179,6 +189,7 @@ pub fn initialize(path: &Path) -> rusqlite::Result<()> {
            conflict_detected INTEGER NOT NULL DEFAULT 0
          ) WITHOUT ROWID;",
     )?;
+    crate::records::initialize_tables(&conn)?;
     ensure_body_facets(&mut conn)
 }
 
@@ -279,7 +290,7 @@ fn ensure_body_facets(conn: &mut Connection) -> rusqlite::Result<()> {
     tx.commit()
 }
 fn open(path: &Path) -> rusqlite::Result<Connection> {
-    let conn = Connection::open(path)?;
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     conn.busy_timeout(std::time::Duration::from_secs(10))?;
     Ok(conn)
 }
@@ -299,14 +310,7 @@ fn upsert_setting(conn: &Connection, key: &str, value: &str) -> rusqlite::Result
     )?;
     Ok(())
 }
-/// The journal folder to import, in order of precedence:
-/// 1. `ORRERY_JOURNAL_DIR` (QA: synthetic journals). NOTE: unlike
-///    `ORBITOGRAPHER_DATABASE_PATH` this is currently honoured in release
-///    builds too; see docs/development/m5-package-f-review.md before changing it.
-/// 2. The folder saved through `set_journal_directory`.
-/// 3. Elite Dangerous' default: `%USERPROFILE%\Saved Games\Frontier Developments\Elite Dangerous`.
-///
-/// Journal files are only ever read, never modified.
+#[cfg(test)]
 pub fn journal_directory(path: &Path) -> Result<PathBuf, CatalogError> {
     if let Ok(override_dir) = std::env::var("ORRERY_JOURNAL_DIR") {
         if !override_dir.trim().is_empty() {
@@ -316,8 +320,7 @@ pub fn journal_directory(path: &Path) -> Result<PathBuf, CatalogError> {
     if let Some(stored) = get_setting(path, "journal_directory")? {
         return Ok(PathBuf::from(stored));
     }
-    let home = dirs::home_dir().ok_or("Cannot find the user's home directory")?;
-    Ok(home.join("Saved Games").join("Frontier Developments").join("Elite Dangerous"))
+    crate::data_storage::default_journal_directory()
 }
 
 /// Bounds that keep a contents filter's dynamic SQL small and well-formed.
@@ -490,7 +493,15 @@ pub fn get_system(path: &Path, address: &str) -> rusqlite::Result<SystemSnapshot
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let galactic_position = galactic_position(&conn, address)?;
-    Ok(SystemSnapshot { address: address.into(), name, bodies, galactic_position })
+    let (first_scan_at, last_visited_at): (Option<String>, Option<String>) = conn
+        .query_row(
+            "SELECT first_scan_at,last_visited_at FROM system_history WHERE system_address=?1",
+            [address],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?
+        .unwrap_or((None, None));
+    Ok(SystemSnapshot { address: address.into(), name, bodies, galactic_position, first_scan_at, last_visited_at })
 }
 
 /// The stored journal galactic position of one system, if any was recorded.
@@ -775,13 +786,15 @@ fn upsert_body(
     let effective_name =
         if name.is_empty() { previous.as_ref().map(|v| v.0.as_str()).unwrap_or("Unknown body") } else { name };
     let effective_kind = if kind == "Unknown" { previous.as_ref().map(|v| v.1.as_str()).unwrap_or(kind) } else { kind };
+    let updated = Value::Object(combined);
     tx.execute(
         "INSERT INTO bodies(system_address,body_id,name,kind,scan_json)
          VALUES(?1,?2,?3,?4,?5)
          ON CONFLICT(system_address,body_id) DO UPDATE SET
            name=excluded.name, kind=excluded.kind, scan_json=excluded.scan_json",
-        params![address, id, effective_name, effective_kind, serde_json::to_string(&Value::Object(combined))?],
+        params![address, id, effective_name, effective_kind, serde_json::to_string(&updated)?],
     )?;
+    crate::records::update_body(tx, address, id, effective_kind, &updated)?;
     Ok(())
 }
 
@@ -887,8 +900,178 @@ fn upsert_body_observation(tx: &Transaction<'_>, address: &str, id: i64, event: 
     Ok(())
 }
 
+/** Validate Elite's UTC journal timestamp and normalize it to fixed-width
+ * nanoseconds so SQLite TEXT min/max are chronological even when some events
+ * omit fractional seconds. Unsupported or malformed timestamps stay unknown.
+ */
+fn normalized_journal_utc(raw: &str) -> Option<String> {
+    let (date, clock) = raw.split_once('T')?;
+    let d = date.as_bytes();
+    if d.len() != 10
+        || d[4] != b'-'
+        || d[7] != b'-'
+        || !d.iter().enumerate().all(|(i, b)| i == 4 || i == 7 || b.is_ascii_digit())
+    {
+        return None;
+    }
+    let year = date[0..4].parse::<u32>().ok()?;
+    let month = date[5..7].parse::<u32>().ok()?;
+    let day = date[8..10].parse::<u32>().ok()?;
+    if !(1900..=9999).contains(&year) || !(1..=12).contains(&month) {
+        return None;
+    }
+    let days = match month {
+        4 | 6 | 9 | 11 => 30,
+        2 if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) => 29,
+        2 => 28,
+        _ => 31,
+    };
+    if day == 0 || day > days {
+        return None;
+    }
+    let t = clock.strip_suffix('Z')?;
+    let (seconds, fraction) = t.split_once('.').unwrap_or((t, ""));
+    let b = seconds.as_bytes();
+    if b.len() != 8
+        || b[2] != b':'
+        || b[5] != b':'
+        || !b.iter().enumerate().all(|(i, c)| i == 2 || i == 5 || c.is_ascii_digit())
+    {
+        return None;
+    }
+    let h = seconds[0..2].parse::<u32>().ok()?;
+    let m = seconds[3..5].parse::<u32>().ok()?;
+    let sec = seconds[6..8].parse::<u32>().ok()?;
+    if h > 23
+        || m > 59
+        || sec > 59
+        || fraction.len() > 9
+        || !fraction.bytes().all(|b| b.is_ascii_digit())
+        || (t.contains('.') && fraction.is_empty())
+    {
+        return None;
+    }
+    Some(format!("{date}T{seconds}.{fraction:0<9}Z"))
+}
+
+/// Monotone per-system provenance; no changes to original journal metadata.
+fn record_system_history(
+    tx: &Transaction<'_>,
+    address: &str,
+    event_kind: &str,
+    timestamp: &str,
+) -> rusqlite::Result<()> {
+    let Some(utc) = normalized_journal_utc(timestamp) else {
+        return Ok(());
+    };
+    let (first, last) = match event_kind {
+        "Scan" => (Some(utc.as_str()), None),
+        "Location" | "FSDJump" => (None, Some(utc.as_str())),
+        _ => return Ok(()),
+    };
+    tx.execute(
+        "INSERT INTO system_history(system_address,first_scan_at,last_visited_at)
+         VALUES(?1,?2,?3)
+         ON CONFLICT(system_address) DO UPDATE SET
+         first_scan_at=CASE
+           WHEN excluded.first_scan_at IS NULL THEN system_history.first_scan_at
+           WHEN system_history.first_scan_at IS NULL OR excluded.first_scan_at < system_history.first_scan_at
+             THEN excluded.first_scan_at ELSE system_history.first_scan_at END,
+         last_visited_at=CASE
+           WHEN excluded.last_visited_at IS NULL THEN system_history.last_visited_at
+           WHEN system_history.last_visited_at IS NULL OR excluded.last_visited_at > system_history.last_visited_at
+             THEN excluded.last_visited_at ELSE system_history.last_visited_at END",
+        params![address, first, last],
+    )?;
+    Ok(())
+}
+
+/// One-time streaming historical backfill, bounded to existing cursor bytes.
+/// Unlike a full journal replay this cannot mutate merged scans, rewind
+/// imported offsets or overwrite recorded physical measurements.
+fn backfill_system_history(tx: &Transaction<'_>, files: &[PathBuf]) -> Result<(), CatalogError> {
+    let version: Option<String> = tx
+        .query_row("SELECT value FROM settings WHERE key='system_history_version'", [], |row| row.get(0))
+        .optional()?;
+    if version.as_deref() == Some("1") {
+        return Ok(());
+    }
+    let mut active: Option<String> = None;
+    for file in files {
+        let path = file.to_string_lossy();
+        let cursor: i64 = tx
+            .query_row("SELECT byte_offset FROM cursors WHERE file_path=?1", [path.as_ref()], |row| row.get(0))
+            .optional()?
+            .unwrap_or(0);
+        if cursor <= 0 {
+            continue;
+        }
+        let limit = (cursor as u64).min(fs::metadata(file)?.len());
+        let mut reader = BufReader::new(File::open(file)?);
+        let mut consumed = 0u64;
+        while consumed < limit {
+            let mut line = Vec::new();
+            let bytes = reader.read_until(b'\n', &mut line)?;
+            if bytes == 0 || consumed + bytes as u64 > limit {
+                break;
+            }
+            consumed += bytes as u64;
+            if !line.ends_with(b"\n") {
+                break;
+            }
+            let text = String::from_utf8_lossy(&line);
+            let Ok(event) = serde_json::from_str::<Value>(text.trim().trim_start_matches('\u{feff}')) else {
+                continue;
+            };
+            let kind = event_type(&event);
+            match kind {
+                "Location" | "FSDJump" => {
+                    active = decimal_address(&event);
+                    if let Some(address) = &active {
+                        record_system_history(tx, address, kind, event_text(&event, "timestamp").unwrap_or(""))?;
+                    }
+                }
+                "Scan" if journal_number(&event, "BodyID").is_some() => {
+                    if let Some(address) = decimal_address(&event).or_else(|| active.clone()) {
+                        // A historical Scan can omit SystemAddress; only
+                        // explicit journal context may identify its system.
+                        record_system_history(tx, &address, kind, event_text(&event, "timestamp").unwrap_or(""))?;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    upsert_setting(tx, "system_history_version", "1")?;
+    Ok(())
+}
+
+/// Progress uses explicit stages, not a fictional global percentage. A
+/// determinate stage reports real counts; an unknown total is indeterminate.
+pub struct CatalogProgress {
+    pub phase: &'static str,
+    pub completed: u64,
+    pub total: Option<u64>,
+    pub unit: &'static str,
+    pub detail: &'static str,
+}
+
+// The non-reporting entry point remains for deterministic parser tests.
+#[cfg(test)]
 pub fn import_journals(path: &Path) -> Result<ImportReport, CatalogError> {
-    let dir = journal_directory(path)?;
+    import_journals_with_progress(path, &journal_directory(path)?, &mut |_| {})
+}
+
+pub fn import_journals_with_progress(
+    path: &Path,
+    dir: &Path,
+    on_progress: &mut dyn FnMut(CatalogProgress),
+) -> Result<ImportReport, CatalogError> {
+    let reports = std::cell::Cell::new(0_u64);
+    let mut report = |event: CatalogProgress| {
+        reports.set(reports.get() + 1);
+        on_progress(event);
+    };
     if !dir.exists() {
         return Err(format!(
             "Journal directory not found: {}. Configure it in the application settings.",
@@ -896,7 +1079,7 @@ pub fn import_journals(path: &Path) -> Result<ImportReport, CatalogError> {
         )
         .into());
     }
-    let mut filenames: Vec<PathBuf> = fs::read_dir(&dir)?
+    let mut filenames: Vec<PathBuf> = fs::read_dir(dir)?
         .filter_map(|entry| entry.ok().map(|entry| entry.path()))
         .filter(|path| {
             path.file_name()
@@ -935,9 +1118,56 @@ pub fn import_journals(path: &Path) -> Result<ImportReport, CatalogError> {
         tx.execute("UPDATE cursors SET byte_offset=0", [])?;
         upsert_setting(&tx, "mean_anomaly_epoch_version", "1")?;
     }
-    // Existing catalogs: recover StarPos from the already-imported journal
-    // prefix once (versioned), before the incremental pass below continues
-    // from the unchanged cursors.
+    // Previously imported journals may require one-time archival recovery.
+    // These passes have no inexpensive reliable byte denominator here,
+    // so progress is explicitly indeterminate rather than invented.
+    let archived_bytes: i64 =
+        tx.query_row("SELECT COALESCE(SUM(byte_offset),0) FROM cursors WHERE byte_offset>0", [], |row| row.get(0))?;
+    let history_version: Option<String> = tx
+        .query_row("SELECT value FROM settings WHERE key='system_history_version'", [], |row| row.get(0))
+        .optional()?;
+    if archived_bytes > 0 && history_version.as_deref() != Some("1") {
+        report(CatalogProgress {
+            phase: "Recovering historical scan and visit dates",
+            completed: 0,
+            total: None,
+            unit: "files",
+            detail: "Reading previously indexed journal history",
+        });
+    }
+    backfill_system_history(&tx, &filenames)?;
+    // Re-index cached body Scans and their system-level summaries only when
+    // the respective schema version changes; report exact row counts.
+    crate::records::backfill_with_progress(&tx, &mut |completed, total| {
+        report(CatalogProgress {
+            phase: "Indexing body records",
+            completed,
+            total: Some(total),
+            unit: "bodies",
+            detail: "Rebuilding personal record categories",
+        });
+    })?;
+    crate::system_records::backfill_with_progress(&tx, &mut |completed, total| {
+        report(CatalogProgress {
+            phase: "Indexing system records",
+            completed,
+            total: Some(total),
+            unit: "systems",
+            detail: "Summarizing journal-scanned systems",
+        });
+    })?;
+    let coordinate_version: Option<String> = tx
+        .query_row("SELECT value FROM settings WHERE key='galactic_coordinate_version'", [], |row| row.get(0))
+        .optional()?;
+    if archived_bytes > 0 && coordinate_version.as_deref() != Some(GALACTIC_COORDINATE_VERSION) {
+        report(CatalogProgress {
+            phase: "Recovering historical system positions",
+            completed: 0,
+            total: None,
+            unit: "files",
+            detail: "Checking archived FSDJump and Location events",
+        });
+    }
     let coordinate_backfill = backfill_coordinates(&tx, &filenames)?;
     let mut coordinate_updates = 0usize;
     let mut invalid_coordinates = 0usize;
@@ -947,6 +1177,31 @@ pub fn import_journals(path: &Path) -> Result<ImportReport, CatalogError> {
         tx.query_row("SELECT value FROM settings WHERE key='current_name'", [], |row| row.get(0)).optional()?;
     let mut processed = 0usize;
     let mut body_updates = 0usize;
+    let mut record_changed_systems = BTreeSet::<String>::new();
+
+    // Count the actual unimported bytes, after any versioned cursor reset.
+    // Never report 100% for text still held as an incomplete journal line.
+    let mut journal_bytes_total = 0_u64;
+    for file in &filenames {
+        let key = file.to_string_lossy();
+        let cursor: u64 = tx
+            .query_row("SELECT byte_offset FROM cursors WHERE file_path=?1", [key.as_ref()], |row| row.get::<_, i64>(0))
+            .optional()?
+            .unwrap_or(0)
+            .max(0) as u64;
+        let size = fs::metadata(file)?.len();
+        journal_bytes_total += if size < cursor { size } else { size - cursor };
+    }
+    let mut journal_bytes_done = 0_u64;
+    if journal_bytes_total > 0 {
+        report(CatalogProgress {
+            phase: "Reading Elite Dangerous journals",
+            completed: 0,
+            total: Some(journal_bytes_total),
+            unit: "bytes",
+            detail: "Importing new journal events",
+        });
+    }
 
     for file in filenames {
         let key = file.to_string_lossy().to_string();
@@ -963,6 +1218,8 @@ pub fn import_journals(path: &Path) -> Result<ImportReport, CatalogError> {
         if file_size < offset {
             offset = 0;
         }
+        let starting_offset = offset;
+        let mut next_report = offset.saturating_add(1024 * 1024);
         let input = File::open(&file)?;
         let mut reader = BufReader::new(input);
         reader.seek(SeekFrom::Start(offset))?;
@@ -978,6 +1235,16 @@ pub fn import_journals(path: &Path) -> Result<ImportReport, CatalogError> {
                 break;
             }
             offset = reader.stream_position()?;
+            if journal_bytes_total > 0 && offset >= next_report {
+                report(CatalogProgress {
+                    phase: "Reading Elite Dangerous journals",
+                    completed: journal_bytes_done + offset.saturating_sub(starting_offset),
+                    total: Some(journal_bytes_total),
+                    unit: "bytes",
+                    detail: "Importing new journal events",
+                });
+                next_report = offset.saturating_add(1024 * 1024);
+            }
             let trimmed = String::from_utf8_lossy(&line);
             let cleaned = trimmed.trim().trim_start_matches('\u{feff}');
             let event = match serde_json::from_str::<Value>(cleaned) {
@@ -992,6 +1259,7 @@ pub fn import_journals(path: &Path) -> Result<ImportReport, CatalogError> {
                     active_address = Some(address.clone());
                     active_name = event_text(&event, "StarSystem").map(str::to_string);
                     upsert_system(&tx, &address, active_name.as_deref().unwrap_or("Unknown system"), event_time)?;
+                    record_system_history(&tx, &address, kind, event_time)?;
                     upsert_setting(&tx, "current_address", &address)?;
                     if let Some(name) = &active_name {
                         upsert_setting(&tx, "current_name", name)?;
@@ -1014,6 +1282,9 @@ pub fn import_journals(path: &Path) -> Result<ImportReport, CatalogError> {
                     let system_name =
                         event_text(&event, "StarSystem").or(active_name.as_deref()).unwrap_or("Unknown system");
                     upsert_system(&tx, &address, system_name, event_time)?;
+                    if kind == "Scan" {
+                        record_system_history(&tx, &address, kind, event_time)?;
+                    }
                     let body_kind = if kind == "ScanBaryCentre" {
                         "Barycentre"
                     } else if event.get("StarType").and_then(Value::as_str).is_some() {
@@ -1025,6 +1296,7 @@ pub fn import_journals(path: &Path) -> Result<ImportReport, CatalogError> {
                     };
                     let body_name = event_text(&event, "BodyName").unwrap_or("");
                     upsert_body(&tx, &address, id, body_name, body_kind, &event)?;
+                    record_changed_systems.insert(address);
                     body_updates += 1;
                 }
             } else if matches!(kind, "FSSBodySignals" | "SAASignalsFound" | "SAAScanComplete" | "ScanOrganic") {
@@ -1037,9 +1309,20 @@ pub fn import_journals(path: &Path) -> Result<ImportReport, CatalogError> {
                     let system_name = event_text(&event, "StarSystem").or(active_name.as_deref()).unwrap_or("");
                     upsert_system(&tx, &address, system_name, event_time)?;
                     upsert_body_observation(&tx, &address, id, &event)?;
+                    record_changed_systems.insert(address);
                     body_updates += 1;
                 }
             }
+        }
+        journal_bytes_done += offset.saturating_sub(starting_offset);
+        if journal_bytes_total > 0 {
+            report(CatalogProgress {
+                phase: "Reading Elite Dangerous journals",
+                completed: journal_bytes_done,
+                total: Some(journal_bytes_total),
+                unit: "bytes",
+                detail: "Importing new journal events",
+            });
         }
         // Cursor key: the path as listed from the journal folder (absolute when
         // the configured folder is). Changing the folder starts new cursors.
@@ -1049,7 +1332,40 @@ pub fn import_journals(path: &Path) -> Result<ImportReport, CatalogError> {
             params![key, offset as i64],
         )?;
     }
+    // Refresh one aggregate per affected system after every body Scan and
+    // observation event has been merged, never per six-second idle poll/frame.
+    let changed_system_count = record_changed_systems.len() as u64;
+    if changed_system_count > 0 {
+        report(CatalogProgress {
+            phase: "Updating system summaries",
+            completed: 0,
+            total: Some(changed_system_count),
+            unit: "systems",
+            detail: "Applying new scans and observations",
+        });
+    }
+    for (index, address) in record_changed_systems.into_iter().enumerate() {
+        crate::system_records::refresh(&tx, &address)?;
+        if changed_system_count > 0 && ((index + 1) % 32 == 0 || index as u64 + 1 == changed_system_count) {
+            report(CatalogProgress {
+                phase: "Updating system summaries",
+                completed: index as u64 + 1,
+                total: Some(changed_system_count),
+                unit: "systems",
+                detail: "Applying new scans and observations",
+            });
+        }
+    }
     let system_count: i64 = tx.query_row("SELECT COUNT(*) FROM systems", [], |row| row.get(0))?;
+    if reports.get() > 0 {
+        report(CatalogProgress {
+            phase: "Saving journal catalog",
+            completed: 0,
+            total: None,
+            unit: "",
+            detail: "Committing indexed records to SQLite",
+        });
+    }
     tx.commit()?;
     Ok(ImportReport {
         journal_directory: dir.to_string_lossy().into_owned(),
@@ -1065,6 +1381,138 @@ pub fn import_journals(path: &Path) -> Result<ImportReport, CatalogError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_first_install_reports_real_progress_then_idle_poll_is_silent() {
+        let id = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("orbitographer-progress-{}-{id}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("test.sqlite3");
+        let journal = dir.join("Journal.201001010000.01.log");
+        let address = "18446744073709551610";
+        let events = [
+            format!(r#"{{"timestamp":"2020-01-01T00:00:00Z","event":"Location","SystemAddress":{address},"StarSystem":"Progress"}}"#),
+            format!(r#"{{"timestamp":"2020-01-01T00:01:00Z","event":"Scan","SystemAddress":{address},"BodyID":1,"BodyName":"Progress 1","PlanetClass":"Rocky body","Radius":123456.0,"Parents":[{{"Star":0}}]}}"#),
+        ].join("\n") + "\n";
+        std::fs::write(&journal, &events).unwrap();
+        initialize(&db).unwrap();
+        put_setting(&db, "journal_directory", &dir.to_string_lossy()).unwrap();
+
+        let mut reports = Vec::<(String, u64, Option<u64>, String)>::new();
+        let first = import_journals_with_progress(&db, &dir, &mut |step| {
+            reports.push((step.phase.to_owned(), step.completed, step.total, step.unit.to_owned()));
+        })
+        .unwrap();
+        assert_eq!(first.processed_events, 2);
+        let length = events.len() as u64;
+        assert!(reports.iter().any(|(phase, done, total, unit)| phase == "Reading Elite Dangerous journals"
+            && *done == length
+            && *total == Some(length)
+            && unit == "bytes"));
+        assert!(reports.iter().any(|(phase, _, _, _)| phase == "Updating system summaries"));
+        assert_eq!(reports.last().unwrap().0, "Saving journal catalog");
+        assert_eq!(get_system(&db, address).unwrap().bodies.len(), 1);
+
+        let mut idle = Vec::<String>::new();
+        let second = import_journals_with_progress(&db, &dir, &mut |step| idle.push(step.phase.to_owned())).unwrap();
+        assert_eq!(second.processed_events, 0);
+        assert!(idle.is_empty(), "unchanged journal polls must not update the Activity panel");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn journal_history_timestamps_are_strict_utc_and_lexically_ordered() {
+        assert_eq!(normalized_journal_utc("2021-01-18T03:20:00Z").as_deref(), Some("2021-01-18T03:20:00.000000000Z"));
+        assert_eq!(normalized_journal_utc("2021-01-18T03:20:00.9Z").as_deref(), Some("2021-01-18T03:20:00.900000000Z"));
+        assert!(normalized_journal_utc("2021-01-18T03:20:00Z") < normalized_journal_utc("2021-01-18T03:20:00.9Z"));
+        assert!(normalized_journal_utc("2020-02-29T23:59:59Z").is_some());
+        for invalid in [
+            "2021-02-29T23:59:59Z",
+            "2021-13-01T00:00:00Z",
+            "2021-01-18T24:00:00Z",
+            "2021-01-18T03:60:00Z",
+            "2021-01-18T03:20:00+01:00",
+            "2021-01-18T03:20:00.Z",
+            "2021-01-18",
+            "2021-01-18T03:20:00.1234567890Z",
+        ] {
+            assert_eq!(normalized_journal_utc(invalid), None, "{invalid}");
+        }
+    }
+
+    #[test]
+    fn historical_scan_and_visit_backfill_preserves_cursors_and_cached_scans() {
+        let unique = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("orbitographer-history-{}-{}", std::process::id(), unique));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("catalog.sqlite3");
+        let journal = dir.join("Journal.181120000000.01.log");
+        initialize(&db).unwrap();
+        let addr = "18446744073709551610";
+        let lines = [
+            format!(r#"{{"timestamp":"2018-11-20T00:00:00Z","event":"Location","SystemAddress":{addr},"StarSystem":"Historical"}}"#),
+            r#"{"timestamp":"2018-11-20T00:05:00Z","event":"Scan","BodyID":2,"BodyName":"Historical 2","PlanetClass":"Rocky body"}"#.to_string(),
+            r#"{"timestamp":"2018-11-21T12:00:00Z","event":"FSSDiscoveryScan","Bodies":30}"#.to_string(),
+            format!(r#"{{"timestamp":"2018-11-22T15:00:00Z","event":"FSDJump","SystemAddress":{addr},"StarSystem":"Historical"}}"#),
+            r#"{"timestamp":"2018-11-18T22:00:00.4Z","event":"Scan","BodyID":2,"BodyName":"Historical 2"}"#.to_string(),
+            r#"{"timestamp":"no-date","event":"Location","SystemAddress":999,"StarSystem":"Invalid"}"#.to_string(),
+        ];
+        let imported = lines.join("\n") + "\n";
+        std::fs::write(
+            &journal,
+            format!("{imported}{{\"timestamp\":\"2018-10-01T00:00:00Z\",\"event\":\"Scan\",\"BodyID\":1}}\n"),
+        )
+        .unwrap();
+        let mut conn = open(&db).unwrap();
+        {
+            let tx = conn.transaction().unwrap();
+            upsert_system(&tx, addr, "Historical", "").unwrap();
+            upsert_setting(&tx, "system_history_version", "0").unwrap();
+            tx.execute(
+                "INSERT INTO cursors(file_path,byte_offset) VALUES(?1,?2)",
+                params![journal.to_string_lossy().as_ref(), imported.len() as i64],
+            )
+            .unwrap();
+            tx.execute("INSERT INTO bodies(system_address,body_id,name,kind,scan_json) VALUES(?1,2,'Historical 2','Planet','{\"Radius\":12345}')",
+                params![addr]).unwrap();
+            backfill_system_history(&tx, std::slice::from_ref(&journal)).unwrap();
+            backfill_system_history(&tx, std::slice::from_ref(&journal)).unwrap();
+            tx.commit().unwrap();
+        }
+        let snapshot = get_system(&db, addr).unwrap();
+        assert_eq!(snapshot.first_scan_at.as_deref(), Some("2018-11-18T22:00:00.400000000Z"));
+        assert_eq!(snapshot.last_visited_at.as_deref(), Some("2018-11-22T15:00:00.000000000Z"));
+        assert_eq!(snapshot.bodies[0].scan["Radius"], 12345);
+        let offset: i64 = conn.query_row("SELECT byte_offset FROM cursors", [], |row| row.get(0)).unwrap();
+        assert_eq!(offset as usize, imported.len(), "historical replay never advances cursor");
+        drop(conn);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn system_history_updates_are_monotone_and_ignore_non_visit_events() {
+        let unique = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let db = std::env::temp_dir().join(format!("orbitographer-history-update-{}-{unique}.db", std::process::id()));
+        initialize(&db).unwrap();
+        let mut conn = open(&db).unwrap();
+        let tx = conn.transaction().unwrap();
+        let addr = "9007199254740993";
+        upsert_system(&tx, addr, "Example", "").unwrap();
+        record_system_history(&tx, addr, "Scan", "2026-11-20T18:00:00Z").unwrap();
+        record_system_history(&tx, addr, "Scan", "2026-11-18T18:00:00Z").unwrap();
+        record_system_history(&tx, addr, "ScanBaryCentre", "2026-11-10T00:00:00Z").unwrap();
+        record_system_history(&tx, addr, "FSDJump", "2026-11-15T12:00:00Z").unwrap();
+        record_system_history(&tx, addr, "Location", "2026-11-21T12:00:00Z").unwrap();
+        record_system_history(&tx, addr, "FSSBodySignals", "2026-11-25T12:00:00Z").unwrap();
+        record_system_history(&tx, addr, "Location", "2026-11-19T12:00:00Z").unwrap();
+        tx.commit().unwrap();
+        let snapshot = get_system(&db, addr).unwrap();
+        assert_eq!(snapshot.first_scan_at.as_deref(), Some("2026-11-18T18:00:00.000000000Z"));
+        assert_eq!(snapshot.last_visited_at.as_deref(), Some("2026-11-21T12:00:00.000000000Z"));
+        drop(conn);
+        let _ = std::fs::remove_file(db);
+    }
+
     #[test]
     fn searches_and_paginates_entire_catalog_without_truncation() {
         let unique = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();

@@ -108,8 +108,11 @@ for (const mode of ['logarithmic', 'linear'] as DistanceMode[]) {
       if (mode === 'linear') assert.ok(r >= realR - 1e-15, 'REAL floor at REAL distance ' + id);
       assert.ok(r > 0, 'never collapses to zero ' + id);
     }
-    // The lone rocky planet and its star keep the approved EXAG curve.
-    assert.equal(radii.get(7), bodyRadiusInScene(6.4e6, 'Planet', 'exaggerated', mpu));
+    // LOG keeps the original EXAG presentation. REAL can co-scale this
+    // otherwise uncrowded planet when an inner planet constrains its star.
+    const rockyCurve = bodyRadiusInScene(6.4e6, 'Planet', 'exaggerated', mpu)!;
+    if (mode === 'logarithmic') assert.equal(radii.get(7), rockyCurve);
+    else assert.ok(radii.get(7)! <= rockyCurve, 'REAL co-scaling never enlarges a planet');
     if (mode === 'logarithmic') assert.equal(radii.get(0), bodyRadiusInScene(6.96e8, 'Star', 'exaggerated', mpu));
   });
 }
@@ -130,6 +133,44 @@ for (const mode of ['logarithmic', 'linear'] as DistanceMode[]) test(`EXAG (${mo
     }
   }
   assert.equal(tested, 400 * 20);
+});
+
+test('ALPHA-001: REAL distances co-scale distant gas giants with the star constrained by inner orbits', () => {
+  const host = [{ Star: 0 }];
+  const fixture: SystemSnapshot = { address: '9007199254799602', name: 'Wide binary-free system', bodies: [
+    body(0, 'Primary', 'Star', { StarType: 'G', Radius: 696_000_000, StellarMass: 1 }),
+    body(1, 'Inner world', 'Planet', { ...orbit(host, 0.05 * 149_597_870_700, 5.2e5), Radius: 6_400_000 }),
+    body(2, 'Distant giant', 'Planet', { ...orbit(host, 40 * 149_597_870_700, 1.2e9), Radius: 100_000_000 }),
+    body(3, 'Middle giant', 'Planet', { ...orbit(host, 5 * 149_597_870_700, 8e7), Radius: 69_911_000 })
+  ] };
+  const tree = buildHierarchy(fixture);
+  const mpu = metresPerLinearUnit(tree);
+  const ctx = buildSystemDisplayScaleContext(tree);
+  const log = exaggeratedSpacingRadii(tree, 'logarithmic', mpu, ctx);
+  const linear = exaggeratedSpacingRadii(tree, 'linear', mpu, ctx);
+  assert.ok(log.get(0)! > log.get(2)!, 'LOG: star visibly larger than giant');
+  assert.ok(linear.get(0)! > 1.5 * linear.get(2)!, 'REAL: distant giant must not dwarf star');
+  assert.ok(linear.get(0)! > 1.5 * linear.get(3)!, 'REAL: middle giant must not dwarf star');
+  assert.ok(linear.get(2)! >= 100_000_000 / mpu, 'REAL radii are lower bounds');
+  assert.ok(linear.get(3)! >= 69_911_000 / mpu);
+  assert.ok(log.get(2)! > linear.get(2)!, 'only REAL mixed mode applies global clearance correction');
+  assert.equal(bodyRadiusInScene(100_000_000, 'Planet', 'real', mpu), 100_000_000 / mpu);
+  const stampMs = Date.parse(T);
+  assert.deepEqual([...positionsAt(tree, stampMs, 'linear', mpu, ctx)],
+    [...positionsAt(tree, stampMs, 'linear', mpu)], 'REAL distances remain physically linear');
+});
+
+test('ALPHA-001: a small measured star still exceeds an outer giant in REAL EXAG presentation', () => {
+  const fixture: SystemSnapshot = { address: '9007199254799603', name: 'Dwarf', bodies: [
+    body(0, 'Dwarf star', 'Star', { StarType: 'M', Radius: 100_000_000, StellarMass: 0.14 }),
+    body(1, 'Oversized gas giant', 'Planet', { ...orbit([{ Star: 0 }], 2e11, 2e7), Radius: 100_000_000 })
+  ] };
+  const tree = buildHierarchy(fixture), mpu = metresPerLinearUnit(tree);
+  const ctx = buildSystemDisplayScaleContext(tree);
+  const linear = exaggeratedSpacingRadii(tree, 'linear', mpu, ctx);
+  const log = exaggeratedSpacingRadii(tree, 'logarithmic', mpu, ctx);
+  assert.ok(linear.get(1)! < linear.get(0)!, 'star-to-planet hierarchy in REAL mixed mode');
+  assert.ok(log.get(1)! >= linear.get(1)!, 'LOG EXAG size curve is unchanged');
 });
 
 test('de-crowding is display-only: positions, orbits and REAL sizes are unchanged', () => {

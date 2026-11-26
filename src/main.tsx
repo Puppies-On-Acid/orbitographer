@@ -1,6 +1,7 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './ui/App.tsx';
+import { DataConnectionStartup } from './ui/DataConnection.tsx';
 import { GasReview } from './ui/GasReview.tsx';
 import './ui/style.css';
 import { installContextMenuPolicy } from './ui/contextMenu.ts';
@@ -43,6 +44,7 @@ createRoot(root).render(
           ? <React.Suspense fallback={<p>Loading ring review...</p>}><RingReview /></React.Suspense>
         : BeltReview && params.has('belt-review')
           ? <React.Suspense fallback={<p>Loading belt review...</p>}><BeltReview /></React.Suspense>
-        : import.meta.env.DEV && params.has('gas-review') ? <GasReview /> : <App />}
+        : import.meta.env.DEV && params.has('gas-review') ? <GasReview />
+        : <DataConnectionStartup render={initialConnection => <App initialConnection={initialConnection} />} />}
   </React.StrictMode>
 );

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { DEMO_SYSTEMS } from '../domain/demoGallery.ts';
 import {
-  appendSystemPage, bookmarkSystemScroll, nearCatalogPageEnd, shouldRefreshCatalogSnapshot
+  appendSystemPage, bookmarkSystemScroll, nearCatalogPageEnd, readSystemCatalogPrefix
 } from '../domain/systemCatalog.ts';
 import {
   CONTENTS_SECTIONS, contentsQuery, contentsSummary, facetLabel
@@ -51,7 +51,6 @@ export function SystemPicker({ desktop, activeAddress, activeName, catalogRevisi
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState('');
   const [retryKey, setRetryKey] = useState(0);
-  const [dataRevision, setDataRevision] = useState(catalogRevision);
   const [criteria, setCriteria] = useState<string[]>([]);
   const [matchMode, setMatchMode] = useState<ContentsMatchMode>('all');
   const [filterOpen, setFilterOpen] = useState(false);
@@ -64,8 +63,10 @@ export function SystemPicker({ desktop, activeAddress, activeName, catalogRevisi
   const sequenceRef = useRef(0);
   const pagingRef = useRef(false);
   const savedScrollTopRef = useRef(0);
-  const preserveBrowsingRef = useRef(false);
   const openRef = useRef(open);
+  const pageRef = useRef(page);
+  const searchKeyRef = useRef('');
+  const loadedRevisionRef = useRef<number | null>(null);
   const search = query.trim();
   const contents = useMemo(() => contentsQuery(criteria, matchMode), [criteria, matchMode]);
   // Stable dependency for the search effect (the object identity changes).
@@ -76,17 +77,6 @@ export function SystemPicker({ desktop, activeAddress, activeName, catalogRevisi
     (demo.name + ' synthetic test system').toLocaleLowerCase('en-US')
       .includes(search.toLocaleLowerCase('en-US')));
 
-  // An open/deeply browsed list is a snapshot. Live journal refreshes must not
-  // jump back to the top after someone selects a system from an older page.
-  // Consequence: once the picker has been opened and closed (closePicker
-  // preserves browsing), live refreshes no longer update the list, totals or
-  // body counts until a new query/filter restarts the results.
-  useEffect(() => {
-    if (shouldRefreshCatalogSnapshot(open, preserveBrowsingRef.current)) {
-      setDataRevision(catalogRevision);
-    }
-  }, [catalogRevision, open]);
-
   const closePicker = () => {
     // The global outside-click handler also runs while this popup is hidden.
     // Do not overwrite the bookmark with a hidden container's scrollTop=0.
@@ -95,33 +85,18 @@ export function SystemPicker({ desktop, activeAddress, activeName, catalogRevisi
       true, savedScrollTopRef.current, scrollRef.current?.scrollTop ?? null
     );
     openRef.current = false;
-    preserveBrowsingRef.current = true;
     setOpen(false);
   };
 
-  /** A new query or contents filter intentionally starts at the top. */
-  const restartResults = () => {
-    preserveBrowsingRef.current = false;
-    savedScrollTopRef.current = 0;
-  };
   const updateSearch = (value: string) => {
-    restartResults();
     setQuery(value);
     setFilterOpen(false);
     setOpen(true);
   };
   const toggleCriterion = (id: string) => {
-    restartResults();
     setCriteria(current => current.includes(id) ? current.filter(entry => entry !== id) : [...current, id]);
   };
-  const changeMode = (mode: ContentsMatchMode) => {
-    restartResults();
-    setMatchMode(mode);
-  };
-  const clearContents = () => {
-    restartResults();
-    setCriteria([]);
-  };
+  const clearContents = () => setCriteria([]);
   const closeFilter = (refocus: boolean) => {
     setFilterOpen(false);
     if (refocus) filterButtonRef.current?.focus();
@@ -133,10 +108,11 @@ export function SystemPicker({ desktop, activeAddress, activeName, catalogRevisi
 
   useLayoutEffect(() => {
     openRef.current = open;
+    pageRef.current = page;
     if (open && scrollRef.current) {
       scrollRef.current.scrollTop = savedScrollTopRef.current;
     }
-  }, [open]);
+  }, [open, page]);
 
   useEffect(() => {
     const onOutside = (event: PointerEvent) => {
@@ -154,37 +130,49 @@ export function SystemPicker({ desktop, activeAddress, activeName, catalogRevisi
     if (filterOpen) filterPanelRef.current?.querySelector<HTMLElement>('input:checked, button')?.focus();
   }, [filterOpen]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const sequence = ++sequenceRef.current;
+    const isCurrent = () => sequence === sequenceRef.current;
+    const searchKey = JSON.stringify([desktop, search, contentsKey]);
+    const sameSearch = searchKey === searchKeyRef.current;
+    searchKeyRef.current = searchKey;
+    const { items, nextOffset } = pageRef.current;
+    const loadedCount = sameSearch ? nextOffset ?? items.length : 0;
+    if (!sameSearch) {
+      setPage(EMPTY_PAGE);
+      savedScrollTopRef.current = 0;
+    }
     pagingRef.current = false;
     setLoadingMore(false);
-    setPage(EMPTY_PAGE);
-    savedScrollTopRef.current = 0;
     setLoading(desktop);
     setError('');
     if (!desktop) return;
-    // Debounce typing/filter changes, and discard superseded responses.
+    // A committed import refreshes the existing prefix even while closed.
+    // Keep its rows and scroll bookmark until the replacement is ready.
     const timer = window.setTimeout(() => {
-      void searchSystems(search, 0, PAGE_SIZE, contents).then(result => {
-        if (sequence !== sequenceRef.current) return;
+      void readSystemCatalogPrefix(loadedCount,
+        offset => searchSystems(search, offset, PAGE_SIZE, contents), isCurrent
+      ).then(result => {
+        if (!result || !isCurrent()) return;
+        loadedRevisionRef.current = catalogRevision;
         setPage(result);
-        if (scrollRef.current) scrollRef.current.scrollTop = 0;
       }).catch(cause => {
-        if (sequence === sequenceRef.current) setError(String(cause));
+        if (isCurrent()) setError(String(cause));
       }).finally(() => {
-        if (sequence === sequenceRef.current) setLoading(false);
+        if (isCurrent()) setLoading(false);
       });
-    }, search || contents ? 160 : 0);
+    }, !sameSearch && (search || contents) ? 160 : 0);
     return () => {
       window.clearTimeout(timer);
       sequenceRef.current++;
     };
     // contentsKey captures every change to `contents`.
-  }, [desktop, search, contentsKey, dataRevision, retryKey]);
+  }, [desktop, search, contentsKey, catalogRevision, retryKey]);
 
+  const canPage = !loading && loadedRevisionRef.current === catalogRevision;
   const loadMore = async () => {
     const offset = page.nextOffset;
-    if (!desktop || offset === null || loading || pagingRef.current) return;
+    if (!desktop || offset === null || !canPage || pagingRef.current) return;
     const sequence = sequenceRef.current;
     pagingRef.current = true;
     setLoadingMore(true);
@@ -209,7 +197,6 @@ export function SystemPicker({ desktop, activeAddress, activeName, catalogRevisi
 
   const selectSystem = (address: string) => {
     // Keep the current query, filter and all fetched pages for the next opening.
-    preserveBrowsingRef.current = true;
     closePicker();
     onSelect(address);
   };
@@ -229,6 +216,7 @@ export function SystemPicker({ desktop, activeAddress, activeName, catalogRevisi
       onClick={() => toggleCriterion(criterion.id)}>{criterion.label}</button>;
   };
   const modeWord = matchMode === 'all' ? 'all' : 'any';
+  const firstPageLoading = loading && page.items.length === 0;
 
   return <div className="system-picker" ref={rootRef}>
     <label className="field-label" htmlFor="systemSearch">SEARCH VISITED SYSTEMS</label>
@@ -272,7 +260,7 @@ export function SystemPicker({ desktop, activeAddress, activeName, catalogRevisi
               className={'contents-mode-option' + (matchMode === mode ? ' checked' : '')}
               title={mode === 'all' ? 'A system must contain every selected type' : 'A system may contain any selected type'}>
               <input type="radio" name="contentsMatchMode" value={mode} checked={matchMode === mode}
-                onChange={() => changeMode(mode)} />
+                onChange={() => setMatchMode(mode)} />
               <span>{mode === 'all' ? 'Match all' : 'Match any'}</span>
             </label>)}
           </div>
@@ -335,7 +323,7 @@ export function SystemPicker({ desktop, activeAddress, activeName, catalogRevisi
     {/* Keep the popup mounted so browser scroll and loaded results survive closing. */}
     <div className="system-popup" hidden={!open}>
       <div className="system-popup-summary">
-        {loading ? 'Searching systems…' :
+        {firstPageLoading ? 'Searching systems…' :
           filtering || search ? page.total.toLocaleString() + (page.total === 1 ? ' matching system' : ' matching systems') :
             page.total.toLocaleString() + ' visited systems'}
         <span className="system-popup-actions">
@@ -359,7 +347,6 @@ export function SystemPicker({ desktop, activeAddress, activeName, catalogRevisi
           if (!open) return; // Hiding the popup must not erase the saved position.
           const element = event.currentTarget;
           savedScrollTopRef.current = element.scrollTop;
-          if (element.scrollTop > 0) preserveBrowsingRef.current = true;
           if (nearCatalogPageEnd(element.scrollTop, element.clientHeight,
             element.scrollHeight, page.nextOffset !== null)) void loadMore();
         }}>
@@ -386,12 +373,12 @@ export function SystemPicker({ desktop, activeAddress, activeName, catalogRevisi
               (criteria.length === 1 ? '' : modeWord + ' of: ') + summary +
               '. Only scanned bodies are indexed; unscanned bodies are unknown.'
             : 'No matching visited systems.'}</div>}
-        {loading && <div className="system-results-message">Loading…</div>}
+        {firstPageLoading && <div className="system-results-message">Loading…</div>}
         {error && <div className="system-results-message error">
           Search failed. <button type="button" onClick={() => setRetryKey(key => key + 1)}>Retry</button>
         </div>}
         {page.nextOffset !== null && <button type="button" className="system-load-more"
-          disabled={loadingMore} onClick={() => void loadMore()}>
+          disabled={!canPage || loadingMore} onClick={() => void loadMore()}>
           {loadingMore ? 'Loading more…' : 'Load more systems'}
         </button>}
       </div>

@@ -14,16 +14,14 @@
  *   shadows, no ring shadows on hosts and no illustrative interaction
  *   overlays. Positions, orbits, time, selection, labels, physical
  *   multi-star lighting and journal data are unchanged.
- * - Standard -> `original`: exactly the former "Low" (unchanged since M3):
- *   original SVG materials for terrestrial worlds with the procedural star
- *   and gas-giant surfaces and stellar effects. The DEFAULT, so the default
- *   visuals are unchanged.
- * - High     -> `m3-preview`: the owner-approved enhanced terrestrial
- *   materials: 30 authored 2K composite maps, recorded-condition surfaces
- *   (with the processed detail tiles when installed), Stage 1-4 geology and
- *   craters, and journal-derived atmospheric scattering for terrestrial
- *   worlds. Available only when the hash-verified 2K manifest is installed
- *   (Fab Standard License, ADR-0018 amendment); otherwise Standard is used.
+ * - Standard -> `m3-standard`: the SAME enhanced base terrestrial materials
+ *   and colours as High, with crater/ejecta and Atmospheres & Clouds work
+ *   omitted. Star/gas surfaces, other enabled effects and Low stay unchanged.
+ * - High     -> `m3-preview`: the same approved 2K composites and recorded-
+ *   condition geology, optionally including craters and atmospheric effects.
+ *   Both enhanced tiers require the verified asset manifest; without it,
+ *   Standard uses the original-material fallback and High shows Standard.
+ *   No missing textures or journal measurements are invented.
  *
  * The orrery and the inspector use the SAME effective quality (one
  * `surfaceRecipe` path). The requested quality is saved between launches with
@@ -31,16 +29,17 @@
  * like every other display store.
  */
 /** Renderer material source; the same values as rendering's `SurfaceViewMode`. */
-export type MaterialSource = 'minimal' | 'original' | 'm3-preview';
+export type MaterialSource = 'minimal' | 'original' | 'm3-standard' | 'm3-preview';
 
 export type TextureQuality = 'low' | 'standard' | 'high';
 export const TEXTURE_QUALITIES: readonly TextureQuality[] = ['low', 'standard', 'high'];
 export const DEFAULT_TEXTURE_QUALITY: TextureQuality = 'standard';
 
-/** Renderer material source for a requested quality. High falls back to Standard when its assets are absent. */
+/** Both non-Low tiers share the verified enhanced source; missing assets retain the original fallback. */
 export function surfaceModeForQuality(requested: TextureQuality, highAvailable: boolean): MaterialSource {
   if (requested === 'low') return 'minimal';
-  return requested === 'high' && highAvailable ? 'm3-preview' : 'original';
+  if (!highAvailable) return 'original';
+  return requested === 'high' ? 'm3-preview' : 'm3-standard';
 }
 
 /** The quality actually shown (never claims High without verified assets). */
@@ -51,15 +50,15 @@ export function effectiveTextureQuality(requested: TextureQuality, highAvailable
 
 export const TEXTURE_QUALITY_TEXT = Object.freeze({
   low: 'Low: a fast, minimal orrery. Every star, planet and moon shows a lightweight SVG appearance for its class. No procedural or 2K surfaces, craters, atmospheres, clouds, stellar effects, lensing or eclipse shadows. Positions, orbits, lighting, labels and journal data are unchanged.',
-  standard: 'Standard (default): original lightweight materials for terrestrial worlds; procedural star and gas-giant surfaces with their stellar effects. No 2K maps and no terrestrial atmospheric scattering.',
-  high: 'High: approved enhanced terrestrial materials (2K composite maps, recorded-condition surfaces, geology, craters and detail tiles) and journal-derived atmospheric scattering on terrestrial worlds. Stars, gas giants, rings, belts and the sky are as in Standard.',
-  unavailable: 'High-quality textures are not installed, so Standard is used.'
+  standard: 'Standard (default): the same enhanced 2K terrestrial base materials, colouring and geology as High, without impact craters/ejecta or Atmospheres & Clouds. All other available rendering features remain independent. Requires the verified enhanced assets.',
+  high: 'High: the same enhanced terrestrial surfaces as Standard, with optional craters/ejecta and Atmospheres & Clouds, including recorded-condition atmospheric scattering. Stars, rings, belts and the sky use the same base rendering.',
+  unavailable: 'Enhanced 2K textures are not installed or verified. Original terrestrial materials are used; High falls back to Standard.'
 });
 
 /** One honest status line for View Settings. */
 export function textureQualityNote(effective: TextureQuality, highAvailable: boolean, detailLibrary: boolean): string {
   if (effective === 'low') return 'Lightweight SVG appearance for every body; advanced surface and stellar effects are not generated.';
   if (!highAvailable) return TEXTURE_QUALITY_TEXT.unavailable;
-  if (effective === 'standard') return 'Terrestrial worlds use the original materials.';
+  if (effective === 'standard') return 'Enhanced terrestrial surfaces without crater/ejecta or atmosphere/cloud generation.';
   return 'Terrestrial worlds use the enhanced materials' + (detailLibrary ? '.' : '; detail tiles not installed, so Earth-like, water and ammonia worlds use procedural detail.');
 }

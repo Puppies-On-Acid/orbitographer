@@ -116,8 +116,39 @@ export function exaggeratedSpacingRadii(tree: BodyTree, mode: DistanceMode, metr
     }
   }
   const out = new Map<number, number>();
-  // REAL-size floor only at REAL distance (one physical scale, where real spheres never
-  // overlap); LOG distance + REAL size is an explicitly mixed scale, so no floor there.
-  for (const [id, r] of base) out.set(id, mode === 'linear' ? Math.max(real.get(id)!, r * scale.get(id)!) : r * scale.get(id)!);
+  // REAL-distance + EXAG has an additional, system-wide perspective problem:
+  // a close inner orbit can shrink its host STAR to a fraction of the EXAG
+  // curve, while an outer gas giant retains its full EXAG radius and appears
+  // much larger than that star. LOG has enough visual separation to avoid it.
+  //
+  // Co-scale the PLANETARY EXAG radii by the strongest measured stellar
+  // clearance reduction. This keeps the star/giant hierarchy recognisable
+  // without moving ANY orbital positions or altering REAL body sizes. The
+  // secondary star-relative cap handles very small stars even with no inner
+  // clearance. Keep the REAL radius as an absolute lower bound, including
+  // unusual systems with a planet physically larger than a small star.
+  const observedStars = mode === 'linear'
+    ? [...base.keys()].filter(id => {
+      const node = tree.nodes.get(id);
+      return node?.kind === 'Star' && radiusOf(node) !== null;
+    }) : [];
+  const stellarRatios = observedStars.map(id => {
+    const r = base.get(id)!;
+    return Math.min(1, Math.max(real.get(id)!, r * scale.get(id)!) / r);
+  });
+  const planetaryFactor = stellarRatios.length ? Math.min(...stellarRatios) : 1;
+  const minShownStar = observedStars.length
+    ? Math.min(...observedStars.map(id =>
+      Math.max(real.get(id)!, base.get(id)! * scale.get(id)!)))
+    : Infinity;
+  for (const [id, r] of base) {
+    const node = tree.nodes.get(id)!;
+    const local = r * scale.get(id)!;
+    const visual = mode === 'linear' && node.kind === 'Planet'
+      ? Math.min(local * planetaryFactor, 0.55 * minShownStar)
+      : local;
+    // REAL-size floor only at REAL distance; LOG + REAL is mixed-scale.
+    out.set(id, mode === 'linear' ? Math.max(real.get(id)!, visual) : visual);
+  }
   return out;
 }

@@ -35,6 +35,8 @@ const RULES = {
 };
 /** Narrow, documented exceptions: file -> extra packages. */
 const PACKAGE_EXCEPTIONS = {
+  // The catalog service owns the Activity bridge and native setup window close.
+  'services/catalog.ts': ['@tauri-apps/api/event', '@tauri-apps/api/window'],
   // Pauses rendering while the native window is minimised (window state only;
   // no commands). Kept in rendering because the render loop owns visibility.
   'rendering/renderVisibility.ts': ['@tauri-apps/api/core', '@tauri-apps/api/window']

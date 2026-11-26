@@ -17,17 +17,17 @@ import type { LowQualityAppearance } from '../domain/lowQualityAppearance.ts';
 import type { MaterialSource } from '../domain/textureQuality.ts';
 
 /**
- * A view-only switch (Texture Quality, `textureQuality.ts`): `minimal` = Low
- * (lightweight SVG for every body), `original` = Standard (the default),
- * `m3-preview` = High.
+ * Texture Quality material sources: `minimal` = Low (lightweight SVG),
+ * `original` = missing-enhanced-asset fallback, `m3-standard` = Standard
+ * (High base art without crater/cloud work), `m3-preview` = High.
  */
 export type SurfaceViewMode = MaterialSource;
 
 /** v0.5.6 render features that change a recipe (see `renderFeatures.ts`). */
 export interface SurfaceRecipeOptions {
-  /** High: include Stage 4 impact craters (default true). */
+  /** High only: include Stage 4 impact craters (default true). */
   readonly craters?: boolean;
-  /** High: include cloud decks in composed terrestrial recipes (default true). */
+  /** High only: include cloud decks in composed terrestrial recipes (default true). */
   readonly clouds?: boolean;
 }
 
@@ -74,11 +74,13 @@ export function surfaceRecipe(
     atmosphere: null as AtmosphereAssessment | null,
     low: null as LowQualityAppearance | null
   };
-  if (mode !== 'm3-preview') return common;
-  // M3 Priority 4: every terrestrial class shares one material library.
+  if (mode !== 'm3-preview' && mode !== 'm3-standard') return common;
+  // M3 Priority 4: both enhanced quality tiers use the SAME material library,
+  // deterministic art and colour selection; Standard only omits costly effects.
   // Earth-like/Water/Ammonia compose their surface; the five earlier classes
   // keep their approved composite (+ recorded-condition overlays, if any).
-  const terrestrial = terrestrialRecipe(body, systemAddress, terrestrialLibrary, options);
+  const effectiveOptions = mode === 'm3-standard' ? { craters: false, clouds: false } : options;
+  const terrestrial = terrestrialRecipe(body, systemAddress, terrestrialLibrary, effectiveOptions);
   // M3 Priority 5: atmospheric optics from recorded conditions for every
   // terrestrial class (2K art mode only; BASE mode keeps its original look).
   const atmosphere = terrestrial ? assessAtmosphere(body.scan) : null;

@@ -5,7 +5,7 @@
 export function isManualPanDrag(
   startButton: number, pressedButtons: number, deltaX: number, deltaY: number
 ): boolean {
-  return startButton === 2 && (pressedButtons & 2) !== 0 &&
+  return startButton === 2 && isRightPanHeld(pressedButtons) &&
     Math.hypot(deltaX, deltaY) > 5;
 }
 
@@ -48,7 +48,7 @@ export const LABEL_CLICK_TOLERANCE_PX = 6;
  * drag (rotation starting over a label is allowed). The body is the label
  * pressed at pointer-down, so a moving or re-laid-out label cannot change
  * the identity between press and release. This deliberately does not use
- * the DOM `click` event: OrbitControls captures the pointer on the shared
+ * the DOM `click` event: the controller captures the pointer on the shared
  * host, which retargets the click away from the label button. It also has
  * no memory of earlier gestures (the pre-M5B defect: a stale "dragged" flag
  * from the previous canvas drag swallowed every later label click).
@@ -63,9 +63,7 @@ export function labelActivation(
 }
 
 /**
- * A right-button camera gesture needs a redraw while paused, including after
- * the follow-release pointer bookmark has been cleared. PointerEvent.buttons
- * is a bitmask; button 2 is represented by bit 2 (value 2).
+ * PointerEvent.buttons is a bitmask; button 2 is represented by bit 2 (value 2).
  */
 export function isRightPanHeld(pressedButtons: number): boolean {
   return (pressedButtons & 2) !== 0;

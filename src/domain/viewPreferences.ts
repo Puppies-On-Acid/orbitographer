@@ -6,6 +6,7 @@ import { DEFAULT_RENDER_FEATURES } from './renderFeatures.ts';
 import type { SkyMode, SkyQuality } from './galacticSky.ts';
 import type { NebulaVisibility } from './planetaryNebulaInterior.ts';
 import type { NebulaPreviewMode } from './nebulaVolumes.ts';
+import type { CameraRotationMode } from './orbitNavigation.ts';
 
 /**
  * v0.5.6 persistent View Settings: every View Settings choice, saved between
@@ -28,7 +29,9 @@ export interface ViewPreferences {
   readonly distanceMode: DistanceMode;
   readonly bodySizeMode: BodySizeMode;
   readonly showOrbitLines: boolean;
+  readonly recordedDataOnly: boolean;
   readonly showBodyLabels: boolean;
+  readonly cameraRotation: CameraRotationMode;
   /** Requested quality (High may still fall back to Standard without verified assets). */
   readonly textureQuality: TextureQuality;
   readonly planetDisplayMode: 'exploration' | 'physical';
@@ -46,7 +49,7 @@ export interface ViewPreferences {
 
 /** The application defaults (identical to every store's own default). */
 export const DEFAULT_VIEW_PREFERENCES: ViewPreferences = Object.freeze({
-  distanceMode: 'logarithmic', bodySizeMode: 'exaggerated', showOrbitLines: true, showBodyLabels: false,
+  distanceMode: 'logarithmic', bodySizeMode: 'exaggerated', showOrbitLines: true, showBodyLabels: false, recordedDataOnly: false, cameraRotation: 'unrestricted',
   textureQuality: DEFAULT_TEXTURE_QUALITY, planetDisplayMode: 'exploration',
   brownDwarfEnhanced: false, youngStarEnvironment: false, evolvedStarEnvironment: false, compactStarEffects: false, stellarInteractions: false,
   skyMode: 'galactic', skyQuality: 'enhanced', nebulaVisibility: 'natural', nebulaPreviews: 'illustrative',
@@ -54,6 +57,7 @@ export const DEFAULT_VIEW_PREFERENCES: ViewPreferences = Object.freeze({
 });
 
 const ENUMS: { readonly [K in keyof ViewPreferences]?: readonly string[] } = {
+  cameraRotation: ['unrestricted', 'restricted'],
   distanceMode: ['logarithmic', 'linear'], bodySizeMode: ['exaggerated', 'real'], textureQuality: TEXTURE_QUALITIES,
   planetDisplayMode: ['exploration', 'physical'], skyMode: ['galactic', 'classic', 'off'], skyQuality: ['basic', 'enhanced'],
   nebulaVisibility: ['natural', 'enhanced'], nebulaPreviews: ['illustrative', 'established']

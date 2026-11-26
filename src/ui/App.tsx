@@ -1,4 +1,10 @@
 import { ViewSettings } from './ViewSettings.tsx';
+import { HighlightsRecordsPanel } from './HighlightsRecordsPanel.tsx';
+import { BackgroundActivity } from './BackgroundActivity.tsx';
+import { DataConnectionDialog } from './DataConnection.tsx';
+import type { DataConnection } from '../domain/types.ts';
+import { describeRecordMetric, formatRecordValue } from '../domain/galacticRecords.ts';
+import type { BodyRecordBadge } from '../domain/galacticRecords.ts';
 import { InteractionPanel } from './InteractionPanel.tsx';
 import { APP_VERSION } from '../appVersion.ts';
 import { BODY_LIST_FILTERS, listedBodies, systemBodyCounts } from '../domain/bodyList.ts';
@@ -12,6 +18,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DEMO_SYSTEM } from '../domain/demo.ts';
 import { demoByAddress } from '../domain/demoGallery.ts';
 import { buildHierarchy, systemAnchorId } from '../domain/hierarchy.ts';
+import { buildSchematicLayout, schematicProvenance } from '../domain/schematicOrbits.ts';
 import { isUnresolved, orbitResolution, orbitResolutionText } from '../domain/orbitResolution.ts';
 import { galacticContextFor } from '../domain/galacticCoordinates.ts';
 import { describeSky } from '../domain/galacticSky.ts';
@@ -44,14 +51,15 @@ import { BodyPreview3D } from '../rendering/BodyPreview3D.tsx';
 import { BodyModelDetails } from './BodyModelDetails.tsx';
 import { surfaceModeForQuality, type TextureQuality } from '../domain/textureQuality.ts';
 import { initialViewPreferences, useViewPreferencePersistence } from './viewPreferenceStorage.ts';
+import type { CameraRotationMode } from '../domain/orbitNavigation.ts';
 import { probeTerrestrialLibrary } from '../rendering/terrestrialView.ts';
 import {
   hasCompleteM3PreviewManifest, M3_PREVIEW_ROOT
 } from '../domain/m3Preview.ts';
 import { SystemPicker } from './SystemPicker.tsx';
 import {
-  getCurrentSystemAddress, getJournalDirectory, getSystem,
-  isDesktop, refreshCatalog, setJournalDirectory
+  getCurrentSystemAddress, getSystem, getSystemRecordBadges,
+  isDesktop, refreshCatalog
 } from '../services/catalog.ts';
 
 const TARGET_DEMO_BODY = 4;
@@ -77,7 +85,16 @@ function Detail({ name, value, note }: { name: string; value: string; note?: str
 }
 const NO_SKY_LAYERS: readonly SkyBakeLayer[] = Object.freeze([]);
 
-export function App() {
+/** UTC calendar day from journal provenance; no local-zone date rollover. */
+function journalDateLabel(timestamp?: string | null): string {
+  if (!timestamp || !/^\d{4}-\d{2}-\d{2}T/.test(timestamp)) return 'Unavailable';
+  const date = new Date(timestamp.slice(0, 10) + 'T00:00:00Z');
+  return Number.isFinite(date.getTime())
+    ? new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(date)
+    : 'Unavailable';
+}
+
+export function App({ initialConnection }: { initialConnection: DataConnection | null }) {
   const desktop = isDesktop();
   const [system, setSystem] = useState<SystemSnapshot>(DEMO_SYSTEM);
   const [totalSystemCount, setTotalSystemCount] = useState<number | null>(null);
@@ -87,12 +104,16 @@ export function App() {
   // Sidebar single-click inspects; double-click / F / preview click focuses.
   const [cameraRequest, setCameraRequest] = useState(INITIAL_CAMERA_REQUEST);
   const [filter, setFilter] = useState<BodyListFilter>('all');
+  const [recordsOpen, setRecordsOpen] = useState(false);
+  const [recordBadges, setRecordBadges] = useState<BodyRecordBadge[]>([]);
+  const closeRecords = useCallback(() => setRecordsOpen(false), []);
   const [warp, setWarp] = useState(1);
   const [simTime, setSimTime] = useState(Date.now());
   const [environmentFits, setEnvironmentFits] = useState<Record<number, EnvironmentFit>>({});
   const [resetTimeToken, setResetTimeToken] = useState(0);
   // M5 Package E (ORR-086): camera-only whole-system overview requests.
   const [fitSystemToken, setFitSystemToken] = useState(0);
+  const [resetOrientationToken, setResetOrientationToken] = useState(0);
   const [seekRequest, setSeekRequest] = useState<{ utcMs: number; revision: number } | null>(null);
   const [dateOpen, setDateOpen] = useState(false);
   const [dateDraft, setDateDraft] = useState('');
@@ -119,17 +140,20 @@ export function App() {
   const [bodySizeMode, setBodySizeMode] = useState<BodySizeMode>(() => initialViewPreferences().bodySizeMode);
   const [showOrbitLines, setShowOrbitLines] = useState(() => initialViewPreferences().showOrbitLines);
   const [showBodyLabels, setShowBodyLabels] = useState(() => initialViewPreferences().showBodyLabels);
+  const [recordedDataOnly, setRecordedDataOnly] = useState(() => initialViewPreferences().recordedDataOnly);
+  const [cameraRotation, setCameraRotation] = useState<CameraRotationMode>(() => initialViewPreferences().cameraRotation);
   // M5 Package B (ORR-080), extended to three tiers: Texture Quality Low/Standard/High selects
   // the material SOURCE (textureQuality.ts); Standard is the default and High
   // falls back to Standard without verified assets.
   const [textureQuality, setTextureQuality] = useState<TextureQuality>(() => initialViewPreferences().textureQuality);
-  useViewPreferencePersistence({ distanceMode, bodySizeMode, showOrbitLines, showBodyLabels, textureQuality });
+  useViewPreferencePersistence({ distanceMode, bodySizeMode, showOrbitLines, showBodyLabels, textureQuality, cameraRotation, recordedDataOnly });
   const [m3PreviewAvailable, setM3PreviewAvailable] = useState(false);
   const surfaceMode = surfaceModeForQuality(textureQuality, m3PreviewAvailable);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [journalDirectory, setDirectory] = useState('');
+  const [connection, setConnection] = useState(initialConnection);
+  const connectionBusy = useRef(false);
   const [loading, setLoading] = useState(false);
   const [locatingCurrent, setLocatingCurrent] = useState(false);
   const activeRef = useRef(activeAddress);
@@ -181,7 +205,33 @@ export function App() {
     return () => { cancelled = true; };
   }, []);
 
+  // Only fetch indexed top-five rows when the displayed system or catalog
+  // revision changes; don't scan the galactic catalog during rendering.
+  useEffect(() => {
+    if (!desktop || demoByAddress(system.address)) {
+      setRecordBadges([]);
+      return;
+    }
+    let cancelled = false;
+    setRecordBadges([]);
+    void getSystemRecordBadges(system.address)
+      .then(rows => { if (!cancelled) setRecordBadges(rows); })
+      .catch(() => { if (!cancelled) setRecordBadges([]); });
+    return () => { cancelled = true; };
+  }, [desktop, system.address, catalogRevision]);
+  const badgesByBody = useMemo(() => {
+    const groups = new Map<number, BodyRecordBadge[]>();
+    for (const badge of recordBadges) {
+      const current = groups.get(badge.bodyId) ?? [];
+      current.push(badge);
+      groups.set(badge.bodyId,current);
+    }
+    return groups;
+  }, [recordBadges]);
+
   const tree = useMemo(() => buildHierarchy(system), [system]);
+  const schematicLayout = useMemo(() => buildSchematicLayout(tree), [tree]);
+  const visibleSchematic = recordedDataOnly ? undefined : schematicLayout;
   // Why each body is (not) positioned: its own orbit vs an ancestor's (never alters positions).
   const resolutions = useMemo(() => {
     const anchor = systemAnchorId(tree);
@@ -384,9 +434,9 @@ export function App() {
   const selectBody = (id: number) => {
     setSelectedId(id);
     setCameraRequest(previous => nextCameraRequest(previous, 'focus'));
-    // The camera cannot fly to a body without a resolvable position: say why.
+    // The camera can fly to either a recorded or an explicitly illustrated position.
     const resolution = resolutions.get(id) ?? null;
-    if (isUnresolved(resolution)) setNotice(orbitResolutionText(resolution, name => shortName(name, system.name)));
+    if (!visibleSchematic?.entries.has(id) && isUnresolved(resolution)) setNotice(orbitResolutionText(resolution, name => shortName(name, system.name)));
   };
   /** Select for the inspector only: the camera stays exactly where it is. */
   const inspectBody = (id: number) => {
@@ -450,19 +500,19 @@ export function App() {
   // A manual refresh, the six-second timer, and the Current System button
   // must share the same import rather than racing the SQLite cursor updates.
   const refresh = useCallback((): Promise<boolean> => {
-    if (!desktop) return Promise.resolve(false);
+    if (!desktop || connectionBusy.current) return Promise.resolve(false);
     if (refreshInFlightRef.current) return refreshInFlightRef.current;
     const task = (async (): Promise<boolean> => {
       setLoading(true);
       try {
         const report = await refreshCatalog();
-        const current = await getCurrentSystemAddress();
         if (report) setTotalSystemCount(report.systemCount);
         if (report && report.processedEvents > 0) {
           setCatalogRevision(revision => revision + 1);
           setNotice(report.processedEvents.toLocaleString() + ' new journal events · ' +
             report.systemCount.toLocaleString() + ' systems indexed');
         }
+        const current = await getCurrentSystemAddress();
         let target = activeRef.current;
         const previousAddress = target;
         let automaticallySwitched = false;
@@ -536,11 +586,42 @@ export function App() {
   useEffect(() => {
     if (!desktop) return;
     void refresh();
-    void getJournalDirectory().then(setDirectory).catch(() => undefined);
     const interval = window.setInterval(() => void refresh(), 6000);
     return () => window.clearInterval(interval);
   }, [desktop, refresh]);
 
+  // Record-list clicks intentionally differ from sidebar single-click:
+  // inspect AND fly; cross-system entries load their own exact address first.
+  const navigateToRecord = async (address: string, id: number | null) => {
+    if (!(await switchSystem(address))) return;
+    if (id === null) {
+      // System-level records have no host body. Show the whole-system
+      // overview instead of pretending to know a body's orbital position.
+      setRecordsOpen(false);
+      setFitSystemToken(token => token + 1);
+      return;
+    }
+    const destination = address === system.address ? system : await getSystem(address);
+    if (activeRef.current !== address) return;
+    const body = destination.bodies.find(item => item.id === id);
+    setRecordsOpen(false);
+    if (!body) {
+      setNotice('The moon host was not itself scanned in the available journals. Its system is open, but its position cannot be located.');
+      return;
+    }
+    const destinationTree = buildHierarchy(destination);
+    const resolution = orbitResolution(destinationTree, id, systemAnchorId(destinationTree));
+    setSelectedId(id);
+    if (isUnresolved(resolution) && (recordedDataOnly || !buildSchematicLayout(destinationTree)?.entries.has(id))) {
+      setCameraRequest(previous => nextCameraRequest(previous, 'inspect'));
+      setNotice(orbitResolutionText(resolution, name => shortName(name, destination.name)) ??
+        'This body has no resolved position in the available journal.');
+    } else {
+      setCameraRequest(previous => nextCameraRequest(previous, 'focus'));
+    }
+  };
+
+  const selectedSchematic = selected ? schematicLayout?.entries.get(selected.id) : undefined;
   const nodes = listedBodies(tree, filter);
   const counts = systemBodyCounts(tree);
   const simDate = formatEliteUtc(simTime);
@@ -556,14 +637,11 @@ export function App() {
     setDateOpen(false);
   }
 
-  async function saveDirectory() {
-    try {
-      await setJournalDirectory(journalDirectory);
-      setSettingsOpen(false);
-      await refresh();
-    } catch (cause) {
-      setError(String(cause));
-    }
+  function connectionSaved(next: DataConnection) {
+    setConnection(next);
+    setSettingsOpen(false);
+    if (refreshInFlightRef.current) void refreshInFlightRef.current.then(() => refresh());
+    else void refresh();
   }
 
   return <div className="shell">
@@ -593,11 +671,12 @@ export function App() {
           <button className="journal-toast-dismiss" type="button" onClick={dismissStatus}
             aria-label="Dismiss notification" title="Dismiss">×</button>
         </div>}
+        <BackgroundActivity desktop={desktop}/>
         <span className={'connection-pill ' + (desktop ? 'live' : '')}>
           <span className="signal-dot"></span>{desktop ? 'LOCAL JOURNALS' : 'BROWSER DEMO'}
         </span>
         <button className="icon-button" type="button" onClick={() => setSettingsOpen(true)}
-          title="Journal settings" aria-label="Journal settings">⚙</button>
+          title="Journal & Database Connection" aria-label="Journal & Database Connection">⚙</button>
       </div>
     </header>
 
@@ -629,12 +708,34 @@ export function App() {
           </div>
           <div className="system-card-name">{system.name}</div>
           <div className="system-card-address">ID {system.address}</div>
+          <div className="system-card-history" aria-label="Journal exploration history">
+            <div title="Earliest valid body Scan event in your available local journals, in UTC. Not necessarily your first visit or the first discovery in Elite Dangerous.">
+              <span>First recorded scan</span>
+              <time dateTime={system.firstScanAt ?? undefined}>{journalDateLabel(system.firstScanAt)}</time>
+            </div>
+            <div title="Latest valid Location or FSDJump event in your available local journals, in UTC. Scan and signal observations do not count as visits.">
+              <span>Last visited</span>
+              <time dateTime={system.lastVisitedAt ?? undefined}>{journalDateLabel(system.lastVisitedAt)}</time>
+            </div>
+          </div>
           <div className="system-stat-grid">
             <div><strong>{counts.stars}</strong><span>STARS</span></div>
             <div><strong>{counts.planets}</strong><span>PLANETS</span></div>
             <div><strong>{counts.moons}</strong><span>MOONS</span></div>
           </div>
         </div>
+        <button type="button" className="records-opener"
+          onClick={() => setRecordsOpen(open => !open)}
+          aria-expanded={recordsOpen} aria-controls="highlights-records-panel"
+          title="Explore current-system highlights and your personal Galactic Records">
+          <span aria-hidden="true">✧</span> Highlights &amp; Records <span aria-hidden="true">↗</span>
+        </button>
+        {schematicLayout && <div className="schematic-note" data-schematic-view={recordedDataOnly ? 'recorded' : 'illustrated'}>
+          <strong>{recordedDataOnly ? 'Recorded Data Only' : 'Schematic orbits'}</strong>
+          <span>{recordedDataOnly
+            ? 'Incomplete positions are hidden. All journal details remain available.'
+            : 'Dashed paths and diamond markers show approximate geometry. Lighting, eclipses and forecasts use recorded geometry.'}</span>
+        </div>}
         {/* M5 Package B (ORR-079): no visible list heading above the filters; the
             filter group and the list keep their accessible names. */}
         <div className="filter-row" role="group" aria-label="Body category filter">
@@ -649,6 +750,8 @@ export function App() {
             const classification = bodyClassLabel(node, tree.nodes);
             const appearance = classifyAppearance(node);
             const shortLabel = shortName(node.name, system.name);
+            const rowBadges = badgesByBody.get(node.id) ?? [];
+            const bestBadge = rowBadges[0] ?? null;
             // Single click inspects immediately (no double-click delay); the
             // camera only moves on double-click, F, or the Focus button.
             return <div key={node.id} role="listitem" data-body-id={node.id}
@@ -671,7 +774,17 @@ export function App() {
                 <span>{shortLabel}</span>
                 <small title={classification}>{classification}</small>
               </span>
+              {bestBadge && <span className="body-record-rank"
+                title={rowBadges.map(b=>'#'+b.rank+
+                  (b.tied?' tied':'')+' '+(describeRecordMetric(b.metric)?.title??b.metric))
+                  .join(' · ')+' · Personal local journal records'}>
+                #{bestBadge.rank}{bestBadge.tied?'=':''}
+                {rowBadges.length>1 && <small>+{rowBadges.length-1}</small>}
+              </span>}
               {(() => {
+                const entry = visibleSchematic?.entries.get(node.id);
+                if (entry) return <span className="unknown-mark schematic-mark" data-orbit-resolution="schematic"
+                  title={schematicProvenance(entry)} aria-label="Schematic position">◇</span>;
                 const resolution = resolutions.get(node.id) ?? null;
                 if (!isUnresolved(resolution)) return null;
                 const text = orbitResolutionText(resolution, name => shortName(name, system.name)) ?? undefined;
@@ -689,6 +802,14 @@ export function App() {
           {nodes.length === 0 && <div className="empty-list">No matching bodies</div>}
         </div>
       </aside>
+      {/* Keep the panel mounted while closed so category/filter/last selection
+          survive cross-system fly-to and the next open (session-only state). */}
+      <div id="highlights-records-panel">
+        <HighlightsRecordsPanel open={recordsOpen} desktop={desktop} system={system}
+          catalogRevision={catalogRevision} onClose={closeRecords}
+          onNavigate={(address,id) => { void navigateToRecord(address,id).catch(cause =>
+            reportError('Could not navigate to record: ' + String(cause))); }}/>
+      </div>
 
       <main className="visualizer">
         {/* No system-name heading here: the active system is already shown in
@@ -703,6 +824,11 @@ export function App() {
               <span className="fit-system-glyph" aria-hidden="true">⤢</span>
               <span>FIT SYSTEM</span>
             </button>
+            <button type="button" className="scene-mode reset-orientation-button"
+              title="Restore the upright overview angle while keeping the current target and zoom"
+              onClick={() => setResetOrientationToken(token => token + 1)}>
+              Reset Orientation
+            </button>
             {/* M5 Package B: Nebulae sits immediately left of View Settings. */}
             <NebulaPanel open={nebulaPanel} onOpenChange={setNebulaPanel} state={nebulaState}
               systemName={system.name} galacticSky={skyView.mode === 'galactic'}
@@ -711,6 +837,8 @@ export function App() {
               bodySizeMode={bodySizeMode} onBodySizeMode={setBodySizeMode}
               showOrbitLines={showOrbitLines} onShowOrbitLines={setShowOrbitLines}
               showBodyLabels={showBodyLabels} onShowBodyLabels={setShowBodyLabels}
+              cameraRotation={cameraRotation} onCameraRotation={setCameraRotation}
+              recordedDataOnly={recordedDataOnly} onRecordedDataOnly={setRecordedDataOnly}
               textureQuality={textureQuality} onTextureQuality={setTextureQuality}
               highQualityAvailable={m3PreviewAvailable}
               skyLegend={skyDisclosure.legend} skyNote={skyDisclosure.note}
@@ -718,12 +846,13 @@ export function App() {
               interactionsShown={stellarInteractions && surfaceMode !== 'minimal' && interactionScreen.illustrated.length > 0} />
           </div>
         </div>
-        <OrreryScene tree={tree} selectedId={selectedId} warp={warp}
+        <OrreryScene tree={tree} schematicLayout={visibleSchematic} selectedId={selectedId} warp={warp}
           distanceMode={distanceMode} bodySizeMode={bodySizeMode}
           showOrbitLines={showOrbitLines} showBodyLabels={showBodyLabels}
           surfaceMode={surfaceMode} precisionPair={monitoredPair}
           focusToken={cameraRequest.revision} cameraIntent={cameraRequest.intent}
           resetTimeToken={resetTimeToken} fitSystemToken={fitSystemToken} seekRequest={seekRequest}
+          cameraRotation={cameraRotation} resetOrientationToken={resetOrientationToken}
           onSelect={selectBody} onTime={setSimTime} onEnvironmentFit={setEnvironmentFits}
           galacticContext={galacticContext} skyLayers={skyLayers} skyLayersFor={system.address}/>
         {/* M5 Package B (ORR-071/078): no persistent viewport status/legend
@@ -783,10 +912,32 @@ export function App() {
             </div>
           </div>
           <div className="inspector-scroll">
+            {(badgesByBody.get(selected.id)?.length ?? 0)>0 && <details className="inspector-group body-record-details">
+              <summary>MY GALACTIC RECORDS
+                <span className="inspector-count">{badgesByBody.get(selected.id)?.length} TOP-FIVE RANKINGS</span>
+              </summary>
+              <p className="records-caption">Personal records based only on locally scanned journal data.
+                Rankings combine planets and moons by default; stellar records are separate.
+                Values marked Derived are calculated from recorded measurements.</p>
+              <div className="inspector-record-list">
+                {badgesByBody.get(selected.id)?.map(badge=>
+                  <div className="inspector-record-item" key={badge.metric}>
+                    <span className="inspector-record-rank">#{badge.rank}{badge.tied?'=':''}</span>
+                    <span className="inspector-record-name">
+                      {describeRecordMetric(badge.metric)?.title??badge.metric}
+                      {describeRecordMetric(badge.metric)?.derived?' · Derived':''}
+                    </span>
+                    <span className="inspector-record-value">
+                      {formatRecordValue(badge.metric,badge.value)}
+                    </span>
+                  </div>)}
+              </div>
+            </details>}
             <div className="quality-bar">
               {(() => {
                 const resolution = resolutions.get(selected.id) ?? null;
                 const label = (name: string) => shortName(name, system.name);
+                if (selectedSchematic && !recordedDataOnly) return <span data-orbit-resolution="schematic">◇ SCHEMATIC POSITION</span>;
                 if (resolution?.kind === 'inherited') return <>
                   <span className="quality-dot unknown"></span>
                   <span title={orbitResolutionText(resolution, label) ?? undefined} data-orbit-resolution="inherited">
@@ -801,6 +952,9 @@ export function App() {
                    'POSITION UNKNOWN'}</>;
               })()}
             </div>
+            {selectedSchematic && <div className="data-note" data-schematic-provenance>
+              <span>◇</span><span>{schematicProvenance(selectedSchematic)}</span>
+            </div>}
             <BodyModelDetails body={selected} tree={tree} surfaceMode={surfaceMode} simTime={simTime}
               orreryEnvironmentFit={environmentFits[selected.id]}/>
             <details className="inspector-group encounter-panel">
@@ -1083,20 +1237,7 @@ export function App() {
       </div>
     </div>}
 
-    {settingsOpen && <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) setSettingsOpen(false); }}>
-      <div className="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
-        <div className="settings-header"><h2 id="settingsTitle">Journal connection</h2><button className="icon-button" onClick={() => setSettingsOpen(false)}>×</button></div>
-        <p>Orbitographer reads the game's local journal folder directly.</p>
-        <label htmlFor="directory">Elite Dangerous journal folder</label>
-        <input id="directory" value={journalDirectory} onChange={e => setDirectory(e.target.value)}
-          placeholder="C:\Users\...\Saved Games\Frontier Developments\Elite Dangerous"/>
-        <p className="settings-hint">On Windows, the default path is under your user profile's Saved Games folder.</p>
-        <div className="settings-footer">
-          <button className="cancel-button" onClick={() => setSettingsOpen(false)}>Cancel</button>
-          <button className="fit-button" onClick={() => void saveDirectory()} disabled={!desktop}>Save & import journals</button>
-        </div>
-        {!desktop && <p className="settings-hint">Folder configuration requires the native Tauri application. Browser mode uses synthetic demo data.</p>}
-      </div>
-    </div>}
+    {settingsOpen && <DataConnectionDialog connection={connection} onSaved={connectionSaved}
+      onClose={() => setSettingsOpen(false)} onBusyChange={busy => { connectionBusy.current = busy; }} />}
   </div>;
 }
