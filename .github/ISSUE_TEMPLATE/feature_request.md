@@ -1,6 +1,6 @@
 ---
 name: Feature proposal
-about: Suggest an enhancement to the public Orbitographer beta
+about: Suggest an Orbitographer feature
 title: "[Feature] "
 labels: []
 assignees: []
@@ -12,15 +12,15 @@ What should Orbitographer help explorers do that it cannot do today?
 
 ### Proposed behavior
 
-Describe the expected user interaction or science model.
+Describe how you would like the feature to work.
 
-### Scientific and data provenance
+### Data and scientific accuracy
 
-Which quantities are journal-recorded, computed from measured fields or illustrative? If data is missing, what should be shown instead?
+If your idea uses game data, note what the journals record, what needs to be calculated, and what would only be illustrative. What should happen when data is missing?
 
 ### Alternatives and tradeoffs
 
-Include performance, accessibility, Windows compatibility, privacy and asset-licensing considerations where relevant.
+Mention any performance, accessibility, Windows, privacy or asset-licensing tradeoffs you foresee.
 
 ### Acceptance criteria
 

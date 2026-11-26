@@ -1,6 +1,6 @@
 # Orbitographer engineering decisions
 
-Public contributor-facing decisions will be curated from the current implementation, not copied wholesale from historical private development records. The public repository tracks architectural reasons and scientific invariants that contributors should preserve.
+These decisions explain the scientific and engineering rules that shape Orbitographer. Contributors should preserve these principles when changing the application.
 
 ## Accepted design boundaries
 
@@ -14,6 +14,6 @@ Public contributor-facing decisions will be curated from the current implementat
 - **Windows-first:** Tauri 2/Rust/React/TypeScript/Three.js, local SQLite and native Windows testing before release.
 - **Resource bounds:** persistent renderers, bounded background work and a 30 fps public-beta cap.
 
-Detailed public ADRs will be added after their current code behavior, rationale, links and licensing/provenance text have been reviewed. This page intentionally does not assert that an old private review checkpoint is a current public test result.
+Detailed architecture decision records (ADRs) will be added as decisions are documented and reviewed. This overview describes design principles; it does not replace implementation or test evidence.
 
 See [architecture](../architecture/system-architecture.md), [requirements](../product/requirements.md) and [performance standard](../development/PERFORMANCE_STANDARD.md).

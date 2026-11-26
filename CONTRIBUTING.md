@@ -1,47 +1,53 @@
 # Contributing to Orbitographer
 
-Thank you for your interest in a scientifically grounded *Elite Dangerous* exploration orrery.
+Thanks for helping make Orbitographer more useful for *Elite Dangerous* explorers. Bug reports, feature suggestions, documentation fixes and code contributions are welcome.
 
-> **Not accepting external code yet.** Original Orbitographer application code uses GNU GPLv3 only (`GPL-3.0-only`), with third-party resources under their own terms. This repository remains private during public-beta preparation; the workflow below applies when maintainers explicitly open it for contributions.
+## Start with an issue
 
-## How to contribute
+Search existing issues and pull requests first. For large changes, open an issue describing the problem and your proposed approach before you write a lot of code. Small fixes can go straight to a pull request.
 
-1. Search existing issues and pull requests before starting work; open an issue to discuss substantial changes.
-2. Fork the **public** Orbitographer repository, create a focused branch in your fork and make a small, reviewable change.
-3. Open a pull request against this repository's `main` with the template completed, including the tests you ran locally.
-4. Keep the branch up to date with public `main`, respond to reviews, and let a maintainer merge it after approval.
+To contribute code:
 
-Do not attempt to access or build against private maintainer repositories. Community contributions should require only the published source, openly redistributable dependencies, and documented build inputs.
+1. Fork this repository and create a branch for one focused change.
+2. Make your change and add or update tests and documentation where useful.
+3. Run the relevant checks on Windows and record what passed, failed or was not run.
+4. Open a pull request against `main` using the [pull request template](.github/PULL_REQUEST_TEMPLATE.md).
+5. Respond to review comments. A maintainer will merge approved changes.
 
-## Engineering rules
+Everything needed to build a contribution should come from this repository and documented public dependencies. Do not use or request access to private maintainer files or repositories.
 
-- **Windows first:** Verify on Windows 10/11; do not claim macOS or Linux support without approval and real tests.
-- **Science and provenance:** Keep measured journal facts separate from calculated ephemerides and illustrative planetary or stellar appearance. Missing data is not measured data.
-- **Exact identifiers:** Carry Elite Dangerous 64-bit IDs as exact decimal strings, not potentially imprecise JavaScript numbers.
-- **Orbital correctness:** Respect units, barycentres, hierarchy, time, relative orbit geometry and the distinction between display scaling and physical calculations.
-- **Performance:** Preserve bounded work and responsiveness while Elite Dangerous is running. Report relevant Windows GPU/CPU measurements for rendering changes.
-- **No redistributed private material:** Do not submit personal journals, account information, passwords, original Quixel/Fab source scans, raw texture archives, original EDAstro CSV, private research screenshots or copied unlicensed artwork. The 59 owner-approved processed Fab application resources and full derived EDAstro runtime JSON are intentionally included in the reviewed public application source under their own terms; contributors must not add unapproved assets or repackage the processed textures as a standalone stock library.
-- **No live game manipulation:** Read documented journal data; do not scan or modify game memory or game files.
-- **Maintainability:** Document nonobvious formulas and units; add focused regression tests with changes.
+## Engineering guidelines
 
-## Local checks
+- **Windows first.** Test on Windows 10/11. Do not claim macOS or Linux support without testing it.
+- **Use journal evidence carefully.** Keep recorded data, derived calculations and illustrative visuals distinct. Unknown or missing data must stay identifiable as such.
+- **Preserve exact IDs.** Represent 64-bit Elite Dangerous identifiers as decimal strings across the Rust/JavaScript boundary.
+- **Keep orbital math physical.** Respect units, orbital hierarchies, barycentres and simulation time. Display scaling must not alter scientific calculations.
+- **Mind performance.** Keep background tasks bounded and the interface responsive while Elite Dangerous runs. Include relevant measurements for costly rendering changes.
+- **Respect privacy.** Never commit player journals, account details, database files, access tokens or sensitive local paths. Use synthetic fixtures or sanitized screenshots and logs.
+- **Respect asset rights.** The included 59 processed Fab/Quixel application textures and 5,875-record derived EDAstro catalogue are approved project resources under their respective terms. Do not add original Quixel scans, source archives, the original EDAstro CSV, copied game artwork or unapproved third-party resources. Do not repackage the processed textures as a standalone stock library.
+- **Do not interact with the game process.** Journal files are read-only inputs. Do not inspect game memory or change game files.
+- **Keep changes maintainable.** Explain nonobvious formulas, their units and their assumptions, and add regression tests where appropriate.
 
-For the GPLv3 application-source checkout, follow the toolchain/setup requirements in the root [README](README.md) (Node.js 24.21.0, npm 11.19.0, Rust 1.98.1 with Windows MSVC, Visual Studio C++ Build Tools and WebView2), then run in a Windows PowerShell checkout:
+See the [architecture](docs/architecture/system-architecture.md), [requirements](docs/product/requirements.md) and [performance guidelines](docs/development/PERFORMANCE_STANDARD.md).
 
-```powershell
+## Build and test locally
+
+Use the Windows toolchain listed in the [README](README.md). In PowerShell:
+
+~~~powershell
 npm.cmd ci --no-audit --no-fund
 npm.cmd run check:all
 npm.cmd run audit:licenses
-```
+~~~
 
-`check:all` runs documentation/module checks, Node regression tests, TypeScript/Vite build and Rust formatting, strict Clippy and unit tests. `audit:licenses` inventories runtime dependencies and flags applicable source/notice obligations; it is not legal clearance. When relevant, perform a native Windows launch and asset/installer payload checks as well. Hosted CI is not configured. Report actual results and mark any check you did not run as **not run**.
+`check:all` includes documentation and module checks, Node tests, the TypeScript/Vite build, Rust formatting, strict Clippy and Rust tests. The licence audit examines runtime dependencies and notice requirements; it is not a legal certification. For changes to rendering, journal import or packaging, test the native Windows app too.
 
-## Licensing and authorship
+There is no hosted CI requirement. In your PR, say which commands you actually ran and include failures or untested areas; never report an unrun check as passed.
 
-Orbitographer-owned application code uses **GNU GPL version 3 only** (`GPL-3.0-only`). The complete GPLv3 text is in [LICENSE](LICENSE). Do not submit external code until that source PR is reviewed, the repository is opened for contributions, and the contributor terms are announced. Contributions must be the submitter's own work or legitimately reusable under compatible terms; disclose external references, third-party material and relevant licences in the PR. Separately licensed third-party textures, catalogues and trademarks are not relicensed by GPLv3.
+## Licensing and attribution
 
-A project-wide CLA, DCO, or sign-off rule has **not** been established. Do not assume one is required.
+Orbitographer's original application code is under **GNU GPLv3 only** (`GPL-3.0-only`); see [LICENSE](LICENSE). By contributing, you must have the right to submit your work under the applicable licence. Identify borrowed code, third-party data, references or artwork, and provide their sources and licence information.
 
-## Conduct and security
+The project does not require a contributor licence agreement (CLA), developer certificate of origin (DCO) or sign-off line. The included textures, external data and third-party trademarks keep their separate rights and terms; see [THIRD-PARTY.md](THIRD-PARTY.md).
 
-See [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) for collaboration expectations and [SECURITY.md](SECURITY.md) for reporting vulnerabilities. Avoid posting private journal paths, usernames or log files in public issues.
+Please also follow our [code of conduct](CODE_OF_CONDUCT.md) and [security policy](SECURITY.md).

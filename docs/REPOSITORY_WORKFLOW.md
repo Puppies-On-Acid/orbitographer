@@ -1,31 +1,25 @@
-# Public repository workflow
+# Repository workflow
 
-This repository is the eventual public source and contribution destination, **not** a mirror of private development history.
+Orbitographer's application source and community contributions live in this repository. Maintainers may also work in separate development environments, but this repository keeps an independent Git history.
 
-## Maintainer changes
+## Contributing changes
 
-A maintainer selects an approved change, applies it to a dedicated branch in a separate public checkout, removes any private-only dependencies or assets, and submits a normal pull request to this repository's `main`. That PR is reviewed and validated on Windows before merging.
+Fork the repository, create a focused branch and submit a pull request against `main`. Include the tests you ran and any relevant screenshots, limitations, licences and source references. Read [CONTRIBUTING.md](../CONTRIBUTING.md) before opening a PR.
 
-Synchronizing application code from a separate development environment must be a selective content transfer. Do not use `git push --mirror`, copy a private `.git` directory, merge unrelated private history or configure automatic publication of every development commit.
+Maintainers review each change for Windows behavior, scientific correctness, privacy and rights to redistributed materials. Use pull requests rather than direct pushes to `main`. Do not force-push or delete `main`. Hosted CI is not part of the current workflow; local test results must be recorded in PRs.
 
-Maintain a mapping of exported source snapshots and public PRs in **maintainer-private records**; do not publish private repository paths, raw history or internal discussion.
+## Maintainer development and synchronization
 
-## Community changes
+Maintainers bring approved changes into this repository on dedicated review branches. Changes are transferred as selected files or patches, **not** by merging unrelated private Git histories, mirroring branches or overwriting the public source.
 
-After opening the repository for contributions, external developers fork the public repo and open PRs against public `main`. Maintainers review them using the same Windows, scientific correctness, privacy and asset-licensing standards.
+Never publish private-only assets, credentials, journals, local paths or internal research as part of synchronization. The repository's [content and privacy rules](PUBLICATION_BOUNDARY.md) apply to maintainer and community PRs alike.
 
-Approved public contributions can be incorporated into separate maintainer development environments through a reviewed patch/import, rather than by merging unrelated Git histories. Track whether the changes are integrated in both code lines. Do not presume that merging a public PR updates any other repository.
+A community change merged here does not automatically update other development environments. Maintainers can import it through a reviewed patch while retaining authorship, attribution and GPLv3 obligations. Conflicts must be resolved intentionally rather than silently replacing a contributor's changes. See [synchronization](development/SYNCHRONIZATION.md).
 
-## Review gates
+## Reviews and releases
 
-Pull requests are preferred over direct pushes to public `main`. Before the public beta opens, enable branch protection or repository rules that block force pushes and deletion and require review, consistent with the owner's governance decisions.
+Check the diff, provenance and final merge tree. Run relevant automated checks and native Windows tests; state clearly which checks were not run. A merged PR is not a promise of a packaged release. The release process includes a separate installer, licence, source-availability and user-experience review.
 
-**Hosted CI and automatic releases are not configured or authorized.** Until explicitly approved, Windows builds, regression tests, artefact audit and owner visual acceptance are performed locally and results are recorded manually.
+For release notes, maintain the [changelog](../CHANGELOG.md) and the explorer-facing [What's New](../WHATS_NEW.md). Follow their Semantic Versioning rules and add dated, tagged entries only when releasing a build. Keep project branding and fork identification consistent with the [trademark notice](../TRADEMARK.md).
 
-## First source-import checkpoint (2026-11-24)
-
-The owner has selected **GNU GPLv3 only** (`GPL-3.0-only`) for original Orbitographer code. The complete license and third-party credits accompany the **425-file**, independently staged source in [draft PR #2](https://github.com/Puppies-On-Acid/orbitographer/pull/2); its parent is the public repository's original `main`, not a private development commit. Windows staging, complete regression/build checks and an unsigned GPL-aware Beta installer audit and controlled install/uninstall tests were completed for this source revision.
-
-[Foundation PR #1](https://github.com/Puppies-On-Acid/orbitographer/pull/1) established contributor policies before the independently reviewed [application-source PR #2](https://github.com/Puppies-On-Acid/orbitographer/pull/2). Their shared `.gitignore` was reconciled and the source README links to the contribution/security/publication documents. Verify the final combined source tree and test results before any future release. Each repository merge and visibility change requires separate owner authorization; opening or merging a PR is not release approval.
-
-**Still pending:** reviewed private-to-public synchronization mechanics, community-to-private patch flow, public repository protection/security settings, separate visibility authorization and signed/published release decisions. No hosted CI has been authorized.
+The code is licensed under [GNU GPLv3 only](../LICENSE). Third-party data and assets retain their own terms, described in [THIRD-PARTY.md](../THIRD-PARTY.md).

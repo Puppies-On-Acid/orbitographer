@@ -2,7 +2,7 @@
 
 Orbitographer is a local-first Windows desktop application. A **Tauri 2 / Rust** shell reads Elite Dangerous journal files into a local **SQLite** catalogue. A **React / TypeScript** interface displays the selected system through **Three.js** in WebView2. No server, online account or game-process memory access is required.
 
-This document describes the intended architecture of the curated application source. Feature-specific algorithms and uncertainty bounds are documented in the requirements and technical decisions.
+This document explains how the application source is organized. For details about scientific algorithms and uncertainty, see the requirements and technical decisions.
 
 ## Runtime data flow
 
@@ -71,9 +71,9 @@ The displayed system frame is rotated for presentation: Sol uses a researched J2
 
 The orrery and rotating inspector have persistent WebGL renderers. Scene and shader preparation is asynchronous where supported, with bounded texture-upload work and background-bake scheduling. Rendering is paced to a **30 fps** target for the first public beta and suspended or reduced when the window is hidden or unfocused.
 
-The material pipeline supports multiple texture quality levels and deterministic procedural appearances. The curated beta includes **30 derived planetary maps**, **29 processed detail tiles** and the **two application manifests**. Original Quixel/Megascans source files are not shipped or stored in the public repository.
+The material pipeline supports multiple texture quality levels and deterministic procedural appearances. The application includes **30 derived planetary maps**, **29 processed detail tiles** and the **two application manifests**. Original Quixel/Megascans source files are not shipped or stored in this repository.
 
-The galactic background is derived from journal `StarPos` plus the model's documented procedural sky. Catalogued nebulae are evaluated from the complete **5,875-entry EDAstro-derived runtime JSON** and composited into the sky. The original EDAstro CSV is not required by public application builds. Credit: **EDAstro, CMDR Orvidius and CMDR Marx**.
+The galactic background is derived from journal `StarPos` plus the model's documented procedural sky. Catalogued nebulae are evaluated from the complete **5,875-entry EDAstro-derived runtime JSON** and composited into the sky. The original EDAstro CSV is not required to build the application. Credit: **EDAstro, CMDR Orvidius and CMDR Marx**.
 
 A rendering improvement must not silently conflate recorded stellar irradiance, display assistance and illustrative brightness. Keep the CPU reference models and GPU behavior consistent.
 
@@ -85,7 +85,7 @@ At runtime, renderer resources, worker jobs, and caches are bounded and disposed
 
 ## Verification
 
-The curated checkout should pass its locked Node/npm install, TypeScript build, source asset boundary, scientific unit/contract tests, Rust formatting/tests/Clippy and Windows-native launch checks. Release verification additionally inspects the installer and its embedded resources. **No hosted CI is assumed.**
+A clean checkout should pass its locked Node/npm install, TypeScript build, source asset boundary, scientific unit/contract tests, Rust formatting/tests/Clippy and Windows-native launch checks. Release verification additionally inspects the installer and its embedded resources. **No hosted CI is assumed.**
 
 Verification claims must name the tested commit and environment. A documented design, passing unit test and observed Windows release behavior are different forms of evidence; do not collapse them into a single "complete" label.
 
