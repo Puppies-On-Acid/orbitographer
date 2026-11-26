@@ -1,4 +1,4 @@
-# Third-party credits, asset licences and source availability
+# Third-party credits and licences
 
 Orbitographer is an **unofficial, independently developed Elite Dangerous companion**. It is not affiliated with, approved by, sponsored by, or endorsed by Frontier Developments. **Elite Dangerous** and related names and marks belong to Frontier Developments. Orbitographer reads local game journal files; it does not modify the game, inject code, inspect game memory, or use account credentials.
 
@@ -6,24 +6,22 @@ Orbitographer is an **unofficial, independently developed Elite Dangerous compan
 
 Original Orbitographer code is made available under **GNU GPL version 3 only** (`GPL-3.0-only`); see [LICENSE](LICENSE). The GPL declaration is **not** a claim of copyright ownership or a licence grant for the separate third-party code, artwork, data, marks and other resources described below. Their own licence terms, copyright notices and use permissions continue to apply. Keep these credits when redistributing modified projects.
 
-For any distributed binary, the corresponding source for the relevant released revision, including scripts used to build/install it, must be made available under the applicable GPLv3 terms. Source instructions are in [README.md](README.md). The current Windows Beta uses the `package:beta` tooling in this repository; private experiments and development Git history are not part of released corresponding source.
+For any distributed binary, the corresponding source for the relevant released revision, including scripts used to build/install it, must be made available under the applicable GPLv3 terms. Source instructions are in [README.md](README.md). The Windows beta installer can be built with the `package:beta` tooling in this repository. Source for distributed builds must match the version being distributed.
 
 ## Fab / Quixel Megascans — incorporated textures
 
-Orbitographer uses **30 processed terrestrial composite maps** and **29 processed terrestrial detail tiles**, with two curated manifests, derived from owner-acquired Fab Standard License materials. These **59 processed files are owner-approved for inclusion in the public Orbitographer source repository as incorporated project resources** and in the application/installer. Their presence in the repository does not turn them into GPL-licensed artwork or a separately licensed stock-texture pack.
+Orbitographer uses **30 processed terrestrial composite maps** and **29 processed terrestrial detail tiles**, with two curated manifests, derived from owner-acquired Fab Standard License materials. These **59 processed files are included as incorporated project resources** in the repository and application/installer under their applicable licence terms. Their presence in the repository does not turn them into GPL-licensed artwork or a separately licensed stock-texture pack.
 
 - Licence: [Fab Standard License](https://www.fab.com/eula); its terms continue to govern the licensed content.
 - Do not distribute **original** Quixel/Fab source scans, ZIP archives or original acquisition packages.
 - Do not describe these processed application resources as freely relicensable GPL stock textures or assemble/distribute an unrelated standalone texture pack.
-- The public repository contains only the processed, approved application resources pinned by `scripts/m7/approved-public-runtime-assets.v1.json`; SHA-256 and manifest checks guard the public-source and built output.
-
-This records the **owner's settled distribution approval**, not a new approval request.
+- The repository contains the processed application resources pinned by `scripts/m7/approved-public-runtime-assets.v1.json`; SHA-256 and manifest checks guard the public-source and built output.
 
 ## EDAstro — nebula coordinate data
 
-The complete **5,875-entry** derived runtime catalogue `src/data/nebulae/edastro-nebulae.v1.json` is **approved for inclusion as a file in the public Orbitographer source repository** and for bundling in the application. Owner-reported direct permission covers the use/inclusion, including the public-source JSON. Credit: **EDAstro, CMDR Orvidius and CMDR Marx**.
+The complete **5,875-entry** derived runtime catalogue `src/data/nebulae/edastro-nebulae.v1.json` is included in the Orbitographer source repository and bundled with the application under the project's permission to use the transformed catalogue. Credit: **EDAstro, CMDR Orvidius and CMDR Marx**.
 
-The **original source CSV** and the private research/reference tree are intentionally not copied into public Git or builds. EDAstro credits/permissions are independent of the GPL licence for original Orbitographer code; the resulting catalogue is not represented as GPL-owned data.
+The **original source CSV** and private research materials are not included in this repository or application builds. EDAstro credits/permissions are independent of the GPL licence for original Orbitographer code; the resulting catalogue is not represented as GPL-owned data.
 
 ## EDDiscovery / EliteDangerousCore — credited classification adaptation
 
@@ -37,11 +35,11 @@ The upstream materials are under **Apache License 2.0**. The adaptation changes 
 
 ## Orbitographer icon
 
-The app's ringed-planet icon derives from an **owner-created original Canva Pro composition with no Canva stock illustrations, graphics or artwork**. The owner approved its AI-assisted stylized variants. This is Orbitographer's own application identity, **not** an Elite Dangerous or Frontier logo. The icon has already passed Windows app/installer visual review; no unspecified further Canva-stock permission or generic branding-check gate is outstanding. No claim of registered trademark or exclusive protection is made.
+The app's ringed-planet icon derives from an **owner-created original Canva Pro composition with no Canva stock illustrations, graphics or artwork**. Its AI-assisted stylized variants are part of the approved application artwork. This is Orbitographer's own application identity, **not** an Elite Dangerous or Frontier logo. The icon has been reviewed in the Windows application and installer. No claim of registered trademark or exclusive protection is made.
 
 ## Runtime dependencies and notices
 
-Orbitographer uses third-party libraries for its UI and native Windows executable; they are **not seven unlicensed components**. The locked inventory last verified **5 frontend runtime packages and 182 Rust runtime packages, with zero licence-audit errors**. The generator `scripts/m6/dependency-licenses.mjs` inventories the exact versions and builds a detailed `THIRD-PARTY-NOTICES.txt` for the installer.
+Orbitographer uses third-party libraries for its UI and native Windows executable; the locked inventory last verified **5 frontend runtime packages and 182 Rust runtime packages, with zero licence-audit errors**. The generator `scripts/m6/dependency-licenses.mjs` inventories the exact versions and builds a detailed `THIRD-PARTY-NOTICES.txt` for the installer.
 
 Seven **informational reviews** are recorded for these unique Rust packages:
 
@@ -55,7 +53,7 @@ Seven **informational reviews** are recorded for these unique Rust packages:
 | `webview2-com@0.39.1` | MIT | Published crate omits licence text; supplement from recorded upstream commit |
 | `webview2-com-sys@0.39.1` | MIT | Same upstream MIT source as `webview2-com` |
 
-**Four MPL packages** and **four upstream licence-text checks** overlap on `selectors`, producing **seven unique informational flags**, not eight blockers. The installed notice generator reproduces licence text and includes **exact-version `.crate` source archive URLs** for the four unmodified MPL components. **Upstream text verification completed 2026-11-24:** the supplemental files for `alloc-stdlib`, `webview2-com`, and `webview2-com-sys` match the recorded upstream `LICENSE` files **byte-for-byte at their pinned commits**. The `selectors` supplemental MPL-2.0 text matches the canonical licence file from the related public `servo/rust-cssparser` repository, blob `14e2f777f6c395e7e04ab4aa306bbcc4b0c1120e`. These checks resolve the four **text provenance** questions; the MPL source-access/notice obligations remain documented in the generated notices, not an owner reapproval request. The engineering inventory is not a legal certification.
+**Four MPL packages** and **four upstream licence-text checks** overlap on `selectors`, producing **seven unique informational flags**, not eight blockers. The installed notice generator reproduces licence text and includes **exact-version `.crate` source archive URLs** for the four unmodified MPL components. **Upstream text verification completed 2026-11-24:** the supplemental files for `alloc-stdlib`, `webview2-com`, and `webview2-com-sys` match the recorded upstream `LICENSE` files **byte-for-byte at their pinned commits**. The `selectors` supplemental MPL-2.0 text matches the canonical licence file from the related public `servo/rust-cssparser` repository, blob `14e2f777f6c395e7e04ab4aa306bbcc4b0c1120e`. These checks resolved the four **text provenance** questions. MPL source-access and notice obligations remain documented in the generated notices. The engineering inventory is not a legal certification.
 
 Useful Windows commands:
 

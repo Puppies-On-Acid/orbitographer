@@ -41,4 +41,4 @@ See [requirements](requirements.md), [system architecture](../architecture/syste
 
 ## Independence and attribution
 
-Orbitographer is an unofficial community project, not affiliated with or endorsed by Frontier Developments. Elite Dangerous belongs to Frontier Developments. Third-party dependencies and incorporated materials retain their own licence conditions and attribution, separate from the eventual licence chosen for Orbitographer-owned source code.
+Orbitographer is an unofficial community project, not affiliated with or endorsed by Frontier Developments. Elite Dangerous belongs to Frontier Developments. Third-party dependencies and incorporated materials retain their own licence conditions and attribution, separate from the GPLv3 licence for Orbitographer-owned source code.

@@ -1,6 +1,6 @@
 # Validation and verification
 
-This document defines the public-beta verification targets. It is **not** a claim that a target has passed.
+These checks describe how to validate Orbitographer. They are targets, **not** a claim that every check has passed.
 
 ## Source and application
 
@@ -21,6 +21,6 @@ Inspect terrestrial worlds, stellar classes, rings, nebulae, complex binaries, c
 
 ## Native packaging
 
-Verify the intended public-beta application identity, per-user NSIS installer, notices, extracted resources, version, SHA-256 checksum and clean installation/uninstallation. Separately approve public Git visibility and public release.
+Verify the intended application identity, per-user NSIS installer, notices, extracted resources, version, SHA-256 checksum and clean installation/uninstallation. Review the source, installer and release artifacts separately before distributing a build.
 
 For every reported PASS, record the exact commit, Windows environment, executed command, results and any skipped/blocked cases. Do not count unexecuted checks as passed.

@@ -2,7 +2,7 @@
 
 Orbitographer is designed to run beside Elite Dangerous on Windows. Accuracy, responsive exploration and predictable resource use take precedence over maximizing frame rate.
 
-The first public beta targets a **30 fps rendering cap**. Background work must remain bounded; do not solve scientific calculations using reduced-accuracy display-space shortcuts.
+The Windows beta targets a **30 fps rendering cap**. Background work must remain bounded; do not solve scientific calculations using reduced-accuracy display-space shortcuts.
 
 ## Rendering lifecycle
 
@@ -18,6 +18,6 @@ The first public beta targets a **30 fps rendering cap**. Background work must r
 
 Performance-sensitive changes should include reproducible before/after evidence on Windows with identical source fixtures, graphics settings, simulation time and camera framing. Measure CPU use, GPU frame cost, stutter, first-system load, memory/cache retention and interaction latency. Test both normal and resource-heavy multi-body systems.
 
-Do not assert performance passes from a source-code review alone. A local manual Windows run and automated verification serve different purposes. Hosted CI is not part of the currently approved release process.
+Do not assert performance passes from a source-code review alone. A local manual Windows run and automated verification serve different purposes. Hosted CI is not configured; record the Windows tests you actually ran.
 
 See the [system architecture](../architecture/system-architecture.md) and [validation plan](../quality/validation-plan.md).
