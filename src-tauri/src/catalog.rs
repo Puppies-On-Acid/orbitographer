@@ -310,17 +310,37 @@ fn upsert_setting(conn: &Connection, key: &str, value: &str) -> rusqlite::Result
     )?;
     Ok(())
 }
+/// Hermetic journal-directory resolver for the synthetic tests (Issue #83).
+///
+/// A test database names its own fixture directory through the stored
+/// `journal_directory` setting, and ONLY that setting is used: an inherited
+/// `ORRERY_JOURNAL_DIR` override must never redirect a synthetic test to the
+/// developer's real journals, and a missing setting is an error instead of a
+/// silent fall back to the real Saved Games folder. Production resolves the
+/// folder in `data_storage` (override, saved setting, default) and passes it
+/// explicitly to `import_journals_with_progress`; this function is test-only.
 #[cfg(test)]
 pub fn journal_directory(path: &Path) -> Result<PathBuf, CatalogError> {
-    if let Ok(override_dir) = std::env::var("ORRERY_JOURNAL_DIR") {
-        if !override_dir.trim().is_empty() {
-            return Ok(PathBuf::from(override_dir));
-        }
+    match get_setting(path, "journal_directory")? {
+        Some(stored) if !stored.trim().is_empty() => Ok(PathBuf::from(stored)),
+        _ => Err("Test database has no journal_directory fixture; refusing to read real journals.".into()),
     }
-    if let Some(stored) = get_setting(path, "journal_directory")? {
-        return Ok(PathBuf::from(stored));
+}
+
+/// Resolver for the explicit, ignored owner-copy benchmarks ONLY: the
+/// `ORRERY_JOURNAL_DIR` override first, then the copy's stored directory, then
+/// the Elite default. Synthetic tests must never use it.
+#[cfg(test)]
+fn benchmark_journal_directory(path: &Path) -> Result<PathBuf, CatalogError> {
+    if let Some(override_dir) =
+        std::env::var_os("ORRERY_JOURNAL_DIR").filter(|v| !v.to_string_lossy().trim().is_empty())
+    {
+        return Ok(PathBuf::from(override_dir));
     }
-    crate::data_storage::default_journal_directory()
+    match get_setting(path, "journal_directory")? {
+        Some(stored) => Ok(PathBuf::from(stored)),
+        None => crate::data_storage::default_journal_directory(),
+    }
 }
 
 /// Bounds that keep a contents filter's dynamic SQL small and well-formed.
@@ -1060,6 +1080,13 @@ pub struct CatalogProgress {
 #[cfg(test)]
 pub fn import_journals(path: &Path) -> Result<ImportReport, CatalogError> {
     import_journals_with_progress(path, &journal_directory(path)?, &mut |_| {})
+}
+
+/// Benchmark-only entry point: honours `ORRERY_JOURNAL_DIR` (see
+/// `benchmark_journal_directory`). Never used by synthetic tests.
+#[cfg(test)]
+fn import_journals_for_benchmark(path: &Path) -> Result<ImportReport, CatalogError> {
+    import_journals_with_progress(path, &benchmark_journal_directory(path)?, &mut |_| {})
 }
 
 pub fn import_journals_with_progress(
@@ -2358,7 +2385,7 @@ mod tests {
         initialize(&db).unwrap();
         println!("initialize: {:?}", started.elapsed());
         let started = std::time::Instant::now();
-        let first = import_journals(&db).unwrap();
+        let first = import_journals_for_benchmark(&db).unwrap();
         println!("first import (backfill + incremental): {:?}", started.elapsed());
         println!("backfill: {:?}", first.coordinate_backfill);
         println!(
@@ -2367,7 +2394,7 @@ mod tests {
         );
         for run in 0..3 {
             let started = std::time::Instant::now();
-            let next = import_journals(&db).unwrap();
+            let next = import_journals_for_benchmark(&db).unwrap();
             println!(
                 "steady import {run}: {:?} events {} backfill {}",
                 started.elapsed(),
@@ -2398,10 +2425,10 @@ mod tests {
         if std::env::var("ORBITOGRAPHER_BENCH_FRESH").is_ok() {
             let fresh = temp_db("coords-bench-fresh");
             initialize(&fresh).unwrap();
-            let journals = journal_directory(&db).unwrap();
+            let journals = benchmark_journal_directory(&db).unwrap();
             put_setting(&fresh, "journal_directory", &journals.to_string_lossy()).unwrap();
             let started = std::time::Instant::now();
-            let report = import_journals(&fresh).unwrap();
+            let report = import_journals_for_benchmark(&fresh).unwrap();
             println!(
                 "fresh full import: {:?} events {} coordinate updates {} invalid {}",
                 started.elapsed(),
@@ -2433,5 +2460,92 @@ mod tests {
         let _ = std::fs::remove_file(&db);
         let _ = std::fs::remove_file(db.with_extension("db-wal"));
         let _ = std::fs::remove_file(db.with_extension("db-shm"));
+    }
+
+    // ---- Issue #83: journal-import tests are hermetic ----
+
+    /// Marker the parent regression test sets so the child run can prove it
+    /// really executed under a conflicting `ORRERY_JOURNAL_DIR`.
+    const EXPECT_OVERRIDE: &str = "ORBITOGRAPHER_TEST_EXPECT_JOURNAL_OVERRIDE";
+
+    /// Every synthetic test that imports journals through `import_journals`.
+    const SYNTHETIC_IMPORT_TESTS: [&str; 8] = [
+        "catalog::tests::fresh_import_records_positions_provenance_and_keeps_unknowns_unknown",
+        "catalog::tests::imported_journal_scans_are_searchable_immediately",
+        "catalog::tests::imports_complete_lines_then_resumes_partial_journal_without_duplicates",
+        "catalog::tests::live_journal_append_updates_position_and_current_system",
+        "catalog::tests::migration_recovers_historical_signals_and_organic_events_without_scan_loss",
+        "catalog::tests::populated_pre_coordinate_catalog_is_backfilled_once_without_touching_bodies",
+        "catalog::tests::journal_resolver_uses_only_the_stored_fixture_directory",
+        "catalog::tests::journal_resolver_refuses_to_fall_back_to_real_journals",
+    ];
+
+    #[test]
+    fn journal_resolver_uses_only_the_stored_fixture_directory() {
+        let root = temp_db("resolver-fixture").with_extension("dir");
+        std::fs::create_dir_all(&root).unwrap();
+        let db = root.join("state.sqlite");
+        initialize(&db).unwrap();
+        let fixture = root.join("fixture-journals");
+        put_setting(&db, "journal_directory", &fixture.to_string_lossy()).unwrap();
+        // Holds with or without an inherited ORRERY_JOURNAL_DIR (see the
+        // subprocess test below); the environment is never mutated here.
+        assert_eq!(journal_directory(&db).unwrap(), fixture);
+        if std::env::var_os(EXPECT_OVERRIDE).is_some() {
+            let inherited = std::env::var("ORRERY_JOURNAL_DIR").unwrap_or_default();
+            assert!(!inherited.trim().is_empty(), "the child run must inherit a nonempty override");
+            assert_ne!(PathBuf::from(inherited), fixture);
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn journal_resolver_refuses_to_fall_back_to_real_journals() {
+        let root = temp_db("resolver-missing").with_extension("dir");
+        std::fs::create_dir_all(&root).unwrap();
+        let db = root.join("state.sqlite");
+        initialize(&db).unwrap();
+        assert!(journal_directory(&db).is_err(), "no stored fixture must be an error, not the Elite default");
+        assert!(import_journals(&db).is_err());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Re-runs every synthetic journal-import test in a CHILD process whose
+    /// environment holds a nonempty ORRERY_JOURNAL_DIR pointing at a decoy
+    /// folder with a valid-looking journal. The tests must still pass (they
+    /// assert exact event counts, so reading the decoy would fail them) and the
+    /// decoy must stay byte-for-byte untouched. A subprocess keeps the
+    /// override out of this process, where tests run in parallel.
+    #[test]
+    fn synthetic_import_tests_ignore_a_conflicting_journal_override() {
+        let unique = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let decoy =
+            std::env::temp_dir().join(format!("orbitographer-decoy-journals-{}-{}", std::process::id(), unique));
+        std::fs::create_dir_all(&decoy).unwrap();
+        let journal = decoy.join("Journal.2026-11-01T000000.01.log");
+        let lines = [
+            r#"{"timestamp":"2026-11-01T00:00:00Z","event":"Location","StarSystem":"Decoy Real Journal","SystemAddress":4611686018427387905,"StarPos":[1.0,2.0,3.0]}"#,
+            r#"{"timestamp":"2026-11-01T00:01:00Z","event":"Scan","SystemAddress":4611686018427387905,"BodyID":1,"BodyName":"Decoy Real Journal 1","PlanetClass":"Rocky body"}"#,
+        ];
+        std::fs::write(&journal, lines.join("\n") + "\n").unwrap();
+        let before = std::fs::read(&journal).unwrap();
+
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command.arg("--exact").arg("--test-threads=4").arg("--nocapture");
+        for name in SYNTHETIC_IMPORT_TESTS {
+            command.arg(name);
+        }
+        command.env("ORRERY_JOURNAL_DIR", &decoy).env(EXPECT_OVERRIDE, "1");
+        let output = command.output().unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "child run failed:\n{stdout}\n{stderr}");
+        assert!(
+            stdout.contains(&format!("{} passed", SYNTHETIC_IMPORT_TESTS.len())),
+            "every synthetic test must have run in the child:\n{stdout}"
+        );
+        assert_eq!(std::fs::read(&journal).unwrap(), before, "decoy journal must not be modified");
+        assert_eq!(std::fs::read_dir(&decoy).unwrap().count(), 1, "no files may be created beside the decoy journal");
+        let _ = std::fs::remove_dir_all(decoy);
     }
 }

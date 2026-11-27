@@ -201,6 +201,10 @@ export function postAndAwait<T>(worker: Worker, message: unknown, label: string,
   accept: (data: unknown) => T = data => data as T): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error(label + ' worker timed out')), timeoutMs);
+    // A watchdog must never keep a (test/Node) process alive: a worker that
+    // never replies otherwise held every test file open for the full timeout
+    // (Issue #83: 60 s). Browsers return a number, so this is a no-op there.
+    (timer as { unref?: () => void }).unref?.();
     worker.onmessage = (event: MessageEvent) => {
       clearTimeout(timer);
       try { resolve(accept(event.data)); } catch (error) { reject(error instanceof Error ? error : new Error(String(error))); }
