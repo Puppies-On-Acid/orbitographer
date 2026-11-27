@@ -6,8 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- Journal-import tests no longer depend on a developer's `ORRERY_JOURNAL_DIR` setting and cannot read real journals.
+- A pending worker watchdog timer no longer keeps a test process alive for 60 seconds, reducing the Node test suite from about 68 s to about 9 s on the reference Windows machine.
+
 ### Added
 
+- Added `check:quick` and `check:release` verification tiers, a failures-first test reporter (`test:report`) and a per-file test profiler (`test:profile`).
 - Added a changelog and a separate [What's New](WHATS_NEW.md) summary for release highlights.
 - Documented the [trademark and branding guidelines](TRADEMARK.md) for forks and redistribution.
 
