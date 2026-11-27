@@ -620,6 +620,13 @@ function writeNormals(out: Uint8Array, elevation: Float32Array, detail: Float32A
 function bakeClouds(recipe: TerrestrialRecipe, width: number, height: number): { data: Uint8Array; fraction: number } {
   const model = recipe.clouds!;
   const ammonia = recipe.planetClass === 'ammonia';
+  const water = recipe.planetClass === 'water';
+
+  // Illustrative, class-specific weather morphology.
+  const systemScale = water ? 2.2 : 1.6;
+  const cellScale = ammonia ? 8 : water ? 13 : 11;
+  const cellContrast = ammonia ? 0.60 : water ? 1.10 : 0.80;
+  const cellOctaves = ammonia ? 2 : 3;
   const noise = gradientNoise(recipe.seed ^ 0x68e31da4), warpNoise = gradientNoise(recipe.seed ^ 0x1b873593);
   const meso = gradientNoise(recipe.seed ^ 0x7f4a7c15), fineNoise = gradientNoise(recipe.seed ^ 0x2545f491);
   const banded = model.banding, stretch = 1 + banded * 3;
@@ -662,9 +669,27 @@ function bakeClouds(recipe: TerrestrialRecipe, width: number, height: number): {
       const wx = sampleGrid(warpU, cu, cv), wz = sampleGrid(warpV, cu, cv);
       const i = row * width + col;
       // Weather systems (where).
-      const systems = fbm(noise, x * 1.6 + wx, y * 1.6 * stretch, z * 1.6 + wz, 3);
-      // Regime meso-structure (how): clumped cells and zonal frontal streaks.
-      const cell = 1 - Math.abs(fbm(meso, x * 11 + wx, y * 11, z * 11 + wz, 2)) * 1.8;
+      const systems = fbm(
+        noise,
+        x * systemScale + wx,
+        y * systemScale * stretch,
+        z * systemScale + wz,
+        3
+      );
+
+      // Class-specific clustered cloud morphology.
+      // Use signed FBM peaks instead of inverted absolute-value noise:
+      // zero-contour ridges produced unnatural branching cloud filaments.
+      const cellNoise = fbm(
+        meso,
+        x * cellScale + wx,
+        y * cellScale,
+        z * cellScale + wz,
+        cellOctaves
+      );
+
+      const cell = clamp01(0.75 + cellNoise * cellContrast);
+
       const streak = fbm(meso, x * 6 + wx * 2, y * 20, z * 6 + wz * 2, 2);
       density[i] = systems + belts + tropical * (cell - 0.45) * 0.45 + frontal * streak * 0.5 + open * (cell - 0.45) * 0.25;
       cells[i] = cell;
