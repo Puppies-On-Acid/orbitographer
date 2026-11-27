@@ -120,6 +120,8 @@ export function configureAtmosphericLighting(material: THREE.MeshStandardMateria
 
 export interface AtmosphereShell {
   mesh: THREE.Mesh;
+  /** The ring shader reuses this shell’s optics and per-receiver illumination. */
+  transport: { dense: boolean; atmosphere: ReturnType<typeof createAtmosphereUniforms>; lights: ReturnType<typeof createPhysicalLightUniforms> };
   updateLights: LightWriter;
   dispose(): void;
 }
@@ -186,6 +188,7 @@ export function createAtmosphereShell(optics: AtmosphereOptics, aerosol: Aerosol
   mesh.userData.atmosphereShell = true;
   return {
     mesh,
+    transport: { dense, atmosphere, lights },
     updateLights: (set, rotation = null, extraFloor = 0) => writePhysicalLights(lights, set, rotation, extraFloor),
     dispose() {
       mesh.removeFromParent();

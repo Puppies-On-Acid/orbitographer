@@ -3,6 +3,7 @@ import type { BodyTree, Vector3 } from './types.ts';
 import { exaggeratedRadius } from './visualScaleV2.ts';
 
 export type DistanceMode = 'logarithmic' | 'linear';
+export const RING_DISPLAY_EXPONENT = 0.60;
 
 /**
  * Linear mode uses one constant metres-to-scene-unit conversion throughout
@@ -118,8 +119,8 @@ export function ringRadiiInScene(
       Number.isFinite(physicalBodyRadiusMetres) && physicalBodyRadiusMetres > 0) {
     // EXAG planetary rings preserve their measured ratios to the host radius,
     // without using the star-system-scale distance transform.
-    const inner = bodyRadius * Math.pow(innerMetres / physicalBodyRadiusMetres, 0.60);
-    const outer = bodyRadius * Math.pow(outerMetres / physicalBodyRadiusMetres, 0.60);
+    const inner = bodyRadius * Math.pow(innerMetres / physicalBodyRadiusMetres, RING_DISPLAY_EXPONENT);
+    const outer = bodyRadius * Math.pow(outerMetres / physicalBodyRadiusMetres, RING_DISPLAY_EXPONENT);
     return { inner, outer };
   }
   // Older calls without a measured host radius retain the legacy illustration.
@@ -144,7 +145,7 @@ export function ringDisplayMapping(
   if (mode === 'real') return metres => metres / metresPerUnit;
   const physical = physicalBodyRadiusMetres;
   if (physical !== null && physical !== undefined && Number.isFinite(physical) && physical > 0) {
-    return metres => bodyRadius * Math.pow(metres / physical, 0.60);
+    return metres => bodyRadius * Math.pow(metres / physical, RING_DISPLAY_EXPONENT);
   }
   const span = outerMetres - innerMetres;
   return metres => bounds.inner + (bounds.outer - bounds.inner) * (metres - innerMetres) / span;

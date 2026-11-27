@@ -38,6 +38,7 @@ import type { UltracoolFamily } from '../domain/ultracoolIllumination.ts';
 import type { DisplayLightSet } from './lightingDisplay.ts';
 import { configurePhysicalLighting } from './physicalLightMaterial.ts';
 import { configureAtmosphericLighting, createAtmosphereShell } from './atmosphereMaterial.ts';
+import { createAtmosphereRingCompositor } from './atmosphereRingCompositing.ts';
 import { inspectorFromScene, sceneSpinFrame } from './bodySpin.ts';
 import type { BodyTree } from '../domain/types.ts';
 import { surfaceRecipe } from './materials.ts';
@@ -280,6 +281,8 @@ export function BodyPreview3D({ body, lightingTree, reviewAngle, terrestrialLibr
       ringView.group.rotation.x = -Math.PI / 2;
       axis.add(ringView.group);
     }
+    const atmosphereRingCompositor = ringView && sky ? createAtmosphereRingCompositor([ringView], [sky],
+      shells ? new Map([[sky, shells.mesh]]) : undefined) : null;
     const maxRadius = Math.max(1, ringOuter);
     // M5 Package E (ORR-089): shaded extent in body radii for eclipse culling
     // (same rule as the orrery: surface, cloud deck, atmosphere top, rings).
@@ -520,6 +523,7 @@ export function BodyPreview3D({ body, lightingTree, reviewAngle, terrestrialLibr
           if (import.meta.env.DEV && stellarEffects) { const n = stellarEffects.neutronState(); if (n) renderer.domElement.dataset.neutronEmission = JSON.stringify(n); }
           lens?.update(camera, lensOrigin, 1, renderer.domElement.height / renderer.getPixelRatio(), renderer.toneMappingExposure,
             { skyRotation: (reviewAngle ?? 0) * Math.PI / 180, strength: lensModel?.lensing ? 1 : 0 });
+          atmosphereRingCompositor?.update(camera, true);
           if (profiler) profiler.render(scene, camera); else renderer.render(scene, camera);
           if (import.meta.env.DEV) renderer.domElement.dataset.submittedFrames = String(++submittedFrames);
           if (profiler) {
@@ -589,6 +593,7 @@ export function BodyPreview3D({ body, lightingTree, reviewAngle, terrestrialLibr
         lensSky?.dispose();
         for (const geo of bandGeometries) geo.dispose();
         for (const mat of bandMaterials) mat.dispose();
+        atmosphereRingCompositor?.dispose();
         ringView?.dispose();
         geometry.dispose();
         material.dispose();

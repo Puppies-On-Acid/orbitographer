@@ -1,4 +1,10 @@
 import * as THREE from 'three';
+import { RING_DISPLAY_EXPONENT } from '../domain/displayScale.ts';
+import type { AtmosphereShell } from './atmosphereMaterial.ts';
+import {
+  createRingAtmosphereMask, createRingAtmosphereSlot, RING_ATMOSPHERE_BLEND, RING_ATMOSPHERE_MASK, RING_ATMOSPHERE_TRANSPORT
+} from './atmosphereRingCompositing.ts';
+import type { ProjectedAtmosphere } from './atmosphereRingCompositing.ts';
 import {
   RING_DUST_G, RING_DUST_MAX, RING_DUST_MIN, RING_DUST_TAU_THICK, RING_DUST_TAU_THIN, RING_EXP_CAP, RING_MU_MIN,
   RING_PENUMBRA_ANGLE, RING_RECIPE_VERSION
@@ -158,7 +164,17 @@ const FRAGMENT_BODY = `
         // Near half (ringSide > 0) keeps fragments in front of the plane
         // through the host centre facing the camera; far half the rest.
         vec3 away = isOrthographic ? vec3( 0.0, 0.0, -1.0 ) : C;
-        if ( ( dot( P - C, away ) > 0.0 ) == ( ringSide > 0.0 ) ) discard;
+        #ifdef RING_ATMOSPHERE_OVERLAP
+          int ringOverlap = ringAtmosphereIndex( P );
+          #ifdef RING_ATMOSPHERE_CORRECTED
+            if ( ringOverlap != ringAtmosphereSlot ) discard;
+          #else
+            if ( ringOverlap >= 0 ) discard;
+          #endif
+        #endif
+        #ifndef RING_ATMOSPHERE_CORRECTED
+          if ( ( dot( P - C, away ) > 0.0 ) == ( ringSide > 0.0 ) ) discard;
+        #endif
         if ( tau < 1e-4 ) discard;
         vec3 n = normalize( vRingNormal );
         vec3 V = isOrthographic ? vec3( 0.0, 0.0, 1.0 ) : normalize( -P );
@@ -254,7 +270,8 @@ function replaceOnce(source: string, search: string, replacement: string): strin
 }
 
 /** One ring material (near or far half) sharing the system's uniforms. */
-export function createRingMaterial(shared: RingUniforms, lights: ReturnType<typeof createPhysicalLightUniforms>, side: 1 | -1): THREE.MeshBasicMaterial {
+export function createRingMaterial(shared: RingUniforms, lights: ReturnType<typeof createPhysicalLightUniforms>, side: 1 | -1,
+  mask?: ReturnType<typeof createRingAtmosphereMask>, slot?: ReturnType<typeof createRingAtmosphereSlot>): THREE.MeshBasicMaterial {
   const material = new THREE.MeshBasicMaterial({
     color: 0xffffff, side: THREE.DoubleSide, transparent: true, depthWrite: false, depthTest: true,
     blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
@@ -262,16 +279,20 @@ export function createRingMaterial(shared: RingUniforms, lights: ReturnType<type
   });
   const sideUniform = { value: side };
   material.onBeforeCompile = shader => {
-    Object.assign(shader.uniforms, lights, shared, { ringSide: sideUniform });
+    Object.assign(shader.uniforms, lights, shared, { ringSide: sideUniform }, mask, slot?.uniforms);
+    const composition = (mask ? '\n#define RING_ATMOSPHERE_OVERLAP\n' + RING_ATMOSPHERE_MASK : '') +
+      (slot ? '\n#define RING_ATMOSPHERE_CORRECTED\n' + RING_ATMOSPHERE_TRANSPORT : '');
     shader.vertexShader = replaceOnce(shader.vertexShader, '#include <common>', '#include <common>' + VERTEX_DECLARATIONS);
     shader.vertexShader = replaceOnce(shader.vertexShader, '#include <project_vertex>', '#include <project_vertex>' + VERTEX_BODY);
-    let fragment = replaceOnce(shader.fragmentShader, '#include <common>', '#include <common>' + RING_FRAGMENT_LIBRARY);
+    let fragment = replaceOnce(shader.fragmentShader, '#include <common>', '#include <common>' + RING_FRAGMENT_LIBRARY + composition);
     fragment = replaceOnce(fragment, '#include <opaque_fragment>', FRAGMENT_BODY);
-    fragment = replaceOnce(fragment, '#include <tonemapping_fragment>', RING_BLEND_TONEMAP);
-    fragment = replaceOnce(fragment, '#include <colorspace_fragment>', RING_BLEND_FRAGMENT);
+    fragment = replaceOnce(fragment, '#include <tonemapping_fragment>', RING_BLEND_TONEMAP + (slot ? '\nvec3 ringDisplayLight = gl_FragColor.rgb;' : ''));
+    fragment = replaceOnce(fragment, '#include <colorspace_fragment>', RING_BLEND_FRAGMENT + (slot ? RING_ATMOSPHERE_BLEND : ''));
     shader.fragmentShader = fragment;
   };
-  material.customProgramCacheKey = () => RING_PROGRAM;
+  material.customProgramCacheKey = () => RING_PROGRAM + (slot ? ':gas-prefix' : mask ? ':gas-mask' : '');
+  // A flat, double-sided annulus needs only one submission per optical layer.
+  if (mask) material.forceSinglePass = true;
   material.userData.ringSide = side;
   return material;
 }
@@ -320,6 +341,10 @@ export interface RingSystemView {
   updateLights(set: DisplayLightSet | null, rotation?: THREE.Quaternion | null, hostLight?: readonly [number, number, number] | null): void;
   /** Outer display radius of the last geometry build. */
   outerDisplayRadius(): number;
+  /** Existing opacity profile and the inverse radial display mapping for cloud ordering. */
+  compositingProfile: { texture: THREE.DataTexture; inverseMapping: THREE.Vector3 };
+  /** Set up bounded, shared-geometry draws before asynchronous scene preparation. */
+  enableAtmosphereCompositing(template: AtmosphereShell, slots: number): (active: readonly ProjectedAtmosphere[], view: THREE.Matrix4) => void;
   dispose(): void;
 }
 
@@ -344,8 +369,17 @@ export function createRingSystem(model: RingModel | null, displayRadius: (metres
   };
   const lights = createPhysicalLightUniforms();
   const far = createRingMaterial(shared, lights, -1), near = createRingMaterial(shared, lights, 1);
+  const materials = [far, near];
   let geometry = createRingGeometry(profile.innerM, profile.outerM, displayRadius);
-  let outer = displayRadius(profile.outerM);
+  const inverseMapping = new THREE.Vector3();
+  function updateInverseMapping(map: (metres: number) => number) {
+    const inner = map(profile.innerM), outer = map(profile.outerM);
+    const midpoint = map((profile.innerM + profile.outerM) / 2);
+    // The established display mapping is linear or the host-relative EXAG power law.
+    const exponent = Math.abs(midpoint - (inner + outer) / 2) > outer * 1e-8 ? 1 / RING_DISPLAY_EXPONENT : 1;
+    inverseMapping.set(outer, exponent, (inner / outer) ** exponent);
+  }
+  updateInverseMapping(displayRadius);
   const group = new THREE.Group();
   const meshes = [new THREE.Mesh(geometry, far), new THREE.Mesh(geometry, near)];
   meshes[0].renderOrder = RING_RENDER_ORDER.far;
@@ -361,7 +395,7 @@ export function createRingSystem(model: RingModel | null, displayRadius: (metres
     setDisplay(map) {
       const old = geometry;
       geometry = createRingGeometry(profile.innerM, profile.outerM, map);
-      outer = map(profile.outerM);
+      updateInverseMapping(map);
       for (const mesh of meshes) mesh.geometry = geometry;
       old.dispose();
     },
@@ -369,11 +403,43 @@ export function createRingSystem(model: RingModel | null, displayRadius: (metres
       writePhysicalLights(lights, set, rotation);
       shared.ringHostLight.value.set(hostLight?.[0] ?? 0, hostLight?.[1] ?? 0, hostLight?.[2] ?? 0);
     },
-    outerDisplayRadius: () => outer,
+    outerDisplayRadius: () => inverseMapping.x,
+    compositingProfile: { texture, inverseMapping },
+    enableAtmosphereCompositing(template, count) {
+      const mask = createRingAtmosphereMask();
+      for (const [index, side] of ([-1, 1] as const).entries()) {
+        materials[index].dispose();
+        materials[index] = createRingMaterial(shared, lights, side, mask);
+        meshes[index].material = materials[index];
+      }
+      const slots = Array.from({ length: count }, (_, index) => {
+        const slot = createRingAtmosphereSlot(index, template);
+        const material = createRingMaterial(shared, lights, 1, mask, slot);
+        const mesh = new THREE.Mesh(geometry, material);
+        mesh.renderOrder = RING_RENDER_ORDER.near;
+        mesh.visible = false;
+        mesh.raycast = () => {};
+        mesh.userData.ringSystem = model.hostId;
+        group.add(mesh);
+        meshes.push(mesh);
+        materials.push(material);
+        return { slot, mesh };
+      });
+      return (active, view) => {
+        mask.ringAtmosphereCount.value = active.length;
+        for (const [index, { slot, mesh }] of slots.entries()) {
+          const entry = active[index];
+          mesh.visible = entry !== undefined;
+          if (!entry) continue;
+          mask.ringAtmosphereBounds.value[index].copy(entry.sphere);
+          slot.use(entry.shell, view);
+        }
+      };
+    },
     dispose() {
       group.removeFromParent();
       geometry.dispose();
-      far.dispose(); near.dispose();
+      for (const material of materials) material.dispose();
       texture.dispose();
     }
   };
