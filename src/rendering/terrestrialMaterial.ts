@@ -114,6 +114,7 @@ export function createTerrestrialTextures(recipe: TerrestrialRecipe, maxAnisotro
 
 export interface TerrestrialShells {
   group: THREE.Group;
+  mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
   radius: number;
   generating(): boolean;
   setResolved(visible: boolean): void;
@@ -175,7 +176,7 @@ export function createTerrestrialShells(deck: CloudDeck | null, optics: Atmosphe
   mesh.raycast = () => {};
   group.add(mesh);
   return {
-    group, radius: deck.radius, generating: () => generating, bakeMs: () => milliseconds,
+    group, mesh, radius: deck.radius, generating: () => generating, bakeMs: () => milliseconds,
     setResolved(visible) { group.visible = visible; if (visible) start(); },
     updateLights(set, rotation = null, extraFloor = 0) { write(set, rotation, extraFloor); },
     dispose() {

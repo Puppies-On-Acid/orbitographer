@@ -89,7 +89,7 @@ uniform vec3 atmoHazeAlbedo;
 uniform vec3 atmoMultiple;
 uniform float atmoHazeG;
 uniform vec2 atmoAerosolShape;
-#ifdef ATMO_DENSE
+#if defined( ATMO_DENSE ) || defined( ATMO_RING_PREFIX )
 uniform float atmoFlow;
 varying vec3 vAtmoSpinAxis;
 #endif
@@ -163,7 +163,7 @@ float atmoAerosolPhase( float cosT ) {
 vec3 atmoLightDirection( int i ) {
   return normalize( ( viewMatrix * vec4( physicalLightDirection[ i ], 0.0 ) ).xyz );
 }
-#ifdef ATMO_DENSE
+#if defined( ATMO_DENSE ) || defined( ATMO_RING_PREFIX )
 float atmoMinTau( vec3 tau ) { return min( tau.r, min( tau.g, tau.b ) ); }
 vec3 atmoDenseRayDepth( vec3 p, vec3 toCam, vec3 camTau ) {
   float r = length( p );
@@ -244,6 +244,9 @@ vec3 atmoSegment( vec3 start, vec3 dir, float len, vec3 toCam, vec3 camTau ) {
 #ifdef ATMO_DENSE
   return atmoDenseSegment( start, dir, len, toCam, camTau );
 #else
+#ifdef ATMO_RING_PREFIX
+  if ( ringAtmosphereDense ) return atmoDenseSegment( start, dir, len, toCam, camTau );
+#endif
   // Vary only the aerosol source. Extinction remains identical between modes.
   float aerosolShade = 1.0;
   if ( atmoAerosolShape.x > 0.0 ) {
@@ -293,8 +296,8 @@ vec3 atmoAerial( vec3 point, vec3 toCam, float camDist, out vec3 T ) {
   T = exp( -min( max( atmoDepth( r, dot( point, toCam ) / r ) - camTau, vec3( 0.0 ) ), vec3( ATMO_TAU_CAP ) ) );
   return S;
 }
-// Limb / sky through the shell for the ray through q (see the CPU reference).
-vec3 atmoSky( vec3 q, vec3 rd, float camDist, out vec3 T ) {
+// Integrate the limb to the shell exit, opaque ground or an intervening sheet.
+vec3 atmoSkyTo( vec3 q, vec3 rd, float camDist, float limit, out vec3 T ) {
   float top = 1.0 + atmoTop;
   vec3 toCam = -rd;
   float sq = -dot( q, rd );
@@ -302,13 +305,17 @@ vec3 atmoSky( vec3 q, vec3 rd, float camDist, out vec3 T ) {
   float b2 = dot( mid, mid );
   float halfChord = sqrt( max( 0.0, top * top - b2 ) );
   float sCam = -sq - camDist;
-  if ( b2 < 1.0 ) {
-    float sHit = -sqrt( 1.0 - b2 );
-    if ( sCam < sHit ) return atmoAerial( mid + rd * sHit, toCam, sHit - sCam, T );
-  }
-  float sStart = max( -halfChord, sCam ), sEnd = halfChord;
+  float sStart = max( -halfChord, sCam ), sEnd = min( halfChord, limit );
   T = vec3( 1.0 );
   if ( !( sEnd > sStart ) ) return vec3( 0.0 );
+  if ( b2 < 1.0 ) {
+    float sHit = min( sEnd, -sqrt( 1.0 - b2 ) );
+    #ifdef ATMO_RING_PREFIX
+      if ( sCam < sHit ) sEnd = sHit;
+    #else
+      if ( sCam < sHit ) return atmoAerial( mid + rd * sHit, toCam, sHit - sCam, T );
+    #endif
+  }
   float sMid = min( sEnd, max( sStart, 0.0 ) );
   vec3 camTau = vec3( 0.0 );
   if ( sCam > -halfChord ) {
@@ -317,11 +324,24 @@ vec3 atmoSky( vec3 q, vec3 rd, float camDist, out vec3 T ) {
     camTau = atmoDepth( rc, dot( cam, toCam ) / rc );
   }
   vec3 centre = mid + rd * sMid;
-  vec3 S = atmoSegment( centre, toCam, sMid - sStart, toCam, camTau ) + atmoSegment( centre, rd, sEnd - sMid, toCam, camTau );
+  #ifdef ATMO_RING_PREFIX
+    // One call site limits ANGLE inlining of the dense transport and its
+    // light loops in the combined ring program. The bound is two halves.
+    vec3 S = vec3( 0.0 );
+    for ( int i = 0; i < ringAtmosphereHalves; i++ ) {
+      S += atmoSegment( centre, i == 0 ? toCam : rd,
+        i == 0 ? sMid - sStart : sEnd - sMid, toCam, camTau );
+    }
+  #else
+    vec3 S = atmoSegment( centre, toCam, sMid - sStart, toCam, camTau ) + atmoSegment( centre, rd, sEnd - sMid, toCam, camTau );
+  #endif
   vec3 exitPoint = mid + rd * sEnd;
   float re = length( exitPoint );
   T = exp( -min( max( atmoDepth( re, dot( exitPoint, toCam ) / re ) - camTau, vec3( 0.0 ) ), vec3( ATMO_TAU_CAP ) ) );
   return S;
+}
+vec3 atmoSky( vec3 q, vec3 rd, float camDist, out vec3 T ) {
+  return atmoSkyTo( q, rd, camDist, 1e20, T );
 }`;
 
 /** Light uniform declarations (same names as physicalLightMaterial; read-only). */

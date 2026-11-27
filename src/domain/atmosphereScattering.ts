@@ -245,9 +245,11 @@ export function aerial(o: AtmosphereOptics, point: Vec3, toCamera: Vec3, cameraD
  * treated as aerial perspective of that surface point (the GPU normally
  * lets the opaque surface handle those pixels; this covers silhouette
  * slivers of the tessellated sphere). Missed rays are split at the closest
- * approach and both halves are bunched toward it.
+ * approach and both halves are bunched toward it. An intervening sheet can
+ * limit the ray to a signed distance from closest approach (in body radii).
  */
-export function sky(o: AtmosphereOptics, q: Vec3, rd: Vec3, cameraDistance: number, lights: readonly StarLight[]): SegmentResult {
+export function sky(o: AtmosphereOptics, q: Vec3, rd: Vec3, cameraDistance: number, lights: readonly StarLight[],
+  limitFromClosestApproach = Infinity): SegmentResult {
   const top = 1 + o.topAltitude;
   const toCamera = scale(rd, -1);
   const sq = -dot(q, rd);
@@ -255,12 +257,12 @@ export function sky(o: AtmosphereOptics, q: Vec3, rd: Vec3, cameraDistance: numb
   const b2 = dot(mid, mid);
   const half = Math.sqrt(Math.max(0, top * top - b2));
   const sCam = -sq - cameraDistance;
+  const sStart = Math.max(-half, sCam), sEnd = Math.min(half, limitFromClosestApproach);
+  if (!(sEnd > sStart)) return { inscatter: [0, 0, 0], transmittance: [1, 1, 1] };
   if (b2 < 1) {
-    const sHit = -Math.sqrt(1 - b2);
+    const sHit = Math.min(sEnd, -Math.sqrt(1 - b2));
     if (sCam < sHit) return aerial(o, add(mid, rd, sHit), toCamera, sHit - sCam, lights);
   }
-  const sStart = Math.max(-half, sCam), sEnd = half;
-  if (!(sEnd > sStart)) return { inscatter: [0, 0, 0], transmittance: [1, 1, 1] };
   const sMid = Math.min(sEnd, Math.max(sStart, 0));
   let cameraTau: Vec3 = [0, 0, 0];
   if (sCam > -half) {

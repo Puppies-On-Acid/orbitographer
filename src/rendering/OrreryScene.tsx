@@ -15,6 +15,7 @@ import { clearCloudCache, cloudCacheUsage, trimTerrestrialCache } from './terres
 import { applyTerrestrialComposition, createTerrestrialShells, createTerrestrialTextures, needsTerrestrialBake } from './terrestrialMaterial.ts';
 import type { TerrestrialShells, TerrestrialTextures } from './terrestrialMaterial.ts';
 import { configureAtmosphericLighting, createAtmosphereShell } from './atmosphereMaterial.ts';
+import { createAtmosphereRingCompositor } from './atmosphereRingCompositing.ts';
 import type { AtmosphereShell } from './atmosphereMaterial.ts';
 import type { TerrestrialRecipe } from '../domain/terrestrialRecipe.ts';
 import { SCENE_BACKGROUND } from './backgroundStars.ts';
@@ -750,6 +751,7 @@ export function OrreryScene({
     const pendingShells: TerrestrialShells[] = [];
     // M3 Priority 5: one atmosphere shell per body with recorded atmospheric optics.
     const atmosphereShells: AtmosphereShell[] = [];
+    const atmosphereDecks = new Map<AtmosphereShell, TerrestrialShells['mesh']>();
     const pendingAtmospheres: AtmosphereShell[] = [];
     const terrainFor = (recipe: TerrestrialRecipe) => {
       const key = recipe.surfaceKey ?? recipe.key;
@@ -770,6 +772,7 @@ export function OrreryScene({
     // plus the other stars; ring models are kept for DEV diagnostics.
     const starRingViews = new Map<number, RingSystemView>();
     const ringModels = new Map<number, RingModel>();
+    const ringSystems: RingSystemView[] = [];
     const lightingExposure = systemLightingExposure(tree);
     const stellarUpdates = new Map<number, StellarMaterialUpdate>();
     // M5 Package D: L/T/Y dwarfs that receive companion starlight.
@@ -968,7 +971,11 @@ export function OrreryScene({
           if (surface.cloudDeck?.bake.kind === 'chemistry') resolvedClouds.set(node.id, shells);
         }
         const sky = optics ? createAtmosphereShell(optics, surface.aerosol) : null;
-        if (sky) { atmosphereShells.push(sky); pendingAtmospheres.push(sky); }
+        if (sky) {
+          atmosphereShells.push(sky);
+          pendingAtmospheres.push(sky);
+          if (shells) atmosphereDecks.set(sky, shells.mesh);
+        }
         eclipseBounds.set(node.id, Math.max(1, shells?.radius ?? 1, optics ? 1 + optics.topAltitude : 1,
           ringData?.profile && sourceRadiusMetres ? ringData.profile.outerM / sourceRadiusMetres : 1));
         physicalLights.set(node.id, shells || sky || ringView
@@ -1061,6 +1068,7 @@ export function OrreryScene({
         ringView.group.quaternion.copy(sceneRingQuaternion(spinFrame));
         group.add(ringView.group);
         item.rings.push(ringView);
+        ringSystems.push(ringView);
         if (star || schematic) starRingViews.set(node.id, ringView);
       }
       // M3 Priority 8: asteroid belts are GPU point fields, never a solid
@@ -1152,6 +1160,7 @@ export function OrreryScene({
         outerM: item.rings[0].model.profile!.outerM, radiusM: item.sourceRadiusMetres, metresPerUnit: linearMetresPerUnit })));
     };
     reportRingDisplay();
+    const atmosphereRingCompositor = createAtmosphereRingCompositor(ringSystems, atmosphereShells, atmosphereDecks);
     if (import.meta.env.DEV) renderer.domElement.dataset.ringSystems = JSON.stringify([...ringModels.values()].map(model => ({
       id: model.hostId, kind: model.hostKind, drawn: model.rings.length, samples: model.profile?.samples ?? 0,
       meanTau: model.rings.map(r => +r.meanTau.toFixed(4)), compositions: model.rings.map(r => r.composition),
@@ -1501,6 +1510,7 @@ export function OrreryScene({
         }
       }
       if (resolvedClouds.size) updateCloudVisibility(activeCamera, showingMap);
+      atmosphereRingCompositor?.update(activeCamera, !showingMap);
       if (activeMap) {
         // Render the existing angular sky with a perspective projection.
         // The orthographic bodies pan and zoom independently of the sky.
@@ -2645,6 +2655,7 @@ export function OrreryScene({
         haloMap.dispose();
         for (const texture of textures.values()) texture.dispose();
         for (const terrain of terrains.values()) terrain.dispose();
+        atmosphereRingCompositor?.dispose();
         for (const shells of terrainShells) shells.dispose();
         for (const sky of atmosphereShells) sky.dispose();
         for (const item of tracker.values()) for (const ring of item.rings) ring.dispose();
