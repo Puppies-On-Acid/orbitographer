@@ -5,7 +5,7 @@ import { bandedChoirDemo } from './gasDemo.ts';
 import type { BodyRecord, RawScan, SystemSnapshot } from './types.ts';
 
 /**
- * Fourteen explicitly SYNTHETIC, in-app visual QA systems. These are not game
+ * Explicitly SYNTHETIC, in-app visual QA systems. These are not game
  * discoveries or journal scans and are NEVER inserted into the SQLite catalog.
  * Only the selected system's renderer is mounted; the snapshots contain no
  * images, shaders or GPU allocations.
@@ -448,6 +448,34 @@ const HOLLOW: DemoPlan = {
 const PALE = whiteDwarfPlan(['DA', 'D', 'DAB', 'DAO', 'DAZ', 'DAV']);
 const ASH = whiteDwarfPlan(['DB', 'DBZ', 'DBV', 'DO', 'DOV', 'DQ', 'DC', 'DCV', 'DX']);
 
+/** A close moon for in-app limb overlap and foreground disk checks. */
+function cyanTransitDemo(): SystemSnapshot {
+  const address = '9007199254756999', label = 'Cyan Transit';
+  const record = (id: number, part: string, kind: BodyRecord['kind'], fields: RawScan): BodyRecord => ({
+    id, name: label + ' ' + part, kind,
+    scan: { timestamp: EPOCH, BodyID: id, StarSystem: label, SystemAddress: address, ...fields }
+  });
+  const orbit = (axis: number, period: number, angle: number, parents: Record<string, number>[]) => ({
+    Parents: parents, SemiMajorAxis: axis, OrbitalPeriod: period, Eccentricity: 0,
+    Periapsis: 0, OrbitalInclination: 0, AscendingNode: 0, MeanAnomaly: angle
+  });
+  const nitrogen = { Atmosphere: 'Nitrogen atmosphere', AtmosphereType: 'Nitrogen',
+    AtmosphereComposition: [{ Name: 'Nitrogen', Percent: 100 }] };
+  const planetAxis = 1.35 * AU_M, moonAxis = 12e6, planetMass = 0.31;
+  const moonPeriod = 2 * Math.PI * Math.sqrt(moonAxis ** 3 / (3.986004418e14 * planetMass));
+  return { address, name: label + ' · DEMO', bodies: [
+    record(0, 'A', 'Star', { StarType: 'G', Subclass: 2, Luminosity: 'V', Radius: SOLAR_RADIUS,
+      StellarMass: 1, SurfaceTemperature: 5772, RotationPeriod: 2.2e6, AxialTilt: 0.12 }),
+    record(1, 'A 1', 'Planet', { PlanetClass: 'Rocky body', Radius: 5.4e6, MassEM: planetMass,
+      SurfaceGravity: 4.24, SurfacePressure: 76_000, SurfaceTemperature: 350, RotationPeriod: 36_000,
+      AxialTilt: .15, ...nitrogen, ...orbit(planetAxis, 2 * Math.PI * Math.sqrt(planetAxis ** 3 / SOLAR_GM), 0, [{ Star: 0 }]) }),
+    record(2, 'A 1 a', 'Planet', { PlanetClass: 'Rocky ice body', Radius: 3.2e6, MassEM: .085,
+      SurfaceGravity: 3.31, SurfacePressure: 62_000, SurfaceTemperature: 240, RotationPeriod: moonPeriod, TidalLock: true,
+      ...nitrogen, ...orbit(moonAxis, moonPeriod, 79,
+        [{ Planet: 1 }, { Star: 0 }]) })
+  ] };
+}
+
 /** The original Asterion binary remains the startup fixture, unchanged. */
 export const DEMO_SYSTEMS: readonly SystemSnapshot[] = [
   DEMO_SYSTEM,
@@ -469,7 +497,8 @@ export const DEMO_SYSTEMS: readonly SystemSnapshot[] = [
   // M5 Package E: coplanar binary-lit system for mutual eclipses (ORR-089).
   syzygyVeilDemo(),
   // Pre-M6 gas-giant refinement: every gas family plus single-field contrasts.
-  bandedChoirDemo()
+  bandedChoirDemo(),
+  cyanTransitDemo()
 ];
 
 /** Curated representative environments (pinned by tests; never journal data). */

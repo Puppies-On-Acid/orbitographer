@@ -11,10 +11,10 @@ const PLANET_CLASSES: readonly PlanetClassKey[] = [
   'waterLife', 'waterGiantLife', 'waterGiant', 'helium', 'heliumRich'
 ];
 
-test('fifteen discoverable synthetic systems cover all 49 rendered stellar literals', () => {
+test('sixteen discoverable synthetic systems cover all 49 rendered stellar literals', () => {
   // M5 Package D added Umbral Harbor and Hollow Cinder (ultracool lighting);
   // M5 Package E added Syzygy Veil (mutual eclipses); pre-M6 added Banded Choir (gas giants).
-  assert.equal(DEMO_SYSTEMS.length, 15);
+  assert.equal(DEMO_SYSTEMS.length, 16);
   const stellarTypes = new Set(DEMO_SYSTEMS.flatMap(s =>
     s.bodies.filter(b => b.kind === 'Star').map(b => String(b.scan.StarType))));
   assert.deepEqual([...stellarTypes].sort(), [...STELLAR_RENDERED_FAMILIES].sort());
