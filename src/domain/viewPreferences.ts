@@ -6,6 +6,8 @@ import { DEFAULT_RENDER_FEATURES } from './renderFeatures.ts';
 import type { SkyMode, SkyQuality } from './galacticSky.ts';
 import type { NebulaVisibility } from './planetaryNebulaInterior.ts';
 import type { NebulaPreviewMode } from './nebulaVolumes.ts';
+import { DEFAULT_ATMOSPHERIC_DETAIL } from './atmosphericClouds.ts';
+import type { AtmosphericDetail } from './atmosphericClouds.ts';
 import type { CameraRotationMode } from './orbitNavigation.ts';
 
 /**
@@ -39,6 +41,7 @@ export interface ViewPreferences {
   /** Requested quality (High may still fall back to Standard without verified assets). */
   readonly textureQuality: TextureQuality;
   readonly planetDisplayMode: 'exploration' | 'physical';
+  readonly atmosphericDetail: AtmosphericDetail;
   readonly brownDwarfEnhanced: boolean;
   readonly youngStarEnvironment: boolean;
   readonly evolvedStarEnvironment: boolean;
@@ -54,7 +57,7 @@ export interface ViewPreferences {
 /** The application defaults (identical to every store's own default). */
 export const DEFAULT_VIEW_PREFERENCES: ViewPreferences = Object.freeze({
   workspaceView: 'orrery', distanceMode: 'logarithmic', bodySizeMode: 'exaggerated', showOrbitLines: true, showBodyLabels: false, showMapBodyLabels: true, recordedDataOnly: false, cameraRotation: 'unrestricted',
-  textureQuality: DEFAULT_TEXTURE_QUALITY, planetDisplayMode: 'exploration',
+  textureQuality: DEFAULT_TEXTURE_QUALITY, planetDisplayMode: 'exploration', atmosphericDetail: DEFAULT_ATMOSPHERIC_DETAIL,
   brownDwarfEnhanced: false, youngStarEnvironment: false, evolvedStarEnvironment: false, compactStarEffects: false, stellarInteractions: false,
   skyMode: 'galactic', skyQuality: 'enhanced', nebulaVisibility: 'natural', nebulaPreviews: 'illustrative',
   features: DEFAULT_RENDER_FEATURES
@@ -63,7 +66,7 @@ export const DEFAULT_VIEW_PREFERENCES: ViewPreferences = Object.freeze({
 const ENUMS: { readonly [K in keyof ViewPreferences]?: readonly string[] } = {
   workspaceView: ['orrery', 'system-map'], cameraRotation: ['unrestricted', 'restricted'],
   distanceMode: ['logarithmic', 'linear'], bodySizeMode: ['exaggerated', 'real'], textureQuality: TEXTURE_QUALITIES,
-  planetDisplayMode: ['exploration', 'physical'], skyMode: ['galactic', 'classic', 'off'], skyQuality: ['basic', 'enhanced'],
+  planetDisplayMode: ['exploration', 'physical'], atmosphericDetail: ['natural', 'enhanced'], skyMode: ['galactic', 'classic', 'off'], skyQuality: ['basic', 'enhanced'],
   nebulaVisibility: ['natural', 'enhanced'], nebulaPreviews: ['illustrative', 'established']
 };
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);

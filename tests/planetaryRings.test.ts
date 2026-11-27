@@ -426,7 +426,7 @@ test('orrery and inspector share the ring model, material, shadows and orientati
   for (const source of [orrery, inspector]) {
     assert.match(source, /ringModel\(/);
     assert.match(source, /createRingSystem\(/);
-    assert.match(source, /createTerrestrialShells\(terrestrial, terrain\.cloud, optics, ringShadow\)/);
+    assert.match(source, /createTerrestrialShells\(surface\.cloudDeck, optics, ringShadow, surface\.aerosol,/);
     assert.match(source, /starRingLights\(/);
     assert.doesNotMatch(source, /new THREE\.RingGeometry\(bounds|opacity: 0\.47|opacity: 0\.62/, 'old uniform translucent placeholders removed');
   }

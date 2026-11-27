@@ -314,7 +314,7 @@ test('orrery and inspector consume one render plan; off creates no work', () => 
   const app = read('../src/ui/App.tsx');
   for (const source of [orrery, preview]) {
     assert.match(source, /const plan = renderPlan\(surfaceMode, \{ craters: featureCraters, atmospheres: featureAtmospheres,/);
-    assert.match(source, /\{ craters: plan\.craters, clouds: plan\.clouds \}\);/);
+    assert.match(source, /\{ craters: plan\.craters, clouds: plan\.clouds && atmosphereOn(?: && !schematic)?, tree(?:: lightingTree)? \}\);/);
     assert.match(source, /surface\.stellar && \(plan\.stellarPlasma \|\| surface\.stellar\.environment\)/);
     assert.match(source, /plasma: plan\.stellarPlasma \}/);
   }

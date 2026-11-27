@@ -115,7 +115,12 @@ test('missing measurements are never invented: illustrative fallbacks are labell
   // Composition not recorded: an assumption from the recorded type, flagged.
   const typed = assessAtmosphere({ ...EARTH, AtmosphereComposition: undefined })!;
   assert.equal(typed.facts.compositionSource, 'assumed from atmosphere type');
-  assert.ok(typed.notes.derived.some(n => /AtmosphereComposition not recorded: assumed/.test(n)));
+  assert.equal(typed.optics!.rayleighProvenance, 'illustrative');
+  assert.equal(typed.optics!.geometryProvenance, 'illustrative');
+  assert.match(typed.summary, /ILLUSTRATIVE/);
+  assert.ok(typed.notes.illustrative.some(n => /AtmosphereComposition missing or unusable: assumed/.test(n)));
+  assert.ok(typed.notes.illustrative.some(n => /Rayleigh optical depth/.test(n)));
+  assert.ok(!typed.notes.derived.some(n => /Rayleigh optical depth|Scale height H/.test(n)));
   // Unknown gas names are reported, not guessed.
   const odd = assessAtmosphere({ ...EARTH, AtmosphereComposition: [{ Name: 'Nitrogen', Percent: 90 }, { Name: 'Xenonium', Percent: 10 }] })!;
   assert.ok(odd.notes.unknown.some(n => /xenonium/i.test(n)));
@@ -123,6 +128,23 @@ test('missing measurements are never invented: illustrative fallbacks are labell
   assert.equal(odd.facts.composition.nitrogen, 90);
   assert.equal(odd.facts.composition.unresolved, 10);
   assert.ok(odd.notes.illustrative.some(n => /proxy/.test(n)));
+  assert.equal(odd.optics!.rayleighProvenance, 'illustrative');
+});
+
+test('aggregate metals retain the generic heavy-vapour optics without being labelled as recorded iron', () => {
+  const scan = { ...EARTH, AtmosphereType: 'MetallicVapour', Atmosphere: 'Hot metallic vapour atmosphere',
+    SurfacePressure: 80e6, SurfaceTemperature: 2800 };
+  const iron = assessAtmosphere({ ...scan, AtmosphereComposition: [{ Name: 'Iron', Percent: 100 }] })!;
+  for (const name of ['Metals', 'Metallic vapour']) {
+    const aggregate = assessAtmosphere({ ...scan, AtmosphereComposition: [{ Name: name, Percent: 100 }] })!;
+    assert.deepEqual(aggregate.optics!.rayleighTau, iron.optics!.rayleighTau);
+    assert.doesNotMatch(aggregate.notes.recorded.join(' '), /iron vapour/);
+    assert.equal(aggregate.optics!.rayleighProvenance, 'illustrative');
+    assert.equal(aggregate.optics!.geometryProvenance, 'illustrative');
+  }
+  const unknown = assessAtmosphere({ ...scan, AtmosphereComposition: [{ Name: 'constructor', Percent: 100 }] })!;
+  assert.equal(unknown.facts.composition.unresolved, 100);
+  assert.ok(unknown.optics!.rayleighTau.every(Number.isFinite));
 });
 
 test('optical depth follows the recorded column: pressure, gravity and composition', () => {
@@ -398,10 +420,10 @@ test('orrery and inspector create, light and dispose the same atmosphere; BASE m
   assert.equal(surfaceRecipe(gas, classifyAppearance(gas), ADDRESS, 'm3-preview').atmosphere, null);
   const orrery = readFileSync(new URL('../src/rendering/OrreryScene.tsx', import.meta.url), 'utf8');
   const inspector = readFileSync(new URL('../src/rendering/BodyPreview3D.tsx', import.meta.url), 'utf8');
-  assert.match(orrery, /createAtmosphereShell\(optics\)/);
+  assert.match(orrery, /createAtmosphereShell\(optics, surface\.aerosol\)/);
   assert.match(orrery, /for \(const sky of atmosphereShells\) sky\.dispose\(\);/);
   assert.match(orrery, /sky\?\.updateLights\(set\)/);
-  assert.match(inspector, /createAtmosphereShell\(optics\)/);
+  assert.match(inspector, /createAtmosphereShell\(optics, surface\.aerosol\)/);
   assert.match(inspector, /sky\?\.dispose\(\);/);
   assert.match(inspector, /sky\?\.updateLights\(set, rotation\)/);
   // The Priority 4 tinted limb is retired: exactly one rim.

@@ -10,6 +10,7 @@ import {
   RENDER_FEATURE_TEXT, VIEW_PRESETS, featureApplies, featureInactiveNote, type RenderFeature, type ViewPreset
 } from '../domain/renderFeatures.ts';
 import { useTerrestrialLibrary } from '../rendering/terrestrialView.ts';
+import { setAtmosphericDetail, useAtmosphericDetail } from '../rendering/atmosphericDetailView.ts';
 import { setPlanetDisplayMode, usePlanetDisplayMode } from '../rendering/planetDisplayView.ts';
 import { toggleBrownDwarfView, useBrownDwarfView } from '../rendering/brownDwarfView.ts';
 import { toggleYoungStarEnvironment, useYoungStarEnvironment } from '../rendering/youngStarView.ts';
@@ -120,6 +121,7 @@ export function ViewSettings(props: Props) {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const planetMode = usePlanetDisplayMode();
+  const atmosphericDetail = useAtmosphericDetail();
   const brownEnhanced = useBrownDwarfView();
   const youngEnvironment = useYoungStarEnvironment();
   const evolvedEnvironment = useEvolvedStarEnvironment();
@@ -222,6 +224,14 @@ export function ViewSettings(props: Props) {
           options={[
             { value: 'exploration', label: 'Exploration', title: 'Exploration reveals dim planetary materials with adaptive neutral visibility assistance. Both views share this setting; scientific values are unchanged.' },
             { value: 'physical', label: 'Physical', title: 'Physical shows only calculated stellar light (no assistance), through an observer exposure that adapts partially and boundedly to dim systems; it adds no light. Both views share this setting; scientific values are unchanged.' }
+          ]} />
+        <Segmented setting="atmospheric-detail" label="Atmospheric detail" value={atmosphericDetail} onChange={setAtmosphericDetail}
+          disabled={!featureApplies('atmospheres', texture) || !features.atmospheres}
+          note={!featureApplies('atmospheres', texture) ? featureInactiveNote('atmospheres', texture)
+            : !features.atmospheres ? 'Available when Atmospheres & clouds is on.' : undefined}
+          options={[
+            { value: 'natural', label: 'Natural', title: 'Show modeled cloud and haze structure with restrained contrast.' },
+            { value: 'enhanced', label: 'Enhanced', title: 'Emphasize plausible cloud and haze structure without changing atmospheric opacity.' }
           ]} />
         {feature('craters', 'craters')}
         {feature('atmospheres', 'atmospheres')}

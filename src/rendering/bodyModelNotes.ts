@@ -30,7 +30,9 @@ import { pulsarBeamModel } from '../domain/neutronEmission.ts';
 import { environmentFitText, youngStarEnvironment } from '../domain/youngStarEnvironment.ts';
 import type { EnvironmentFit } from '../domain/youngStarEnvironment.ts';
 import { terrestrialRecipe, terrestrialSummary } from '../domain/terrestrialRecipe.ts';
-import { assessAtmosphere } from '../domain/atmosphereOptics.ts';
+import { atmosphericAerosol, cloudDeckFor } from '../domain/atmosphericClouds.ts';
+import { GASES, assessAtmosphere } from '../domain/atmosphereOptics.ts';
+import { interpretAtmosphere } from '../domain/atmosphericInterpretation.ts';
 import { gasRecipe } from '../domain/gasAppearance.ts';
 import { ringModel } from '../domain/planetaryRings.ts';
 import { computeSystemIllumination, systemSources } from '../domain/stellarRadiometry.ts';
@@ -325,16 +327,47 @@ export function buildBodyModelNotes(input: BodyModelNoteInput): BodyModelNote[] 
     // M3 Priority 5: atmosphere provenance (recorded / derived / illustrative / unknown).
     const atmosphere = assessAtmosphere(body.scan);
     if (atmosphere) {
+      let summary = atmosphere.summary;
       const lines2 = [...atmosphere.notes.recorded.map(n => 'Recorded: ' + n), ...atmosphere.notes.derived.map(n => 'Derived: ' + n),
         ...atmosphere.notes.illustrative.map(n => 'Illustrative: ' + n), ...atmosphere.notes.unknown.map(n => 'Unknown: ' + n)];
+      const science = atmosphere.state === 'atmosphere' && terrain.mode === 'overlay' ? interpretAtmosphere(body.scan) : null;
+      if (science) {
+        if (science.recordedComposition) {
+          lines2.push('Recorded composition: ' + science.recordedComposition.map(entry => entry.name + ' ' + entry.percent + '%').join(', ') + '.');
+          if (science.unknownPercent) lines2.push('Unknown: ' + science.unknownPercent.toPrecision(5) + ' percentage points unidentified or unreported.');
+        }
+        for (const limit of science.limits) lines2.push('Unknown: ' + limit);
+        if (science.surfaceInconsistencies.length) lines2.push('Data check: pure-component surface saturation exceeded for ' +
+          science.surfaceInconsistencies.map(gas => GASES[gas].label).join(', ') + '. Recorded values kept.');
+        if (science.scaleHeightM) lines2.push('Derived: known-mixture ideal scale height ≈ ' + formatLength(science.scaleHeightM) + '.');
+        const layer = science.layer;
+        const { optics, aerosol } = atmosphericAerosol(atmosphere.optics, science, systemAddress, body.id, body.scan);
+        const deck = cloudDeckFor(terrain, body, systemAddress, science, optics, lightingTree);
+        if (layer) {
+          lines2.push('Illustrative: ' + GASES[layer.species].label + ' ' + layer.phase + ' candidate at ≈ ' + formatLength(layer.altitudeM) +
+            ' above the surface (' + formatLength(layer.altitudeRangeM[0]) + ' to ' + formatLength(layer.altitudeRangeM[1]) +
+            ' across assumed cooling profiles, ' + layer.confidence + ').');
+          lines2.push('Illustrative: the assumed hydrostatic profile cools as pressure falls. ' +
+            (deck ? 'Display shell placed using the atmosphere’s display scale height.' : 'The candidate does not fit the represented atmosphere.'));
+        } else lines2.push('Cloud layer: ' + (science.eligibility === 'clear' ? 'No eligible condensate in the modeled profile.' : 'Unresolved.'));
+        if (aerosol && optics) {
+          summary = 'Base ' + atmosphere.summary + ' · computed with additional illustrative aerosol';
+          lines2.push('Illustrative: ' + (aerosol.explanation ?? 'Faint ' + aerosol.family + ' haze scenario. Particle abundance and production are unknown.')
+            + ' Scenario aerosol τ₅₅₀ ≈ ' + optics.hazeTau[1].toPrecision(2) + '.');
+        }
+        if (optics && atmosphere.optics && optics.displayScaleHeight !== atmosphere.optics.displayScaleHeight) {
+          lines2.push('Illustrative: display height compressed to fit an optically thin outer boundary. The molecular column is preserved.');
+        }
+      }
+      if (atmosphere.state === 'atmosphere') lines2.push('Unknown: the journal contains no cloud, weather, or aerosol observations.');
       // Missing data only: an airless body or a recorded zero pressure is not a warning.
       const missing = atmosphere.state === 'unrecorded' || (atmosphere.optics === null && /unavailable/.test(atmosphere.summary));
       if (!plan.atmospheres) lines2.push(surfaceMode === 'm3-standard'
         ? 'Display: atmospheric scattering and clouds are not generated at Standard quality (recorded values unchanged).'
         : 'Display: atmospheric scattering switched off in View Settings (not generated; recorded values unchanged).');
-      notes.push({ id: 'atmosphere', title: 'Atmosphere', summary: atmosphere.summary, detail: lines2.join('\n'), warning: missing,
+      notes.push({ id: 'atmosphere', title: 'Atmosphere', summary, detail: lines2.join('\n'), warning: missing,
         chip: atmosphere.state === 'unrecorded' ? 'Atmosphere not recorded' : missing ? 'Atmosphere optics unavailable' : null,
-        data: { 'atmosphere-state': atmosphere.state } });
+        data: { 'atmosphere-state': atmosphere.state, ...(science ? { 'cloud-eligibility': science.eligibility } : {}) } });
     }
   }
 

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { AtmosphereOptics } from '../domain/atmosphereOptics.ts';
 import { ATMOSPHERE_MODEL_VERSION } from '../domain/atmosphereOptics.ts';
-import { ATMOSPHERE_SAMPLES, EXP_CAP, SHADOW_SOFTNESS, TAU_CAP } from '../domain/atmosphereScattering.ts';
+import { ATMOSPHERE_SAMPLES, DENSE_CHORD_MIN_TRANSITION, DENSE_CHORD_TRANSITION_SCALE, DENSE_CLIP_STEPS, DENSE_CUTOFF_TAU, EXP_CAP, SHADOW_SOFTNESS, TAU_CAP } from '../domain/atmosphereScattering.ts';
 import { PHYSICAL_LIGHT_SHADER_SOURCES } from './lightingDisplay.ts';
 import { ECLIPSE_FRAGMENT_LIBRARY } from './eclipseShader.ts';
 
@@ -20,7 +20,7 @@ import { ECLIPSE_FRAGMENT_LIBRARY } from './eclipseShader.ts';
  * The camera ray is reconstructed from the fragment's view-space position
  * (camera at the origin), never from a large camera-minus-centre difference.
  */
-export const ATMOSPHERE_PROGRAM = ATMOSPHERE_MODEL_VERSION;
+export const ATMOSPHERE_PROGRAM = ATMOSPHERE_MODEL_VERSION + ':chemistry-2';
 /** Forward-scattering brightening of thin, backlit cloud (dimensionless). */
 export const CLOUD_FORWARD_SCATTER = 0.35;
 export const CLOUD_FORWARD_G = 0.6;
@@ -32,6 +32,10 @@ export interface AtmosphereUniforms {
   atmoHazeAlbedo: { value: THREE.Vector3 };
   atmoMultiple: { value: THREE.Vector3 };
   atmoHazeG: { value: number };
+  atmoAerosolAxis: { value: THREE.Vector3 };
+  atmoAerosolShape: { value: THREE.Vector2 };
+  atmoFlow: { value: number };
+  atmoCloudContrast: { value: number };
   atmoH: { value: number };
   atmoHazeH: { value: number };
   atmoTop: { value: number };
@@ -44,6 +48,7 @@ export function createAtmosphereUniforms(o: AtmosphereOptics, layer: number): At
   return {
     atmoRayleigh: { value: v(o.rayleighTau) }, atmoAbsorb: { value: v(o.absorptionTau) }, atmoHaze: { value: v(o.hazeTau) },
     atmoHazeAlbedo: { value: v(o.hazeAlbedo) }, atmoMultiple: { value: v(o.multipleScattering) }, atmoHazeG: { value: o.hazeG },
+    atmoAerosolAxis: { value: new THREE.Vector3() }, atmoAerosolShape: { value: new THREE.Vector2() }, atmoFlow: { value: 0.5 }, atmoCloudContrast: { value: 1 },
     atmoH: { value: o.displayScaleHeight }, atmoHazeH: { value: o.hazeScaleHeight }, atmoTop: { value: o.topAltitude }, atmoLayer: { value: layer }
   };
 }
@@ -53,17 +58,28 @@ const f = (x: number) => Number.isInteger(x) ? x.toFixed(1) : String(x);
 /** Vertex additions: planet centre and radius in view space (constant per draw). */
 export const ATMOSPHERE_VERTEX_DECLARATIONS = `
 uniform float atmoLayer;
+uniform vec3 atmoAerosolAxis;
+varying vec3 vAtmoAerosolAxis;
 varying vec3 vAtmoCenter;
-varying float vAtmoScale;`;
+varying float vAtmoScale;
+#ifdef ATMO_DENSE
+varying vec3 vAtmoSpinAxis;
+#endif`;
 export const ATMOSPHERE_VERTEX_BODY = `
 vAtmoCenter = ( modelViewMatrix * vec4( 0.0, 0.0, 0.0, 1.0 ) ).xyz;
-vAtmoScale = length( ( modelViewMatrix * vec4( 1.0, 0.0, 0.0, 0.0 ) ).xyz ) / atmoLayer;`;
+vAtmoScale = length( ( modelViewMatrix * vec4( 1.0, 0.0, 0.0, 0.0 ) ).xyz ) / atmoLayer;
+vAtmoAerosolAxis = ( mat3( modelViewMatrix ) * atmoAerosolAxis ) / ( vAtmoScale * atmoLayer );
+#ifdef ATMO_DENSE
+vAtmoSpinAxis = normalize( modelViewMatrix[1].xyz );
+#endif`;
 
 /** Fragment library. Requires the physical-light uniforms to be declared first. */
 export const ATMOSPHERE_FRAGMENT_LIBRARY = `
 #define ATMO_SAMPLES ${ATMOSPHERE_SAMPLES}
 #define ATMO_SQRT_HALF_PI 1.2533141373155
 #define ATMO_TAU_CAP ${f(TAU_CAP)}
+#define ATMO_DENSE_CUTOFF ${f(DENSE_CUTOFF_TAU)}
+#define ATMO_DENSE_CLIP ${DENSE_CLIP_STEPS}
 #define ATMO_EXP_CAP ${f(EXP_CAP)}
 #define ATMO_SHADOW_SOFTNESS ${f(SHADOW_SOFTNESS)}
 uniform vec3 atmoRayleigh;
@@ -72,6 +88,13 @@ uniform vec3 atmoHaze;
 uniform vec3 atmoHazeAlbedo;
 uniform vec3 atmoMultiple;
 uniform float atmoHazeG;
+uniform vec2 atmoAerosolShape;
+#ifdef ATMO_DENSE
+uniform float atmoFlow;
+varying vec3 vAtmoSpinAxis;
+#endif
+uniform float atmoCloudContrast;
+varying vec3 vAtmoAerosolAxis;
 uniform float atmoH;
 uniform float atmoHazeH;
 uniform float atmoTop;
@@ -140,11 +163,93 @@ float atmoAerosolPhase( float cosT ) {
 vec3 atmoLightDirection( int i ) {
   return normalize( ( viewMatrix * vec4( physicalLightDirection[ i ], 0.0 ) ).xyz );
 }
+#ifdef ATMO_DENSE
+float atmoMinTau( vec3 tau ) { return min( tau.r, min( tau.g, tau.b ) ); }
+vec3 atmoDenseRayDepth( vec3 p, vec3 toCam, vec3 camTau ) {
+  float r = length( p );
+  return max( vec3( 0.0 ), atmoDepth( r, dot( p, toCam ) / r ) - camTau );
+}
+// Coordinates at the outward intersection of an illustrative photosphere.
+// Disk and limb use the same region for a grazing ray.
+float atmoUpperContrast( vec3 p, vec3 toCam ) {
+  if ( atmoAerosolShape.x <= 0.0 ) return 1.0;
+  float photosphere = 1.0 + min( 0.75 * atmoTop, atmoH * log( 1.0 + atmoRayleigh.g + atmoAbsorb.g ) );
+  vec3 impact = p - dot( p, toCam ) * toCam;
+  float chord2 = photosphere * photosphere - dot( impact, impact );
+  // A source region has depth. Soften the grazing intersection instead of
+  // freezing the pattern abruptly at a sharp photosphere silhouette.
+  float transition = max( ${f(DENSE_CHORD_MIN_TRANSITION)}, ${f(DENSE_CHORD_TRANSITION_SCALE)} * atmoHazeH );
+  float front = sqrt( max( 1e-6, 0.5 * ( chord2 + sqrt( chord2 * chord2 + transition * transition ) ) ) );
+  vec3 n = normalize( impact + toCam * front );
+  float lat = dot( n, vAtmoSpinAxis );
+  float x = dot( n, vAtmoAerosolAxis );
+  float z = dot( n, cross( vAtmoSpinAxis, vAtmoAerosolAxis ) );
+  float fine = atmoAerosolShape.y;
+  float sheets = sin( lat * ( 9.0 + 5.0 * fine ) + 1.8 * sin( 5.0 * x - 4.0 * z ) + 0.6 * sin( 12.0 * z ) );
+  float fields = 0.62 * sin( ( 4.0 + 3.0 * fine ) * x - 3.0 * lat + 1.7 * sin( 6.0 * z + 2.0 * lat ) )
+               + 0.38 * sin( ( 6.0 + 5.0 * fine ) * z + 6.0 * lat + sin( 8.0 * x ) );
+  return 1.0 + atmoAerosolShape.x * mix( fields, sheets, atmoFlow );
+}
+vec3 atmoDenseSegment( vec3 start, vec3 dir, float len, vec3 toCam, vec3 camTau ) {
+  bool forward = dot( dir, toCam ) > 0.0;
+  vec3 origin = forward ? start + dir * len : start;
+  vec3 nearTau = atmoDenseRayDepth( origin, toCam, camTau );
+  if ( atmoMinTau( nearTau ) >= ATMO_DENSE_CUTOFF ) return vec3( 0.0 );
+  float extent = len;
+  if ( atmoMinTau( atmoDenseRayDepth( origin - toCam * len, toCam, camTau ) ) > ATMO_DENSE_CUTOFF ) {
+    float low = 0.0, high = len;
+    for ( int j = 0; j < ATMO_DENSE_CLIP; j ++ ) {
+      float middle = 0.5 * ( low + high );
+      if ( atmoMinTau( atmoDenseRayDepth( origin - toCam * middle, toCam, camTau ) ) < ATMO_DENSE_CUTOFF )
+        low = middle;
+      else high = middle;
+    }
+    extent = high;
+  }
+  vec3 sum = vec3( 0.0 );
+  vec3 nearT = exp( -min( nearTau, vec3( ATMO_TAU_CAP ) ) );
+  vec3 aerosolAlbedo = min( vec3( 1.0 ), atmoHazeAlbedo * atmoUpperContrast( start, toCam ) );
+  float previousS = 0.0;
+  for ( int k = 0; k < ATMO_SAMPLES; k ++ ) {
+    float u = float( k + 1 ) / float( ATMO_SAMPLES );
+    float s = extent * ( forward ? u * ( 2.0 - u ) : u * u );
+    vec3 farT = exp( -min( atmoDenseRayDepth( origin - toCam * s, toCam, camTau ), vec3( ATMO_TAU_CAP ) ) );
+    vec3 p = origin - toCam * ( 0.5 * ( previousS + s ) );
+    float r = length( p ), h = max( 0.0, r - 1.0 );
+    float gas = exp( -h / atmoH ) / atmoH, aerosol = exp( -h / atmoHazeH ) / atmoHazeH;
+    vec3 sR = atmoRayleigh * gas, sA = atmoHaze * aerosolAlbedo * aerosol;
+    vec3 extinction = ( atmoRayleigh + atmoAbsorb ) * gas + atmoHaze * aerosol;
+    vec3 weight = max( vec3( 0.0 ), nearT - farT ) / max( vec3( 1e-30 ), extinction );
+    weight *= 1.0 - smoothstep( 0.85 * atmoTop, atmoTop, h );
+    for ( int i = 0; i < PHYSICAL_LIGHT_MAX; i ++ ) {
+      if ( i >= physicalLightCount ) break;
+      vec3 L = atmoLightDirection( i );
+      float cosT = -dot( toCam, L ), muS = dot( p, L ) / r;
+      float pr = 0.0596831 * ( 1.0 + cosT * cosT );
+      vec3 single = ( sR * pr + sA * atmoAerosolPhase( cosT ) ) * atmoSun( p, L );
+      vec3 multiple = ( sR + sA ) * atmoMultiple * ( 0.0795775 * smoothstep( -0.15, 0.25, muS ) * max( 0.0, muS ) );
+      sum += physicalLightColor[ i ] * eclipseVis[ i ] * ( single + multiple ) * weight;
+    }
+    previousS = s;
+    nearT = farT;
+  }
+  return sum;
+}
+#endif
 // Single + approximate multiple scattering along a segment starting at its
 // densest point, samples bunched quadratically toward the start.
 vec3 atmoSegment( vec3 start, vec3 dir, float len, vec3 toCam, vec3 camTau ) {
   vec3 sum = vec3( 0.0 );
   if ( len <= 0.0 ) return sum;
+#ifdef ATMO_DENSE
+  return atmoDenseSegment( start, dir, len, toCam, camTau );
+#else
+  // Vary only the aerosol source. Extinction remains identical between modes.
+  float aerosolShade = 1.0;
+  if ( atmoAerosolShape.x > 0.0 ) {
+    float latitude = dot( normalize( start ), vAtmoAerosolAxis );
+    aerosolShade += atmoAerosolShape.x * cos( latitude * atmoAerosolShape.y * 6.2831853 );
+  }
   for ( int k = 0; k < ATMO_SAMPLES; k ++ ) {
     float u = ( float( k ) + 0.5 ) / float( ATMO_SAMPLES );
     float s = len * u * u, ds = len * 2.0 * u / float( ATMO_SAMPLES );
@@ -154,7 +259,7 @@ vec3 atmoSegment( vec3 start, vec3 dir, float len, vec3 toCam, vec3 camTau ) {
     float rhoGas = exp( -h / atmoH ) / atmoH * fade;
     float rhoAer = exp( -h / atmoHazeH ) / atmoHazeH * fade;
     vec3 tView = exp( -min( max( atmoDepth( r, dot( p, toCam ) / r ) - camTau, vec3( 0.0 ) ), vec3( ATMO_TAU_CAP ) ) );
-    vec3 sR = atmoRayleigh * rhoGas, sA = atmoHaze * atmoHazeAlbedo * rhoAer;
+    vec3 sR = atmoRayleigh * rhoGas, sA = atmoHaze * atmoHazeAlbedo * ( rhoAer * aerosolShade );
     for ( int i = 0; i < PHYSICAL_LIGHT_MAX; i ++ ) {
       if ( i >= physicalLightCount ) break;
       vec3 L = atmoLightDirection( i );
@@ -170,6 +275,7 @@ vec3 atmoSegment( vec3 start, vec3 dir, float len, vec3 toCam, vec3 camTau ) {
     }
   }
   return sum;
+#endif
 }
 // Aerial perspective of a visible surface / cloud point.
 vec3 atmoAerial( vec3 point, vec3 toCam, float camDist, out vec3 T ) {

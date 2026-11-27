@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import type { AerosolAppearance } from '../domain/atmosphericClouds.ts';
+import { getAtmosphericDetail } from './atmosphericDetailView.ts';
 import type { AtmosphereOptics } from '../domain/atmosphereOptics.ts';
 import type { DisplayLightSet } from './lightingDisplay.ts';
 import { PHYSICAL_LIGHT_PROGRAM, createPhysicalLightUniforms, patchPhysicalLightShader, writePhysicalLights } from './physicalLightMaterial.ts';
@@ -22,9 +24,25 @@ function replaceOnce(source: string, search: string, replacement: string, label:
   return source.slice(0, index) + replacement + source.slice(index + search.length);
 }
 
-function patchVertex(shader: THREE.WebGLProgramParametersWithUniforms, extraDeclarations = '', extraBody = '') {
-  shader.vertexShader = replaceOnce(shader.vertexShader, '#include <common>', '#include <common>' + ATMOSPHERE_VERTEX_DECLARATIONS + extraDeclarations, 'vertex common');
+function patchVertex(shader: THREE.WebGLProgramParametersWithUniforms, dense: boolean, extraDeclarations = '', extraBody = '') {
+  const mode = dense ? '\n#define ATMO_DENSE\n' : '';
+  shader.vertexShader = replaceOnce(shader.vertexShader, '#include <common>', '#include <common>' + mode + ATMOSPHERE_VERTEX_DECLARATIONS + extraDeclarations, 'vertex common');
   shader.vertexShader = replaceOnce(shader.vertexShader, '#include <project_vertex>', '#include <project_vertex>' + ATMOSPHERE_VERTEX_BODY + extraBody, 'project_vertex');
+}
+
+function configureAtmosphericDetail(material: THREE.Material, uniforms: ReturnType<typeof createAtmosphereUniforms>,
+  aerosol: AerosolAppearance | null, deck?: 'legacy' | 'chemistry') {
+  if (!aerosol && !deck) return;
+  if (aerosol) {
+    uniforms.atmoAerosolAxis.value.fromArray(aerosol.axis);
+    uniforms.atmoFlow.value = aerosol.flow ?? .5;
+  }
+  material.onBeforeRender = () => {
+    const enhanced = getAtmosphericDetail() === 'enhanced';
+    if (aerosol) uniforms.atmoAerosolShape.value.set(aerosol.modulation * (enhanced ? 1 : .42), aerosol.order);
+    // The deck's alpha, optical path, and colour ratios stay the same.
+    if (deck) uniforms.atmoCloudContrast.value = deck === 'legacy' ? (enhanced ? 1 : .88) : (enhanced ? 1.16 : 1);
+  };
 }
 
 /**
@@ -46,19 +64,27 @@ function patchVertex(shader: THREE.WebGLProgramParametersWithUniforms, extraDecl
  * highlights keep their hue (atmosphereToneMap.ts; mid-tones = standard ACES).
  */
 export function configureAtmosphericLighting(material: THREE.MeshStandardMaterial, optics: AtmosphereOptics,
-  kind: 'surface' | 'cloud', layer = 1, ringShadow: RingShadowSource | null = null): LightWriter {
+  kind: 'surface' | 'cloud', layer = 1, ringShadow: RingShadowSource | null = null,
+  aerosol: AerosolAppearance | null = null, deck?: 'legacy' | 'chemistry'): LightWriter {
   const lights = createPhysicalLightUniforms();
   lights.eclipseLayer.value = layer;
   const atmosphere = createAtmosphereUniforms(optics, layer);
+  const dense = optics.transport === 'dense';
+  const mode = dense ? '\n#define ATMO_DENSE\n' : '';
+  configureAtmosphericDetail(material, atmosphere, aerosol, deck);
   material.onBeforeCompile = shader => {
     patchPhysicalLightShader(shader, lights, 'standard');
     Object.assign(shader.uniforms, atmosphere);
-    patchVertex(shader);
+    patchVertex(shader, dense);
     let fragment = replaceOnce(shader.fragmentShader, PHYSICAL_DECLARATION_END,
-      PHYSICAL_DECLARATION_END + ATMOSPHERE_FRAGMENT_LIBRARY + ATMOSPHERE_SURFACE_POINT, 'physical declarations');
+      PHYSICAL_DECLARATION_END + mode + ATMOSPHERE_FRAGMENT_LIBRARY + ATMOSPHERE_SURFACE_POINT, 'physical declarations');
     fragment = replaceOnce(fragment, PHYSICAL_LIGHT_COLOR_LINE,
       'directLight.color = physicalLightColor[ i ] * eclipseVis[ i ] * atmoSun( atmoSurfacePoint(), directLight.direction );\n' +
       '  irradiance += physicalLightColor[ i ] * eclipseVis[ i ] * atmoSkylight( atmoSurfacePoint(), directLight.direction );', 'light colour');
+    if (kind === 'cloud') fragment = replaceOnce(fragment, '#include <map_fragment>', `
+      #include <map_fragment>
+      float cloudLuma = dot( diffuseColor.rgb, vec3( 0.2126, 0.7152, 0.0722 ) );
+      diffuseColor.rgb *= clamp( 1.0 + ( cloudLuma - 0.58 ) * ( atmoCloudContrast - 1.0 ), 0.9, 1.08 );`, 'cloud detail');
     const forward = kind !== 'cloud' ? '' : `
       {
         vec3 atmoNormal = atmoPoint / atmoLayer, atmoForward = vec3( 0.0 );
@@ -78,17 +104,17 @@ export function configureAtmosphericLighting(material: THREE.MeshStandardMateria
         vec3 atmoPoint = atmoSurfacePoint();
         ${forward}
         vec3 atmoT;
-        vec3 atmoS = atmoAerial( atmoPoint, -atmoRd, length( atmoView ) / vAtmoScale, atmoT );
+        vec3 atmoS = atmoAerial( ${dense ? '( atmoView - vAtmoCenter ) / vAtmoScale' : 'atmoPoint'}, -atmoRd, length( atmoView ) / vAtmoScale, atmoT );
         outgoingLight = outgoingLight * atmoT + atmoS;
       }
       #include <opaque_fragment>`, 'opaque_fragment');
-    fragment = replaceOnce(fragment, '#include <tonemapping_fragment>', ATMOSPHERE_TONE_MAPPING, 'tonemapping_fragment');
+    if (!dense) fragment = replaceOnce(fragment, '#include <tonemapping_fragment>', ATMOSPHERE_TONE_MAPPING, 'tonemapping_fragment');
     shader.fragmentShader = fragment;
     // M3 Priority 6: this body's rings attenuate each star's beam, its
     // skylight and (clouds) forward scattering. Not the view-path in-scatter.
     if (ringShadow) patchRingShadow(shader, ringShadow, layer);
   };
-  material.customProgramCacheKey = () => PHYSICAL_LIGHT_PROGRAM + ':standard:' + ATMOSPHERE_PROGRAM + ':' + kind + (ringShadow ? ':' + RING_SHADOW_PROGRAM : '');
+  material.customProgramCacheKey = () => PHYSICAL_LIGHT_PROGRAM + ':standard:' + ATMOSPHERE_PROGRAM + ':' + kind + (dense ? ':dense' : '') + (ringShadow ? ':' + RING_SHADOW_PROGRAM : '');
   return (set, rotation = null, extraFloor = 0) => writePhysicalLights(lights, set, rotation, extraFloor);
 }
 
@@ -109,21 +135,24 @@ export interface AtmosphereShell {
  * Output is premultiplied: in-scattered light plus background x mean
  * transmittance (bodies behind the limb are dimmed, not overwritten).
  */
-export function createAtmosphereShell(optics: AtmosphereOptics): AtmosphereShell {
+export function createAtmosphereShell(optics: AtmosphereOptics, aerosol: AerosolAppearance | null = null): AtmosphereShell {
   const outer = 1 + optics.topAltitude;
+  const dense = optics.transport === 'dense';
+  const mode = dense ? '\n#define ATMO_DENSE\n' : '';
   const geometry = new THREE.SphereGeometry(1, 96, 64);
   const material = new THREE.MeshBasicMaterial({
     color: 0xffffff, side: THREE.BackSide, transparent: true, depthWrite: false, depthTest: true,
     blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
-    blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor, dithering: true
+    blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor, dithering: !dense
   });
   const lights = createPhysicalLightUniforms();
   const atmosphere = createAtmosphereUniforms(optics, outer);
+  configureAtmosphericDetail(material, atmosphere, aerosol);
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, lights, atmosphere);
-    patchVertex(shader, '\nvarying vec3 vAtmoView;', '\nvAtmoView = mvPosition.xyz;');
+    patchVertex(shader, dense, '\nvarying vec3 vAtmoView;', '\nvAtmoView = mvPosition.xyz;');
     let fragment = replaceOnce(shader.fragmentShader, '#include <common>',
-      '#include <common>' + ATMOSPHERE_LIGHT_DECLARATIONS + ATMOSPHERE_FRAGMENT_LIBRARY + '\nvarying vec3 vAtmoView;', 'fragment common');
+      '#include <common>' + mode + ATMOSPHERE_LIGHT_DECLARATIONS + ATMOSPHERE_FRAGMENT_LIBRARY + '\nvarying vec3 vAtmoView;', 'fragment common');
     fragment = replaceOnce(fragment, '#include <opaque_fragment>', `
       {
         vec3 atmoT;
@@ -137,13 +166,21 @@ export function createAtmosphereShell(optics: AtmosphereOptics): AtmosphereShell
         diffuseColor.a = clamp( 1.0 - ( atmoT.r + atmoT.g + atmoT.b ) / 3.0, 0.0, 1.0 );
       }
       #include <opaque_fragment>`, 'opaque_fragment');
-    fragment = replaceOnce(fragment, '#include <tonemapping_fragment>', ATMOSPHERE_TONE_MAPPING, 'tonemapping_fragment');
+    if (!dense) fragment = replaceOnce(fragment, '#include <tonemapping_fragment>', ATMOSPHERE_TONE_MAPPING, 'tonemapping_fragment');
+    if (dense) {
+      fragment = replaceOnce(fragment, '#include <tonemapping_fragment>', `
+        gl_FragColor.rgb /= max( gl_FragColor.a, 1e-6 );
+        #include <tonemapping_fragment>`, 'straight radiance before tone mapping');
+      fragment = replaceOnce(fragment, '#include <colorspace_fragment>', `
+        #include <colorspace_fragment>
+        gl_FragColor.rgb *= gl_FragColor.a;`, 'premultiply after output conversion');
+    }
     shader.fragmentShader = fragment;
   };
-  material.customProgramCacheKey = () => ATMOSPHERE_PROGRAM + ':shell';
+  material.customProgramCacheKey = () => ATMOSPHERE_PROGRAM + ':shell' + (dense ? ':dense' : '');
   const mesh = new THREE.Mesh(geometry, material);
   mesh.scale.setScalar(outer);
-  // After the opaque surface (0) and the cloud deck (1).
+  // After the opaque disk and far ring. New decks draw over the gas path.
   mesh.renderOrder = 2;
   mesh.raycast = () => {};
   mesh.userData.atmosphereShell = true;

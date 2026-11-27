@@ -79,7 +79,7 @@ export const GASES: Readonly<Record<string, GasData>> = {
   unresolved: { label: 'unresolved gas (N₂-like optical proxy)', refractivity: 2.98e-4, king: 1.034, molarMass: 28.014 }
 };
 const GENERIC_GASES = new Set(['silicates', 'iron', 'unresolved']);
-const GAS_ALIASES: Readonly<Record<string, string>> = { sulfurdioxide: 'sulphurdioxide', silicatevapour: 'silicates', metallicvapour: 'iron', metals: 'iron' };
+const GAS_ALIASES: Readonly<Record<string, string>> = { sulfurdioxide: 'sulphurdioxide', silicatevapour: 'silicates' };
 
 /** Rayleigh scattering cross-section (m^2) of one molecule at wavelength (m). */
 export function rayleighCrossSection(gas: GasData, wavelengthM: number): number {
@@ -164,6 +164,8 @@ export interface AtmosphereFacts {
 }
 
 export interface AtmosphereOptics {
+  /** Optical-depth quadrature and shared dense display compositor. */
+  transport?: 'dense';
   version: typeof ATMOSPHERE_MODEL_VERSION;
   /** Vertical (zenith) optical depths, R/G/B. */
   rayleighTau: Rgb;
@@ -199,6 +201,10 @@ export interface AtmosphereAssessment {
 const fmt = (value: number, digits = 2) => value >= 100 ? value.toFixed(0) : value >= 10 ? value.toFixed(1) : value.toPrecision(digits);
 const fmtAtm = (pa: number) => fmt(pa / ATM) + ' atm';
 const compact = (value: string) => value.toLowerCase().replace(/[\s_-]/g, '');
+export function canonicalGasName(value: string): string {
+  const name = compact(value);
+  return Object.hasOwn(GAS_ALIASES, name) ? GAS_ALIASES[name] : name;
+}
 
 /**
  * Two-stream (hemispheric-mean) reflectance of a homogeneous slab of
@@ -274,9 +280,11 @@ export function mixture(composition: ReadonlyMap<string, number> | null, type: A
   if (composition && composition.size) {
     source = 'recorded';
     for (const [rawName, percent] of composition) {
-      const name = GAS_ALIASES[compact(rawName)] ?? compact(rawName);
+      const gas = canonicalGasName(rawName);
+      // Preserve the existing optical proxy without resolving the recorded metal species.
+      const name = gas === 'metallicvapour' || gas === 'metals' ? 'iron' : gas;
       if (!(percent > 0)) continue;
-      if (!GASES[name]) { unknownNames.push(rawName); continue; }
+      if (!Object.hasOwn(GASES, name)) { unknownNames.push(rawName); continue; }
       out[name] = (out[name] ?? 0) + percent;
     }
   }
@@ -335,13 +343,16 @@ export function assessAtmosphere(scan: RawScan): AtmosphereAssessment | null {
     const raw = [...env.composition!].sort((x, y) => y[1] - x[1]);
     const recordedTotal = raw.reduce((sum, [, v]) => sum + v, 0);
     notes.recorded.push('AtmosphereComposition (treated as mole fractions): ' + raw.map(([k, v]) =>
-      (GASES[GAS_ALIASES[k] ?? k]?.label ?? k) + ' ' + fmt(v, 3) + '%').join(', ') + '.');
+      (GASES[canonicalGasName(k)]?.label ?? k) + ' ' + fmt(v, 3) + '%').join(', ') + '.');
     if (Math.abs(recordedTotal - 100) > 0.5 || mix.unknownNames.length) notes.illustrative.push('Unresolved composition uses an explicitly assumed N₂-like optical/mass proxy; recognised percentages are preserved: ' + mixText + '.');
   }
-  else if (mix.source) notes.derived.push('AtmosphereComposition not recorded: assumed ' + mixText + ' from the recorded atmosphere type.');
+  else if (mix.source) notes.illustrative.push('AtmosphereComposition missing or unusable: assumed ' + mixText + ' from the recorded atmosphere type.');
   if (mix.unknownNames.length) notes.unknown.push('Unrecognised composition entries unresolved: ' + mix.unknownNames.join(', ') + '.');
   const generic = Object.keys(mix.composition).filter(k => GENERIC_GASES.has(k));
-  if (generic.length) notes.illustrative.push('No tabulated visible refractivity for ' + generic.map(k => GASES[k].label).join(', ') + ': generic heavy-molecule value used.');
+  if (generic.some(gas => gas !== 'unresolved')) {
+    notes.illustrative.push('Mineral and metallic gas optics use generic heavy-molecule proxies. Aggregate metal labels do not identify iron.');
+  }
+  const compositionIsDerived = mix.source === 'recorded' && !generic.length && !mix.unknownNames.length;
   const molar = Object.entries(mix.composition).reduce((sum, [k, v]) => sum + GASES[k].molarMass * v / 100, 0);
   facts.meanMolarMass = molar > 0 ? molar : null;
 
@@ -375,10 +386,10 @@ export function assessAtmosphere(scan: RawScan): AtmosphereAssessment | null {
       notes.unknown.push('Recorded column exceeds the stable ideal-gas/RGB model range; no atmosphere is fabricated.');
       return { ...base, state: 'atmosphere', optics: null, summary: 'Atmospheric optics unavailable · extreme recorded column outside model' };
     }
-    rayleighProvenance = mix.composition.unresolved ? 'illustrative' : 'derived';
-    notes.derived.push('Rayleigh optical depth τ(680/550/440 nm) = ' + rayleigh.map(t => fmt(t, 2)).join(' / ') +
+    rayleighProvenance = compositionIsDerived ? 'derived' : 'illustrative';
+    notes[rayleighProvenance].push('Rayleigh optical depth τ(680/550/440 nm) = ' + rayleigh.map(t => fmt(t, 2)).join(' / ') +
       ' from column P/g = ' + fmt(facts.columnKgM2, 3) + ' kg/m² and per-gas cross-sections.');
-    if (absorption[0] > 0) notes.derived.push('Methane/water-vapour visible absorption τ(R/G) = ' + fmt(absorption[0], 2) + ' / ' + fmt(absorption[1], 2) + ' (coarse band averages, not IR absorption or clouds).');
+    if (absorption[0] > 0) notes[rayleighProvenance].push('Methane/water-vapour visible absorption τ(R/G) = ' + fmt(absorption[0], 2) + ' / ' + fmt(absorption[1], 2) + ' (coarse visible band averages).');
   } else {
     // Atmosphere recorded but its column is not: an illustrative reference,
     // never presented as a measurement. Thin/Thick modifiers scale it.
@@ -403,8 +414,8 @@ export function assessAtmosphere(scan: RawScan): AtmosphereAssessment | null {
     }
     const ratio = facts.scaleHeightM / facts.radiusM;
     displayScaleHeight = Math.min(DISPLAY_MAX_SCALE_HEIGHT, Math.max(DISPLAY_MIN_SCALE_HEIGHT, ratio));
-    geometryProvenance = 'derived';
-    notes.derived.push('Scale height H = RT/(Mg) ≈ ' + fmt(facts.scaleHeightM / 1000, 3) + ' km (' + fmt(ratio * 100, 2) + '% of the radius).');
+    geometryProvenance = compositionIsDerived ? 'derived' : 'illustrative';
+    notes[geometryProvenance].push('Scale height H = RT/(Mg) ≈ ' + fmt(facts.scaleHeightM / 1000, 3) + ' km (' + fmt(ratio * 100, 2) + '% of the radius).');
     if (ratio < DISPLAY_MIN_SCALE_HEIGHT) notes.illustrative.push('Display thickness exaggerated to ' + fmt(DISPLAY_MIN_SCALE_HEIGHT * 100, 2) +
       '% of the radius per scale height (×' + fmt(DISPLAY_MIN_SCALE_HEIGHT / ratio, 2) + ') so the limb is resolvable; vertical optical depth unchanged, limb optical depth ~' +
       fmt(Math.sqrt(DISPLAY_MIN_SCALE_HEIGHT / ratio), 2) + '× lower than physical.');
@@ -442,7 +453,7 @@ export function assessAtmosphere(scan: RawScan): AtmosphereAssessment | null {
   };
   const totalTau = rayleigh[1] + absorption[1] + hazeTau[1];
   const summary = 'Atmosphere τ₅₅₀ ' + fmt(totalTau, 2) + ' · Rayleigh ' + (rayleighProvenance === 'derived'
-    ? 'from recorded ' + (pressure !== null ? fmtAtm(pressure) : '') : 'ILLUSTRATIVE (column/composition incomplete)') + ' · haze illustrative';
+    ? 'from recorded ' + (pressure !== null ? fmtAtm(pressure) : '') : 'ILLUSTRATIVE (column or composition assumptions)') + ' · haze illustrative';
   return { ...base, state: 'atmosphere', optics, summary };
 }
 

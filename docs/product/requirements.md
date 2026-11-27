@@ -17,7 +17,7 @@ The application includes its complete processed texture library and validated ED
 | ORR-009 | P0 | Persist and browse previously explored systems |
 | ORR-010 | P1 | Original realistic asset-driven planets and star effects with lightweight shaders |
 | ORR-011 | P1 | Corrected EDDiscovery environmental classifications, 212 planetary IDs + 27 stellar reference IDs mapped/reserved |
-| ORR-012 | P1 | Separate rings, atmosphere and cloud rendering as journal data allows |
+| ORR-012 | P1 | Render rings, molecular scattering, diffuse haze and plausible static cloud decks as separate layers. Use recorded composition and an illustrative phase model, disclose cloud and aerosol uncertainty, and preserve molecular opacity in both Natural and Enhanced atmospheric detail. Atmospheric detail is independent of Exploration and Physical illumination. |
 | ORR-013 | P1 | Distinguish full-phase, geometry-only, schematic and unknown positions. Inspect the available recorded fields and disclose missing or invalid constraints. |
 | ORR-014 | P1 | Resource-conscious operation beside Elite Dangerous, reduced idle/unfocused/minimized rendering |
 | ORR-015 | P1 | License/provenance compliance, reproducible Windows builds and representative end-to-end tests |

@@ -6,7 +6,7 @@ import { useCompactStarEffects } from './compactStarView.ts';
 import { useTerrestrialLibrary } from './terrestrialView.ts';
 import { useRenderFeatures } from './renderFeatureView.ts';
 import { renderPlan } from '../domain/renderFeatures.ts';
-import { CLOUD_DECK_RADIUS, applyTerrestrialComposition, createTerrestrialShells, createTerrestrialTextures, needsTerrestrialBake } from './terrestrialMaterial.ts';
+import { applyTerrestrialComposition, createTerrestrialShells, createTerrestrialTextures, needsTerrestrialBake } from './terrestrialMaterial.ts';
 import { createBlackHoleLens, createLensSky } from './blackHoleLens.ts';
 import { LEGACY_SCENE_BACKGROUND, previewStarField } from './backgroundStars.ts';
 import { LENS_SHADER_CONSTANTS } from '../domain/blackHoleLens.ts';
@@ -30,6 +30,7 @@ import { computeSystemIllumination } from '../domain/stellarRadiometry.ts';
 import { LIGHTING_DISPLAY, displayLightSet, meanLightDirection, systemLightingExposure, withEclipses } from './lightingDisplay.ts';
 import { eclipseBodies, eclipseEvents } from '../domain/eclipses.ts';
 import { positionsAt } from '../domain/hierarchy.ts';
+import { useAtmosphericDetail } from './atmosphericDetailView.ts';
 import { usePlanetDisplayMode } from './planetDisplayView.ts';
 import { planetaryDisplay } from './planetVisibility.ts';
 import { ultracoolLighting, ultracoolSummary } from './ultracoolLighting.ts';
@@ -116,6 +117,7 @@ function releasePreviewSurface(surface: { renderer: THREE.WebGLRenderer; retired
 export function BodyPreview3D({ body, lightingTree, reviewAngle, terrestrialLibraryOverride, reviewAtmosphere = true, reviewOcclusion = false, reviewCloseup = false, reviewElevation, reviewLensSource = false, reviewRingView, reviewRings = true, orreryEnvironmentFit, systemAddress, surfaceMode, simTime, warp, onFocusBody, inlineModelNotes = false }: Props) {
   const brownEnhanced = useBrownDwarfView();
   const planetDisplayMode = usePlanetDisplayMode();
+  const atmosphericDetail = useAtmosphericDetail();
   const planetDisplayRef = useRef(planetDisplayMode);
   const installedLibrary = useTerrestrialLibrary();
   const terrestrialLibrary = terrestrialLibraryOverride ?? installedLibrary;
@@ -142,6 +144,7 @@ export function BodyPreview3D({ body, lightingTree, reviewAngle, terrestrialLibr
     planetDisplayRef.current = planetDisplayMode;
     updateRef.current?.();
   }, [planetDisplayMode]);
+  useEffect(() => { updateRef.current?.(); }, [atmosphericDetail]);
 
   useEffect(() => {
     timeline.current = { utcMs: simTime, sampledAtMs: performance.now(), warp };
@@ -180,9 +183,9 @@ export function BodyPreview3D({ body, lightingTree, reviewAngle, terrestrialLibr
     // v0.5.6: Low (`minimal`) is the lightweight SVG path; see renderFeatures.ts.
     const plan = renderPlan(surfaceMode, { craters: featureCraters, atmospheres: featureAtmospheres,
       stellarPlasma: featurePlasma, lensing: featureLensing, belts: true, nebulae: true });
-    const surface = surfaceRecipe(body, appearance, systemAddress, surfaceMode, brownEnhanced, youngEnvironment, evolvedEnvironment, compactEffects, terrestrialLibrary,
-      { craters: plan.craters, clouds: plan.clouds });
     const atmosphereOn = reviewAtmosphere && plan.atmospheres;
+    const surface = surfaceRecipe(body, appearance, systemAddress, surfaceMode, brownEnhanced, youngEnvironment, evolvedEnvironment, compactEffects, terrestrialLibrary,
+      { craters: plan.craters, clouds: plan.clouds && atmosphereOn, tree: lightingTree });
     const planet = body.kind === 'Planet';
     // Planets share the orrery's physical lighting display contract.
     if (planet) renderer.toneMappingExposure = LIGHTING_DISPLAY.toneMappingExposure;
@@ -225,12 +228,13 @@ export function BodyPreview3D({ body, lightingTree, reviewAngle, terrestrialLibr
     // Low: the ring is drawn but casts no shadow on its host (no extra program variant).
     const ringShadow = planet && plan.ringShadows ? ringView?.shadow ?? null : null;
     const writeSurfaceLight = !planet ? null : surface.gas ? configureGasMaterial(material, ringShadow, atmosphereOn ? surface.gas.optics : null)
-      : optics ? configureAtmosphericLighting(material, optics, 'surface', 1, ringShadow) : configurePhysicalLighting(material, ringShadow);
+      : optics ? configureAtmosphericLighting(material, optics, 'surface', 1, ringShadow, surface.aerosol) : configurePhysicalLighting(material, ringShadow);
     // M3 Priority 4: same recipe, bake (shared cache) and shells as the orrery.
     const terrestrial = needsTerrestrialBake(surface.terrestrial) ? surface.terrestrial : null;
     const terrain = terrestrial ? createTerrestrialTextures(terrestrial, renderer.capabilities.getMaxAnisotropy(), BAKE_PRIORITY.inspector) : null;
-    const shells = terrain && terrestrial ? createTerrestrialShells(terrestrial, terrain.cloud, optics, ringShadow) : null;
-    const sky = optics ? createAtmosphereShell(optics) : null;
+    const shells = createTerrestrialShells(surface.cloudDeck, optics, ringShadow, surface.aerosol,
+      renderer.capabilities.getMaxAnisotropy(), () => { dirty = true; }, BAKE_PRIORITY.inspector);
+    const sky = optics ? createAtmosphereShell(optics, surface.aerosol) : null;
     const updatePhysicalLight = !writeSurfaceLight ? null : shells || sky || ringView
       ? (set: DisplayLightSet | null, rotation: THREE.Quaternion | null = null) => {
         writeSurfaceLight(set, rotation); shells?.updateLights(set, rotation); sky?.updateLights(set, rotation); ringView?.updateLights(set, rotation);
@@ -279,7 +283,7 @@ export function BodyPreview3D({ body, lightingTree, reviewAngle, terrestrialLibr
     const maxRadius = Math.max(1, ringOuter);
     // M5 Package E (ORR-089): shaded extent in body radii for eclipse culling
     // (same rule as the orrery: surface, cloud deck, atmosphere top, rings).
-    const eclipseBound = Math.max(1, shells ? CLOUD_DECK_RADIUS : 1, optics ? 1 + optics.topAltitude : 1, ringOuter);
+    const eclipseBound = Math.max(1, shells?.radius ?? 1, optics ? 1 + optics.topAltitude : 1, ringOuter);
     // An elevated view shows ringless bodies as before; ringed bodies are
     // framed from the same elevation so their complete rings fit (below).
     const cameraDistance = Math.max(2.9, maxRadius * 2.5);
@@ -518,6 +522,10 @@ export function BodyPreview3D({ body, lightingTree, reviewAngle, terrestrialLibr
             { skyRotation: (reviewAngle ?? 0) * Math.PI / 180, strength: lensModel?.lensing ? 1 : 0 });
           if (profiler) profiler.render(scene, camera); else renderer.render(scene, camera);
           if (import.meta.env.DEV) renderer.domElement.dataset.submittedFrames = String(++submittedFrames);
+          if (profiler) {
+            renderer.domElement.dataset.cloudBakeMs = String(shells?.bakeMs() ?? 0);
+            renderer.domElement.dataset.cloudBakesPending = String(shells?.generating() ? 1 : 0);
+          }
           if (diagnostics.current && terrain) {
             diagnostics.current.textContent = terrain.state() === 'ready'
               ? `${(terrain.map.image as { width: number }).width} × ${(terrain.map.image as { height: number }).height} terrestrial bake ${Math.round(terrain.bakeMs())} ms · submit ${(performance.now() - submitStart).toFixed(1)} ms (CPU) · draws ${renderer.info.render.calls} · textures ${renderer.info.memory.textures}`
