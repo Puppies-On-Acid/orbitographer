@@ -1,7 +1,7 @@
 import { decodePng } from '../domain/png.ts';
 import { libraryTilePath } from '../domain/terrestrialLibrary.ts';
 import { reviewMaterialPaths } from '../domain/m3Preview.ts';
-import { bakeTerrestrial, boundTileCache, prepareTile } from '../domain/terrestrialSurface.ts';
+import { bakeCloudDeck, bakeTerrestrial, boundTileCache, prepareTile } from '../domain/terrestrialSurface.ts';
 import type { BaseMaps, DetailTile } from '../domain/terrestrialSurface.ts';
 import type { TerrestrialRecipe } from '../domain/terrestrialRecipe.ts';
 
@@ -9,7 +9,8 @@ import type { TerrestrialRecipe } from '../domain/terrestrialRecipe.ts';
 // recipe names, keeps at most MAX_DECODED_TILES of them (LRU, ≈ 22 MiB;
 // pre-M6 Stage 3), bakes, and transfers the maps. No synthesis ever runs in
 // a render loop.
-type Request = { id: number; recipe: TerrestrialRecipe; tiles: string[] };
+type Request = { id: number; recipe: TerrestrialRecipe; tiles: string[] }
+  | { id: number; cloud: import('../domain/atmosphericClouds.ts').CloudBakeRecipe };
 const tiles = new Map<string, DetailTile | null>();
 
 async function fetchPng(path: string) {
@@ -50,19 +51,25 @@ async function base(composite: string): Promise<BaseMaps> {
 }
 
 self.onmessage = async (event: MessageEvent<Request>) => {
-  const { id, recipe } = event.data;
+  const request = event.data;
+  const { id } = request;
   try {
     const start = performance.now();
+    if ('cloud' in request) {
+      const cloud = bakeCloudDeck(request.cloud);
+      self.postMessage({ id, ok: true, cloud, milliseconds: performance.now() - start }, { transfer: [cloud.data.buffer] });
+      return;
+    }
+    const { recipe } = request;
     const available = new Map<string, DetailTile>();
-    for (const name of event.data.tiles) {
+    for (const name of request.tiles) {
       const loaded = await tile(name);
       if (loaded) available.set(name, loaded);
     }
-    boundTileCache(tiles, new Set(event.data.tiles));
+    boundTileCache(tiles, new Set(request.tiles));
     const maps = recipe.mode === 'overlay' && recipe.composite ? await base(recipe.composite) : null;
     const bake = bakeTerrestrial(recipe, available, maps);
     const transfer: ArrayBuffer[] = [bake.albedo.buffer, bake.normal.buffer, bake.roughness.buffer] as ArrayBuffer[];
-    if (bake.cloud) transfer.push(bake.cloud.buffer as ArrayBuffer);
     self.postMessage({ id, ok: true, bake, milliseconds: performance.now() - start, tilesUsed: available.size, tilesCached: tiles.size }, { transfer });
   } catch (error) {
     self.postMessage({ id, ok: false, error: error instanceof Error ? error.message : String(error) });

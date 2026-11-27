@@ -4,6 +4,7 @@ import type { TextureQuality } from '../domain/textureQuality.ts';
 import {
   VIEW_PREFERENCES_KEY, decodeViewPreferences, encodeViewPreferences, type ViewPreferences
 } from '../domain/viewPreferences.ts';
+import { setAtmosphericDetail, useAtmosphericDetail } from '../rendering/atmosphericDetailView.ts';
 import { setPlanetDisplayMode, usePlanetDisplayMode } from '../rendering/planetDisplayView.ts';
 import { setBrownDwarfView, useBrownDwarfView } from '../rendering/brownDwarfView.ts';
 import { setYoungStarEnvironment, useYoungStarEnvironment } from '../rendering/youngStarView.ts';
@@ -31,6 +32,7 @@ function readStorage(): string | null {
 export function restoreViewPreferences(): ViewPreferences {
   const preferences = decodeViewPreferences(readStorage());
   setPlanetDisplayMode(preferences.planetDisplayMode);
+  setAtmosphericDetail(preferences.atmosphericDetail);
   setBrownDwarfView(preferences.brownDwarfEnhanced);
   setYoungStarEnvironment(preferences.youngStarEnvironment);
   setEvolvedStarEnvironment(preferences.evolvedStarEnvironment);
@@ -55,6 +57,7 @@ export function useViewPreferencePersistence(app: {
   workspaceView: ViewPreferences['workspaceView']; cameraRotation: ViewPreferences['cameraRotation']; recordedDataOnly: boolean;
 }) {
   const planetDisplayMode = usePlanetDisplayMode();
+  const atmosphericDetail = useAtmosphericDetail();
   const brownDwarfEnhanced = useBrownDwarfView();
   const youngStarEnvironment = useYoungStarEnvironment();
   const evolvedStarEnvironment = useEvolvedStarEnvironment();
@@ -64,10 +67,10 @@ export function useViewPreferencePersistence(app: {
   const features = useRenderFeatures();
   const text = useMemo(() => encodeViewPreferences({
     workspaceView: app.workspaceView, distanceMode: app.distanceMode, bodySizeMode: app.bodySizeMode, showOrbitLines: app.showOrbitLines, showBodyLabels: app.showBodyLabels, showMapBodyLabels: app.showMapBodyLabels,
-    cameraRotation: app.cameraRotation, recordedDataOnly: app.recordedDataOnly, textureQuality: app.textureQuality, planetDisplayMode, brownDwarfEnhanced, youngStarEnvironment, evolvedStarEnvironment,
+    cameraRotation: app.cameraRotation, recordedDataOnly: app.recordedDataOnly, textureQuality: app.textureQuality, planetDisplayMode, atmosphericDetail, brownDwarfEnhanced, youngStarEnvironment, evolvedStarEnvironment,
     compactStarEffects, stellarInteractions, skyMode: sky.mode, skyQuality: sky.quality, nebulaVisibility: sky.nebulaVisibility,
     nebulaPreviews: sky.nebulaPreviews, features
-  }), [app.workspaceView, app.distanceMode, app.bodySizeMode, app.showOrbitLines, app.showBodyLabels, app.showMapBodyLabels, app.cameraRotation, app.recordedDataOnly, app.textureQuality, planetDisplayMode, brownDwarfEnhanced,
+  }), [app.workspaceView, app.distanceMode, app.bodySizeMode, app.showOrbitLines, app.showBodyLabels, app.showMapBodyLabels, app.cameraRotation, app.recordedDataOnly, app.textureQuality, planetDisplayMode, atmosphericDetail, brownDwarfEnhanced,
     youngStarEnvironment, evolvedStarEnvironment, compactStarEffects, stellarInteractions, sky, features]);
   useEffect(() => {
     try { if (readStorage() !== text) globalThis.localStorage?.setItem(VIEW_PREFERENCES_KEY, text); } catch { /* storage unavailable: keep defaults */ }

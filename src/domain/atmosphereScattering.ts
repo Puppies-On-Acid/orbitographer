@@ -4,8 +4,8 @@
  * Same algorithm, same constants, same sample placement, in double precision:
  * used by deterministic tests (energy bounds, monotonicity, airless = zero,
  * LOG/REAL independence) and for numeric calibration without screenshots.
- * Any change here must be mirrored in the GLSL and vice versa (a test pins
- * the shared constants).
+ * The dense kernel has a GLSL mirror. This reference uses the mean aerosol
+ * albedo, while the GPU can illustrate spatial variation in that albedo.
  *
  * Geometry: units of the planet radius, origin at the planet centre. The
  * atmosphere has two exponential density profiles (gas, aerosol) with the
@@ -13,15 +13,20 @@
  * from a point to infinity uses the Chapman grazing-incidence function
  * (Schüler-style closed-form fit, extended below the horizon through the
  * tangent point). In-scattering is single scattering (Rayleigh + Cornette–
- * Shanks aerosol phase) integrated with SAMPLES quadratic-bunched samples,
- * analytic view/sun transmittance, geometric planet shadow, plus the
- * documented isotropic multiple-scattering factor.
+ * Shanks aerosol phase) integrated with quadratic sampling at small
+ * optical depths and transmittance-weighted cells for dense columns, plus
+ * planet shadow and the documented isotropic multiple-scattering factor.
  */
 import type { AtmosphereOptics } from './atmosphereOptics.ts';
 import { twoStreamTransmittance } from './atmosphereOptics.ts';
 
 export type Vec3 = [number, number, number];
 export const ATMOSPHERE_SAMPLES = 12;
+/** Discard only when every visible channel transmits less than exp(-16). */
+export const DENSE_CUTOFF_TAU = 16;
+export const DENSE_CLIP_STEPS = 8;
+export const DENSE_CHORD_MIN_TRANSITION = .018;
+export const DENSE_CHORD_TRANSITION_SCALE = 3;
 /** Width (in display scale heights) of the soft planet-shadow edge (anti-aliasing). */
 export const SHADOW_SOFTNESS = 0.6;
 /** Optical depth cap before exp() (keeps values finite on extreme grazing paths). */
@@ -112,6 +117,63 @@ export interface StarLight { towardStar: Vec3; irradiance: Vec3 }
 export interface SegmentResult { inscatter: Vec3; transmittance: Vec3 }
 
 /**
+ * Integrate the source function against cell transmittance differences.
+ * Unlike rho × ds midpoint sums this stays bounded for optically thick cells.
+ * Keep the numerical exponential cap at the final conversion to transmission.
+ */
+function integrateDenseSegment(o: AtmosphereOptics, start: Vec3, dir: Vec3, length: number, toCamera: Vec3,
+  cameraTau: Vec3, lights: readonly StarLight[], samples: number): Vec3 {
+  const towardCamera = dot(dir, toCamera) > 0;
+  const origin = towardCamera ? add(start, dir, length) : start;
+  const pointAt = (s: number) => add(origin, toCamera, -s);
+  const depthAt = (s: number) => {
+    const p = pointAt(s), r = len(p);
+    return opticalDepthToSpace(o, r, dot(p, toCamera) / r).map((v, c) => Math.max(0, v - cameraTau[c]));
+  };
+  const minDepthAt = (s: number) => Math.min(...depthAt(s));
+  const transmission = (depth: readonly number[]) => depth.map(v => Math.exp(-Math.min(TAU_CAP, v)));
+  const out: Vec3 = [0, 0, 0];
+  const nearDepth = depthAt(0);
+  if (Math.min(...nearDepth) >= DENSE_CUTOFF_TAU) return out;
+  let extent = length;
+  if (minDepthAt(extent) > DENSE_CUTOFF_TAU) {
+    let low = 0, high = extent;
+    for (let j = 0; j < DENSE_CLIP_STEPS; j++) {
+      const middle = (low + high) * .5;
+      if (minDepthAt(middle) < DENSE_CUTOFF_TAU) low = middle;
+      else high = middle;
+    }
+    extent = high;
+  }
+  let previousS = 0, nearT = transmission(nearDepth);
+  for (let k = 0; k < samples; k++) {
+    const u = (k + 1) / samples;
+    const s = extent * (towardCamera ? u * (2 - u) : u * u);
+    const p = pointAt((previousS + s) * .5), r = len(p), h = Math.max(0, r - 1);
+    const gas = Math.exp(-h / o.displayScaleHeight) / o.displayScaleHeight;
+    const aer = Math.exp(-h / o.hazeScaleHeight) / o.hazeScaleHeight;
+    const farT = transmission(depthAt(s));
+    const fade = 1 - smoothstep(.85 * o.topAltitude, o.topAltitude, h);
+    for (const light of lights) {
+      const cosTheta = -dot(toCamera, light.towardStar);
+      const pr = rayleighPhase(cosTheta), pa = aerosolPhase(cosTheta, o.hazeG);
+      const sun = sunTransmittance(o, p, light.towardStar);
+      const muS = dot(p, light.towardStar) / r;
+      const diffuse = smoothstep(-.15, .25, muS) * Math.max(0, muS) / (4 * Math.PI);
+      for (let c = 0; c < 3; c++) {
+        const sR = gas * o.rayleighTau[c], sA = aer * o.hazeTau[c] * o.hazeAlbedo[c];
+        const extinction = gas * (o.rayleighTau[c] + o.absorptionTau[c]) + aer * o.hazeTau[c];
+        const scatter = (sR * pr + sA * pa) * sun[c] + (sR + sA) * o.multipleScattering[c] * diffuse;
+        out[c] += light.irradiance[c] * Math.max(0, nearT[c] - farT[c]) * fade * scatter / Math.max(extinction, 1e-30);
+      }
+    }
+    nearT = farT;
+    previousS = s;
+  }
+  return out;
+}
+
+/**
  * Single + approximate multiple scattering along a straight segment that
  * starts at its densest point `start` and runs `length` along `dir`. The
  * camera lies along `toCamera` (= ±dir); `cameraTau` is the optical depth
@@ -122,6 +184,7 @@ export function integrateSegment(o: AtmosphereOptics, start: Vec3, dir: Vec3, le
   cameraTau: Vec3, lights: readonly StarLight[], samples = ATMOSPHERE_SAMPLES): Vec3 {
   const result: Vec3 = [0, 0, 0];
   if (!(length > 0)) return result;
+  if (o.transport === 'dense') return integrateDenseSegment(o, start, dir, length, toCamera, cameraTau, lights, samples);
   const hs = o.displayScaleHeight, ha = o.hazeScaleHeight;
   for (let k = 0; k < samples; k++) {
     const u = (k + 0.5) / samples;

@@ -223,6 +223,8 @@ export interface TerrestrialRecipe {
   seed: number;
   /** Bake cache key: identical keys produce identical maps. */
   key: string;
+  /** The terrain cache excludes the independent cloud disk. */
+  surfaceKey?: string;
   conditions: TerrestrialConditions;
   /** Quixel library tiles used (false: original procedural detail only). */
   library: boolean;
@@ -697,6 +699,7 @@ export function terrestrialRecipe(body: BodyRecord, systemAddress: string, libra
       // Cloud policy participates in the cache key without changing the
       // identity seed, library choice or surface geography.
       key: [TERRESTRIAL_ART_VERSION, 'compose', systemAddress, body.id, library ? 'lib' : 'proc', conditionKey, JSON.stringify(parts.clouds), ...(parts.clouds ? [TERRESTRIAL_CLOUD_VERSION] : [])].join(':'),
+      surfaceKey: [TERRESTRIAL_ART_VERSION, 'compose', systemAddress, body.id, library ? 'lib' : 'proc', conditionKey].join(':'),
       conditions, library, composite: null, overlays: [], ...parts, composition: null, craters: null, notes
     };
   }

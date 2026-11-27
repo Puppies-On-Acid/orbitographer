@@ -11,8 +11,8 @@ import { useTerrestrialLibrary } from './terrestrialView.ts';
 import { useRenderFeatures } from './renderFeatureView.ts';
 import { renderPlan } from '../domain/renderFeatures.ts';
 import { CRATER_MODEL_VERSION } from '../domain/craters.ts';
-import { trimTerrestrialCache } from './terrestrialTextureCache.ts';
-import { CLOUD_DECK_RADIUS, applyTerrestrialComposition, createTerrestrialShells, createTerrestrialTextures, needsTerrestrialBake } from './terrestrialMaterial.ts';
+import { clearCloudCache, cloudCacheUsage, trimTerrestrialCache } from './terrestrialTextureCache.ts';
+import { applyTerrestrialComposition, createTerrestrialShells, createTerrestrialTextures, needsTerrestrialBake } from './terrestrialMaterial.ts';
 import type { TerrestrialShells, TerrestrialTextures } from './terrestrialMaterial.ts';
 import { configureAtmosphericLighting, createAtmosphereShell } from './atmosphereMaterial.ts';
 import type { AtmosphereShell } from './atmosphereMaterial.ts';
@@ -51,6 +51,7 @@ import {
   CAMERA_BACK, CAMERA_UP, DEFAULT_CAMERA_OFFSET, defaultCameraOrientation,
   dragCamera, dragRadians, interpolateRestrictedCamera, restrictCamera, transportCamera, type CameraRotationMode
 } from '../domain/orbitNavigation.ts';
+import { useAtmosphericDetail } from './atmosphericDetailView.ts';
 import { usePlanetDisplayMode } from './planetDisplayView.ts';
 import { planetaryDisplay } from './planetVisibility.ts';
 import type { DisplayLightSet } from './lightingDisplay.ts';
@@ -385,6 +386,7 @@ export function OrreryScene({
 }: SceneProps) {
   const brownEnhanced = useBrownDwarfView();
   const planetDisplayMode = usePlanetDisplayMode();
+  const atmosphericDetail = useAtmosphericDetail();
   const planetDisplayRef = useRef(planetDisplayMode);
   const youngEnvironment = useYoungStarEnvironment();
   const evolvedEnvironment = useEvolvedStarEnvironment();
@@ -470,6 +472,7 @@ export function OrreryScene({
     planetDisplayRef.current = planetDisplayMode;
     sceneActions.current?.redraw();
   }, [planetDisplayMode]);
+  useEffect(() => { sceneActions.current?.redraw(); }, [atmosphericDetail]);
   useEffect(() => {
     workspaceViewRef.current = workspaceView;
     sceneActions.current?.setWorkspaceView(workspaceView);
@@ -661,6 +664,7 @@ export function OrreryScene({
     // Low / Lightweight: no terrestrial bakes are used, so release the cached
     // 2K bake arrays (up to the 256 MiB budget) instead of holding them.
     if (plan.minimal) trimTerrestrialCache(0);
+    if (!plan.clouds) clearCloudCache();
     const tracker = new Map<number, SceneObject>();
     const paths = new Map<number, OrbitLine>();
     const pickables: THREE.Mesh[] = [];
@@ -742,16 +746,18 @@ export function OrreryScene({
     // with the same key share it), plus per-body cloud/atmosphere shells.
     const terrains = new Map<string, TerrestrialTextures>();
     const terrainShells: TerrestrialShells[] = [];
+    const resolvedClouds = new Map<number, TerrestrialShells>();
     const pendingShells: TerrestrialShells[] = [];
     // M3 Priority 5: one atmosphere shell per body with recorded atmospheric optics.
     const atmosphereShells: AtmosphereShell[] = [];
     const pendingAtmospheres: AtmosphereShell[] = [];
     const terrainFor = (recipe: TerrestrialRecipe) => {
-      let terrain = terrains.get(recipe.key);
+      const key = recipe.surfaceKey ?? recipe.key;
+      let terrain = terrains.get(key);
       if (!terrain) {
         terrain = createTerrestrialTextures(recipe, renderer.capabilities.getMaxAnisotropy());
         terrain.onSettled(() => { dirty = true; });
-        terrains.set(recipe.key, terrain);
+        terrains.set(key, terrain);
       }
       return terrain;
     };
@@ -881,7 +887,7 @@ export function OrreryScene({
       spinFrames.set(node.id, spinFrame);
       const appearance = classifyAppearance(node);
       const surface = surfaceRecipe(node, appearance, tree.address, surfaceMode, brownEnhanced, youngEnvironment, evolvedEnvironment, compactEffects, terrestrialLibrary,
-        { craters: plan.craters, clouds: plan.clouds });
+        { craters: plan.craters, clouds: plan.clouds && atmosphereOn && !schematic, tree });
       let surfaceMap: THREE.Texture | null;
       if (surface.stellar) {
         const key = stellarTextureKey(surface.stellar);
@@ -954,12 +960,16 @@ export function OrreryScene({
         // Gas giants: journal-derived column layer (pre-M6), off with the review
         // atmosphere A/B or the Atmospheres & clouds switch. Low has no gas recipe.
         const writeSurface = surface.gas ? configureGasMaterial(material, ringShadow, atmosphereOn ? surface.gas.optics : null)
-          : optics ? configureAtmosphericLighting(material, optics, 'surface', 1, ringShadow) : configurePhysicalLighting(material, ringShadow);
-        const shells = terrain && terrestrial ? createTerrestrialShells(terrestrial, terrain.cloud, optics, ringShadow) : null;
-        if (shells) terrainShells.push(shells);
-        const sky = optics ? createAtmosphereShell(optics) : null;
+          : optics ? configureAtmosphericLighting(material, optics, 'surface', 1, ringShadow, surface.aerosol) : configurePhysicalLighting(material, ringShadow);
+        const shells = createTerrestrialShells(surface.cloudDeck, optics, ringShadow, surface.aerosol,
+          renderer.capabilities.getMaxAnisotropy(), () => { dirty = true; }, undefined, true);
+        if (shells) {
+          terrainShells.push(shells);
+          if (surface.cloudDeck?.bake.kind === 'chemistry') resolvedClouds.set(node.id, shells);
+        }
+        const sky = optics ? createAtmosphereShell(optics, surface.aerosol) : null;
         if (sky) { atmosphereShells.push(sky); pendingAtmospheres.push(sky); }
-        eclipseBounds.set(node.id, Math.max(1, shells ? CLOUD_DECK_RADIUS : 1, optics ? 1 + optics.topAltitude : 1,
+        eclipseBounds.set(node.id, Math.max(1, shells?.radius ?? 1, optics ? 1 + optics.topAltitude : 1,
           ringData?.profile && sourceRadiusMetres ? ringData.profile.outerM / sourceRadiusMetres : 1));
         physicalLights.set(node.id, shells || sky || ringView
           ? (set: DisplayLightSet | null) => { writeSurface(set); shells?.updateLights(set); sky?.updateLights(set); ringView?.updateLights(set); }
@@ -1206,12 +1216,34 @@ export function OrreryScene({
     element.appendChild(statusBadge);
     let statusText = '';
     const statusSince = performance.now();
+    const cloudViewPosition = new THREE.Vector3();
+    const updateCloudVisibility = (view: THREE.Camera, map: boolean) => {
+      if (!map) view.updateMatrixWorld();
+      const [xScale, yScale] = [Math.abs(view.projectionMatrix.elements[0]), Math.abs(view.projectionMatrix.elements[5])];
+      const projection = yScale * renderer.domElement.height / renderer.getPixelRatio() * .5;
+      for (const [id, shell] of resolvedClouds) {
+        const item = tracker.get(id)!;
+        if (map || !item.body.visible || !item.group.visible) {
+          shell.setResolved(false);
+          continue;
+        }
+        item.body.getWorldPosition(cloudViewPosition).applyMatrix4(view.matrixWorldInverse);
+        const depth = -cloudViewPosition.z;
+        const radius = item.body.scale.x * shell.radius;
+        const inView = Math.abs(cloudViewPosition.x) * xScale <= depth + radius * xScale &&
+          Math.abs(cloudViewPosition.y) * yScale <= depth + radius * yScale;
+        const projectedRadius = depth > 0 ? radius * projection / depth : 0;
+        const threshold = shell.group.visible ? 7 : 10;
+        shell.setResolved(inView && projectedRadius >= threshold);
+      }
+    };
+    const pendingClouds = () => terrainShells.filter(shell => shell.generating()).length;
     const updateStatus = (now: number, uploadsPending: boolean) => {
       let text = '';
       if (!ready || uploadsPending) text = now - statusSince > 300 ? 'Preparing view…' : '';
       else {
         const pending = [...textures.values()].filter(t => t.userData.stellarState === 'generating' || t.userData.gasState === 'generating').length
-          + [...terrains.values()].filter(t => t.state() === 'generating').length;
+          + [...terrains.values()].filter(t => t.state() === 'generating').length + pendingClouds();
         text = pending ? 'Generating surfaces · ' + pending : '';
       }
       if (text === statusText) return;
@@ -1468,6 +1500,7 @@ export function OrreryScene({
           if (report !== beltReport) { beltReport = report; renderer.domElement.dataset.beltSystems = report; }
         }
       }
+      if (resolvedClouds.size) updateCloudVisibility(activeCamera, showingMap);
       if (activeMap) {
         // Render the existing angular sky with a perspective projection.
         // The orthographic bodies pan and zoom independently of the sky.
@@ -1479,9 +1512,11 @@ export function OrreryScene({
         profiler.render(scene, activeCamera);
         renderer.domElement.dataset.stellarReady = String([...textures.values()].every(t => t.userData.stellarState !== 'generating'));
         renderer.domElement.dataset.terrestrialReady = String([...terrains.values()].every(t => t.state() !== 'generating'));
+        renderer.domElement.dataset.cloudCache = JSON.stringify(cloudCacheUsage());
+        renderer.domElement.dataset.cloudBakesPending = String(pendingClouds());
         // Package E performance QA: worker bakes still outstanding for this scene.
         renderer.domElement.dataset.bakesPending = String([...textures.values()].filter(t => t.userData.stellarState === 'generating' || t.userData.gasState === 'generating').length
-          + [...terrains.values()].filter(t => t.state() === 'generating').length);
+          + [...terrains.values()].filter(t => t.state() === 'generating').length + pendingClouds());
         // Pre-M6 QA: gas giants still showing only the flat placeholder (no preview or 2K map yet).
         renderer.domElement.dataset.gasUnshown = String([...textures.values()].filter(t => t.userData.gasState === 'generating' && !t.userData.gasPreview).length);
       } else renderer.render(scene, activeCamera);

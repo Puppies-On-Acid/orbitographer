@@ -410,7 +410,7 @@ test('shader bridge loops over every physical source via RE_Direct (solid) or La
   // Solid planets use the same bridge, wrapped by the Priority 5 atmosphere only when recorded optics exist.
   // M3 P6: a ringed host also receives its own ring shadow (null for ringless bodies).
   // v0.5.6: the Atmospheres & clouds switch joins the DEV review A/B (atmosphereOn).
-  assert.match(scene, /surface\.gas \? configureGasMaterial\(material, ringShadow, atmosphereOn \? surface\.gas\.optics : null\)\s*: optics \? configureAtmosphericLighting\(material, optics, 'surface', 1, ringShadow\) : configurePhysicalLighting\(material, ringShadow\)/);
+  assert.match(scene, /surface\.gas \? configureGasMaterial\(material, ringShadow, atmosphereOn \? surface\.gas\.optics : null\)\s*: optics \? configureAtmosphericLighting\(material, optics, 'surface', 1, ringShadow, surface\.aerosol\) : configurePhysicalLighting\(material, ringShadow\)/);
   assert.match(scene, /const atmosphereOn = reviewAtmosphere && plan\.atmospheres;/);
   assert.match(scene, /renderer\.toneMappingExposure = LIGHTING_DISPLAY\.toneMappingExposure;/);
   const preview = readFileSync(new URL('../src/rendering/BodyPreview3D.tsx', import.meta.url), 'utf8');

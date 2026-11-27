@@ -35,7 +35,7 @@ test('defaults match every store default (first launch looks exactly as before)'
 
 test('a custom combination and both presets round-trip exactly', () => {
   const custom: ViewPreferences = { ...DEFAULT_VIEW_PREFERENCES, distanceMode: 'linear', bodySizeMode: 'real', showOrbitLines: false, showBodyLabels: true, showMapBodyLabels: false, cameraRotation: 'restricted', recordedDataOnly: true, workspaceView: 'system-map',
-    textureQuality: 'high', planetDisplayMode: 'physical', brownDwarfEnhanced: true, youngStarEnvironment: true, evolvedStarEnvironment: true,
+    textureQuality: 'high', planetDisplayMode: 'physical', atmosphericDetail: 'natural', brownDwarfEnhanced: true, youngStarEnvironment: true, evolvedStarEnvironment: true,
     compactStarEffects: true, stellarInteractions: true, skyMode: 'classic', skyQuality: 'basic', nebulaVisibility: 'enhanced', nebulaPreviews: 'established',
     features: { craters: false, atmospheres: true, stellarPlasma: false, lensing: true, belts: false, nebulae: true } };
   assert.deepEqual(decodeViewPreferences(encodeViewPreferences(custom)), custom);
@@ -128,9 +128,10 @@ test('repeated set/get/trim cycles never leak accounting (switching soak)', () =
 
 test('terrestrial cache uses the 256 MiB byte budget and Low releases it', () => {
   const source = read('../src/rendering/terrestrialTextureCache.ts');
-  assert.match(source, /export const TERRESTRIAL_CACHE_BUDGET_BYTES = 256 \* 1024 \* 1024;/);
+  assert.match(source, /export const TERRESTRIAL_CACHE_BUDGET_BYTES = 256 \* 1024 \* 1024 - CLOUD_CACHE_BUDGET_BYTES;/);
+  assert.match(source, /new ByteBudgetLru<string, CloudResult>\(CLOUD_CACHE_BUDGET_BYTES/);
   assert.match(source, /new ByteBudgetLru<string, TerrestrialResult>\(TERRESTRIAL_CACHE_BUDGET_BYTES, terrestrialBakeBytes\)/);
-  assert.match(source, /result\.bake\.albedo\.byteLength \+ result\.bake\.normal\.byteLength \+ result\.bake\.roughness\.byteLength \+ \(result\.bake\.cloud\?\.byteLength \?\? 0\)/);
+  assert.match(source, /result\.bake\.albedo\.byteLength \+ result\.bake\.normal\.byteLength \+ result\.bake\.roughness\.byteLength/);
   assert.doesNotMatch(source, /MAX_CACHED/);
   assert.match(read('../src/rendering/OrreryScene.tsx'), /if \(plan\.minimal\) trimTerrestrialCache\(0\);/);
 });
@@ -148,7 +149,7 @@ test('a clear (High -> Low) is never refilled by bakes requested before it', () 
   assert.equal(cache.setIfCurrent(fresh, 'new', bytes(10)), true);
   assert.equal(cache.has('new'), true);
   const source = read('../src/rendering/terrestrialTextureCache.ts');
-  assert.match(source, /const generation = cache\.generation;[\s\S]*scheduleBake[\s\S]*cache\.setIfCurrent\(generation, recipe\.key, result\)/);
+  assert.match(source, /const generation = cache\.generation;[\s\S]*scheduleBake[\s\S]*cache\.setIfCurrent\(generation, key, result\)/);
   assert.match(source, /if \(bytes <= 0\) cache\.clear\(\); else cache\.trim\(bytes\);/);
   assert.doesNotMatch(source, /cache\.set\(recipe\.key/);
 });

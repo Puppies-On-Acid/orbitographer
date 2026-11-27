@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { TerrestrialRecipe } from '../domain/terrestrialRecipe.ts';
-import { requestTerrestrialBake } from './terrestrialTextureCache.ts';
+import type { AerosolAppearance, CloudDeck } from '../domain/atmosphericClouds.ts';
+import { requestCloudBake, requestTerrestrialBake } from './terrestrialTextureCache.ts';
 import { BAKE_PRIORITY } from './bakeScheduler.ts';
 import type { BakePriority } from './bakeScheduler.ts';
 import type { DisplayLightSet } from './lightingDisplay.ts';
@@ -32,7 +33,6 @@ export interface TerrestrialTextures {
   map: THREE.DataTexture;
   normalMap: THREE.DataTexture;
   roughnessMap: THREE.DataTexture;
-  cloud: THREE.DataTexture | null;
   state(): TerrestrialState;
   bakeMs(): number;
   /** Called once when the bake is applied (or failed); immediately if already settled. */
@@ -76,7 +76,6 @@ export function createTerrestrialTextures(recipe: TerrestrialRecipe, maxAnisotro
   const map = placeholder(tone, THREE.SRGBColorSpace, maxAnisotropy);
   const normalMap = placeholder([128, 128, 255, 255], THREE.NoColorSpace, maxAnisotropy);
   const roughnessMap = placeholder([217, 217, 217, 255], THREE.NoColorSpace, maxAnisotropy);
-  const cloud = recipe.clouds ? placeholder([255, 255, 255, 0], THREE.SRGBColorSpace, maxAnisotropy) : null;
   let state: TerrestrialState = 'generating', milliseconds = 0, disposed = false;
   const callbacks: Array<(state: TerrestrialState) => void> = [];
   const settle = (next: TerrestrialState) => {
@@ -90,7 +89,6 @@ export function createTerrestrialTextures(recipe: TerrestrialRecipe, maxAnisotro
     fill(map, bake.albedo, bake.width, bake.height);
     fill(normalMap, bake.normal, bake.width, bake.height);
     fill(roughnessMap, bake.roughness, bake.width, bake.height);
-    if (cloud && bake.cloud) fill(cloud, bake.cloud, bake.cloudWidth, bake.cloudHeight);
     milliseconds = result.milliseconds;
     settle('ready');
   }).catch(error => {
@@ -99,7 +97,7 @@ export function createTerrestrialTextures(recipe: TerrestrialRecipe, maxAnisotro
     settle('failed');
   });
   return {
-    map, normalMap, roughnessMap, cloud,
+    map, normalMap, roughnessMap,
     state: () => state,
     bakeMs: () => milliseconds,
     onSettled(callback) { if (state === 'generating') callbacks.push(callback); else callback(state); },
@@ -107,7 +105,7 @@ export function createTerrestrialTextures(recipe: TerrestrialRecipe, maxAnisotro
       disposed = true;
       request.abort();
       callbacks.length = 0;
-      map.dispose(); normalMap.dispose(); roughnessMap.dispose(); cloud?.dispose();
+      map.dispose(); normalMap.dispose(); roughnessMap.dispose();
     }
   };
 }
@@ -116,14 +114,15 @@ export function createTerrestrialTextures(recipe: TerrestrialRecipe, maxAnisotro
 
 export interface TerrestrialShells {
   group: THREE.Group;
+  radius: number;
+  generating(): boolean;
+  setResolved(visible: boolean): void;
+  bakeMs(): number;
   /** Same display light set as the surface (direction + irradiance per star). */
   updateLights(set: DisplayLightSet | null, rotation?: THREE.Quaternion | null, extraFloor?: number): void;
   dispose(): void;
 }
 
-/** Cloud deck radius in planet radii (~1 % above the surface: a separate
- * layer without a visible gap). */
-export const CLOUD_DECK_RADIUS = 1.012;
 
 /**
  * Cloud deck as a child of the planet surface mesh, so it co-rotates with
@@ -139,25 +138,49 @@ export const CLOUD_DECK_RADIUS = 1.012;
  * used unchanged. The former Priority 4 tinted limb shell is retired: the
  * atmosphere shell (atmosphereMaterial.ts) draws the one and only rim.
  */
-export function createTerrestrialShells(recipe: TerrestrialRecipe, cloudTexture: THREE.DataTexture | null,
-  optics: AtmosphereOptics | null = null, ringShadow: RingShadowSource | null = null): TerrestrialShells | null {
-  if (!recipe.clouds || !cloudTexture) return null;
+export function createTerrestrialShells(deck: CloudDeck | null, optics: AtmosphereOptics | null, ringShadow: RingShadowSource | null,
+  aerosol: AerosolAppearance | null, maxAnisotropy: number, redraw: () => void, priority: BakePriority = BAKE_PRIORITY.scene,
+  deferSmallDeck = false): TerrestrialShells | null {
+  if (!deck) return null;
+  const cloudTexture = placeholder([255, 255, 255, 0], THREE.SRGBColorSpace, maxAnisotropy);
+  const request = new AbortController();
+  let generating = false, milliseconds = 0, started = false;
+  const start = () => {
+    if (started) return;
+    started = true;
+    generating = true;
+    void requestCloudBake(deck, { priority, signal: request.signal }).then(result => {
+      if (request.signal.aborted) return;
+      fill(cloudTexture, result.data, result.width, result.height);
+      milliseconds = result.milliseconds;
+    }).catch(error => {
+      if (!request.signal.aborted) console.error(error);
+    }).finally(() => {
+      generating = false;
+      if (!request.signal.aborted) redraw();
+    });
+  };
   const group = new THREE.Group();
+  if (!deferSmallDeck || deck.bake.kind === 'legacy') start();
   const geometry = new THREE.SphereGeometry(1, 64, 40);
   const material = new THREE.MeshStandardMaterial({
-    color: 0xffffff, map: cloudTexture, transparent: true, depthWrite: false, depthTest: true, roughness: 1, metalness: 0
+    color: 0xffffff, map: cloudTexture, transparent: true, depthWrite: false, depthTest: true, roughness: 1, metalness: 0,
+    alphaTest: deck.bake.kind === 'chemistry' ? 1 / 255 : 0
   });
-  const write = optics ? configureAtmosphericLighting(material, optics, 'cloud', CLOUD_DECK_RADIUS, ringShadow)
-    : configurePhysicalLighting(material, ringShadow, CLOUD_DECK_RADIUS);
+  const write = optics ? configureAtmosphericLighting(material, optics, 'cloud', deck.radius, ringShadow, aerosol, deck.bake.kind)
+    : configurePhysicalLighting(material, ringShadow, deck.radius);
   const mesh = new THREE.Mesh(geometry, material);
-  mesh.scale.setScalar(CLOUD_DECK_RADIUS);
-  mesh.renderOrder = 1;
+  mesh.scale.setScalar(deck.radius);
+  mesh.renderOrder = deck.bake.kind === 'chemistry' ? 2.5 : 1;
   mesh.raycast = () => {};
   group.add(mesh);
   return {
-    group,
+    group, radius: deck.radius, generating: () => generating, bakeMs: () => milliseconds,
+    setResolved(visible) { group.visible = visible; if (visible) start(); },
     updateLights(set, rotation = null, extraFloor = 0) { write(set, rotation, extraFloor); },
     dispose() {
+      request.abort();
+      cloudTexture.dispose();
       group.removeFromParent();
       geometry.dispose();
       material.dispose();

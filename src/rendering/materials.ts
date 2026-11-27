@@ -1,5 +1,5 @@
 import type { Appearance } from '../domain/appearance.ts';
-import type { BodyRecord } from '../domain/types.ts';
+import type { BodyRecord, BodyTree } from '../domain/types.ts';
 import { gasRecipe } from '../domain/gasAppearance.ts';
 import { stellarRecipe } from '../domain/stellarAppearance.ts';
 import {
@@ -10,6 +10,9 @@ import {
 } from '../domain/m3Preview.ts';
 import { terrestrialRecipe } from '../domain/terrestrialRecipe.ts';
 import type { TerrestrialRecipe } from '../domain/terrestrialRecipe.ts';
+import { atmosphericAerosol, cloudDeckFor } from '../domain/atmosphericClouds.ts';
+import type { AerosolAppearance, CloudDeck } from '../domain/atmosphericClouds.ts';
+import { interpretAtmosphere } from '../domain/atmosphericInterpretation.ts';
 import { assessAtmosphere } from '../domain/atmosphereOptics.ts';
 import type { AtmosphereAssessment } from '../domain/atmosphereOptics.ts';
 import { lowQualityAppearance } from '../domain/lowQualityAppearance.ts';
@@ -29,6 +32,7 @@ export interface SurfaceRecipeOptions {
   readonly craters?: boolean;
   /** High only: include cloud decks in composed terrestrial recipes (default true). */
   readonly clouds?: boolean;
+  readonly tree?: BodyTree | null;
 }
 
 /**
@@ -59,6 +63,7 @@ export function surfaceRecipe(
       reviewMaterialId: null as string | null,
       terrestrial: null as TerrestrialRecipe | null,
       atmosphere: null as AtmosphereAssessment | null,
+      aerosol: null as AerosolAppearance | null, cloudDeck: null as CloudDeck | null,
       low: low as LowQualityAppearance | null
     };
   }
@@ -72,6 +77,7 @@ export function surfaceRecipe(
     reviewMaterialId: null as string | null,
     terrestrial: null as TerrestrialRecipe | null,
     atmosphere: null as AtmosphereAssessment | null,
+    aerosol: null as AerosolAppearance | null, cloudDeck: null as CloudDeck | null,
     low: null as LowQualityAppearance | null
   };
   if (mode !== 'm3-preview' && mode !== 'm3-standard') return common;
@@ -83,9 +89,15 @@ export function surfaceRecipe(
   const terrestrial = terrestrialRecipe(body, systemAddress, terrestrialLibrary, effectiveOptions);
   // M3 Priority 5: atmospheric optics from recorded conditions for every
   // terrestrial class (2K art mode only; BASE mode keeps its original look).
-  const atmosphere = terrestrial ? assessAtmosphere(body.scan) : null;
+  const assessment = terrestrial ? assessAtmosphere(body.scan) : null;
+  const overlay = terrestrial?.mode === 'overlay';
+  const active = mode === 'm3-preview' && options.clouds !== false;
+  const science = overlay && active && assessment?.optics ? interpretAtmosphere(body.scan) : null;
+  const { optics, aerosol } = atmosphericAerosol(assessment?.optics ?? null, science, systemAddress, body.id, body.scan);
+  const atmosphere = assessment ? { ...assessment, optics } : null;
+  const cloudDeck = terrestrial && active ? cloudDeckFor(terrestrial, body, systemAddress, science, optics, options.tree) : null;
   const id = reviewMaterialId(body, systemAddress);
-  if (!id) return terrestrial ? { ...common, terrestrial, atmosphere, roughness: 1, metalness: 0 } : common;
+  if (!id) return terrestrial ? { ...common, terrestrial, atmosphere, aerosol, cloudDeck, roughness: 1, metalness: 0 } : common;
   const paths = reviewMaterialPaths(id);
   return {
     ...common,
@@ -95,6 +107,6 @@ export function surfaceRecipe(
     roughness: 1, // The authored 2K roughness map controls its own value.
     reviewMaterialId: id,
     terrestrial,
-    atmosphere
+    atmosphere, aerosol, cloudDeck
   };
 }

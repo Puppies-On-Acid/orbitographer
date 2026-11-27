@@ -4,7 +4,8 @@ import { assessAtmosphere, verticalOpticalDepth } from '../domain/atmosphereOpti
 import { OrreryScene } from '../rendering/OrreryScene.tsx';
 import { BodyPreview3D } from '../rendering/BodyPreview3D.tsx';
 import { probeTerrestrialLibrary } from '../rendering/terrestrialView.ts';
-import { ATMOSPHERE_REVIEW_GROUPS, atmosphereReviewBinary, atmosphereReviewSingle } from './atmosphereReviewFixture.ts';
+import { ATMOSPHERE_REVIEW_GROUPS, atmosphereReviewBinary, atmosphereReviewChemistry, atmosphereReviewSingle } from './atmosphereReviewFixture.ts';
+import { setAtmosphericDetail, useAtmosphericDetail } from '../rendering/atmosphericDetailView.ts';
 import { PlanetDisplayView } from './PlanetDisplayView.tsx';
 
 /**
@@ -17,12 +18,13 @@ import { PlanetDisplayView } from './PlanetDisplayView.tsx';
  * SYNTHETIC fixtures only. Lazy-loaded; absent from dist.
  */
 const EPOCH = Date.parse('2026-11-18T00:00:00Z');
-const systems = { single: atmosphereReviewSingle(), binary: atmosphereReviewBinary() };
+const systems = { single: atmosphereReviewSingle(), binary: atmosphereReviewBinary(), chemistry: atmosphereReviewChemistry() };
 
 export default function AtmosphereReview() {
   useEffect(() => probeTerrestrialLibrary(), []);
-  const trees = useMemo(() => ({ single: buildHierarchy(systems.single), binary: buildHierarchy(systems.binary) }), []);
-  const [group, setGroup] = useState(0);
+  const trees = useMemo(() => ({ single: buildHierarchy(systems.single), binary: buildHierarchy(systems.binary), chemistry: buildHierarchy(systems.chemistry) }), []);
+  const detail = useAtmosphericDetail();
+  const [group, setGroup] = useState(() => ATMOSPHERE_REVIEW_GROUPS.findIndex(item => item.key === 'correction-pressure'));
   const [angle, setAngle] = useState(55);
   const [atmosphere, setAtmosphere] = useState(!new URLSearchParams(location.search).has('atmosphere-off'));
   const [animate, setAnimate] = useState(false);
@@ -52,6 +54,7 @@ export default function AtmosphereReview() {
     <p>{current.description}</p>
     <nav style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
       <PlanetDisplayView />
+      <button aria-pressed={detail === 'enhanced'} onClick={() => setAtmosphericDetail(detail === 'enhanced' ? 'natural' : 'enhanced')}>Enhanced detail</button>
       {ATMOSPHERE_REVIEW_GROUPS.map((g, i) => <button key={g.key} aria-pressed={i === group} onClick={() => setGroup(i)}>{g.label}</button>)}
       {[20, 55, 100, 160].map(a => <button key={a} aria-pressed={angle === a} onClick={() => setAngle(a)}>{'View ' + a + '°'}</button>)}
       <button aria-pressed={atmosphere} onClick={() => setAtmosphere(v => !v)}>Atmosphere</button>

@@ -77,6 +77,28 @@ export function atmosphereReviewSingle(): SystemSnapshot {
   ] };
 }
 
+export function atmosphereReviewChemistry(): SystemSnapshot {
+  const prefix = 'Chemistry Test';
+  const at = (axisAu: number, m: number): Orbit => ({ parents: [{ Star: 1 }], axis: axisAu * AU, host: 1, m });
+  return { address: '9007199254799203', name: 'Chemistry Test · SYNTHETIC', bodies: [
+    star(1, prefix, 'G', 1, 5772, 1, null),
+    ...[
+      ['Cold methane', 'Icy body', 118, 50_000, 1.4, { Methane: 92, Nitrogen: 8 }],
+      ['Rocky CO₂ frost', 'Rocky body', 184, 3900, 2.5, { CarbonDioxide: 100 }],
+      ['Cool steam', 'Rocky ice body', 350, 2200, 5, { Water: 80, Nitrogen: 20 }],
+      ['Ammonia', 'High metal content body', 289, 90_000, 8, { Ammonia: 85, Nitrogen: 15 }],
+      ['SO₂', 'Metal rich body', 365, 210_000, 10, { SulphurDioxide: 100 }],
+      ['Silicate at 9,000 atm', 'Metal rich body', 3450, 911_925_000, 18, { Silicates: 93, Iron: 7 }],
+      ['N₂/CH₄/NH₃ at 22 atm', 'Rocky ice body', 305, 2_229_150, 8, { Nitrogen: 74, Methane: 23, Ammonia: 3 }],
+      ['Light gases', 'High metal content body', 48, 32_000, 21, { Helium: 80, Hydrogen: 19, Neon: 1 }]
+    ].map(([name, klass, temperature, pressure, gravity, gases], i) => world(60 + i, prefix, String(name), at(.9 + .09 * i, 20 + i * 39), {
+      PlanetClass: klass, Radius: 5.2e6, AtmosphereType: 'WaterRich', RotationPeriod: 18_000 + i * 23_000,
+      SurfaceTemperature: temperature, SurfacePressure: pressure, SurfaceGravity: gravity,
+      AtmosphereComposition: Object.entries(gases as Record<string, number>).map(([Name, Percent]) => ({ Name, Percent }))
+    }))
+  ] };
+}
+
 /** K-dwarf host with a G companion 1.4 AU away: worlds orbiting the K star at
  * 0.25-0.5 AU receive more light from their host than from the companion.
  * Orbital phases are chosen so that, at the review epoch, the two stars
@@ -98,8 +120,14 @@ export function atmosphereReviewBinary(): SystemSnapshot {
 }
 
 /** [BodyID, caption]; `system` picks the fixture. */
-export interface AtmosphereReviewGroup { key: string; label: string; system: 'single' | 'binary'; description: string; bodies: [number, string][] }
+export interface AtmosphereReviewGroup { key: string; label: string; system: 'single' | 'binary' | 'chemistry'; description: string; bodies: [number, string][] }
 export const ATMOSPHERE_REVIEW_GROUPS: readonly AtmosphereReviewGroup[] = [
+  { key: 'chemistry-cold', label: 'Chemistry: cold & temperate', system: 'chemistry',
+    description: 'Synthetic phase-eligibility controls. Methane cells, CO₂ frost, water convection and ammonia bands use one illustrative deck each when the profile supports it.',
+    bodies: [[60, 'Cold methane'], [61, 'Rocky CO₂ frost'], [62, 'Cool steam'], [63, 'Ammonia']] },
+  { key: 'chemistry-hot', label: 'Chemistry: hot & unresolved', system: 'chemistry',
+    description: 'Synthetic SO₂, extreme silicates, a mixed 22-atm atmosphere and a clear light-gas control.',
+    bodies: [[64, 'SO₂'], [65, 'Silicate at 9,000 atm'], [66, 'N₂/CH₄/NH₃ at 22 atm'], [67, 'Light gases']] },
   { key:'correction-pressure',label:'Corrections: CO2 pressure',system:'single',description:'SYNTHETIC HMC controls at identical gravity, temperature, material inputs and 1 AU: 0.1, 1, 5 and 10,000 atm CO2 gas. No measured aerosol/cloud deck.',
     bodies:[[50,'HMC CO2 0.1 atm'],[51,'HMC CO2 1 atm'],[52,'HMC CO2 5 atm'],[53,'HMC CO2 10,000 atm']] },
   { key:'correction-composition',label:'Corrections: compositions',system:'single',description:'SYNTHETIC equal-pressure/equal-gravity/equal-temperature gas columns across four terrestrial classes: N2, CH4, H2O vapour and SO2. Gas optics are separate from unmeasured aerosols.',

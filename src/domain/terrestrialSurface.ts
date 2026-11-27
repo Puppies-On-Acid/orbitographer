@@ -17,6 +17,7 @@
  * degenerates.
  */
 import type { Zone } from './terrestrialLibrary.ts';
+import type { CloudBakeRecipe, ChemistryCloudBake } from './atmosphericClouds.ts';
 import type { Geography, Rgb, TerrestrialRecipe } from './terrestrialRecipe.ts';
 import type { LayerPattern, Lineaments } from './terrestrialGeology.ts';
 import { LINEAMENT_KIND, LINEAMENT_STRIDE, iceLineaments, lavaFlowLobes, provinceFrame } from './terrestrialGeology.ts';
@@ -617,7 +618,7 @@ function writeNormals(out: Uint8Array, elevation: Float32Array, detail: Float32A
  * Ammonia haze uses the same machinery with weak banding, no cirrus and a
  * tan photochemical-haze tint. All terms are seeded: fully deterministic.
  */
-function bakeClouds(recipe: TerrestrialRecipe, width: number, height: number): { data: Uint8Array; fraction: number } {
+function bakeClouds(recipe: Pick<TerrestrialRecipe, 'clouds' | 'planetClass' | 'seed'>, width: number, height: number): { data: Uint8Array; fraction: number } {
   const model = recipe.clouds!;
   const ammonia = recipe.planetClass === 'ammonia';
   const water = recipe.planetClass === 'water';
@@ -722,6 +723,76 @@ function bakeClouds(recipe: TerrestrialRecipe, width: number, height: number): {
     }
   }
   return { data, fraction: covered / total };
+}
+
+/** The worker calls this separately from the surface bake. Legacy decks retain
+ * the exact Issue #79 generator, resolution, palette and alpha. */
+export function bakeCloudDeck(recipe: CloudBakeRecipe): { width: number; height: number; data: Uint8Array } {
+  if (recipe.kind === 'legacy') {
+    const width = TERRESTRIAL_MAP_WIDTH >> 1, height = TERRESTRIAL_MAP_HEIGHT >> 1;
+    return { width, height, data: bakeClouds(recipe, width, height).data };
+  }
+  return bakeChemistryClouds(recipe, 512, 256);
+}
+
+type DeckStyle = {
+  color: readonly [number, number, number]; scale: number; stretch: number;
+  detail: number; erosion: number; feather: number; density: number;
+};
+const DECK_STYLES: Readonly<Record<ChemistryCloudBake['species'], DeckStyle>> = {
+  water: { color: [.91, .93, .96], scale: 2.1, stretch: 2.2, detail: .48, erosion: .12, feather: .19, density: 1.9 },
+  methane: { color: [.91, .88, .79], scale: 4.8, stretch: 1.05, detail: .9, erosion: .08, feather: .1, density: 2.1 },
+  ammonia: { color: [.95, .91, .79], scale: 2.4, stretch: 2.8, detail: .28, erosion: .1, feather: .29, density: 1.65 },
+  carbondioxide: { color: [.88, .91, .96], scale: 3.4, stretch: 3.8, detail: .34, erosion: .22, feather: .22, density: 1.15 },
+  sulphurdioxide: { color: [.91, .86, .75], scale: 1.9, stretch: 1.65, detail: .38, erosion: .19, feather: .24, density: 1.55 },
+  nitrogen: { color: [.86, .89, .94], scale: 5.2, stretch: 2.1, detail: .48, erosion: .22, feather: .33, density: 1.1 },
+  oxygen: { color: [.85, .91, .95], scale: 4.6, stretch: 1.9, detail: .5, erosion: .20, feather: .30, density: 1.18 },
+  argon: { color: [.9, .9, .94], scale: 4.2, stretch: 1.15, detail: .56, erosion: .29, feather: .34, density: 1.05 }
+};
+
+function bakeChemistryClouds(recipe: ChemistryCloudBake, width: number, height: number) {
+  const style = DECK_STYLES[recipe.species];
+  const { zonal, regime, retrograde } = recipe.circulation;
+  const noise = gradientNoise(recipe.seed ^ 0x15d31781);
+  const cells = gradientNoise(recipe.seed ^ 0x37565921);
+  const warp = gradientNoise(recipe.seed ^ 0x724c76cf);
+  const field = new Float32Array(width * height);
+  const variation = new Float32Array(field.length);
+  const stretch = style.stretch * (.78 + .66 * zonal);
+  const ice = recipe.phase === 'ice';
+  for (let row = 0; row < height; row++) {
+    const lat = ((row + .5) / height - .5) * Math.PI;
+    const y = Math.sin(lat), cl = Math.cos(lat);
+    const latWeight = recipe.species === 'methane' ? -.12 * (1 - y * y)
+      : recipe.species === 'water' ? .12 * Math.exp(-15 * y * y) : ice ? .13 * y * y : 0;
+    for (let col = 0; col < width; col++) {
+      const lambda = ((col + .5) / width) * Math.PI * 2;
+      const angle = lambda + (retrograde ? -1 : 1) * y * (.35 + .45 * zonal);
+      const x = cl * Math.cos(angle), z = cl * Math.sin(angle);
+      const bend = .65 * warp(x * 2, y * 2, z * 2);
+      const base = fbm(noise, x * style.scale + bend, y * style.scale * stretch, z * style.scale - bend, 3);
+      const cell = fbm(cells, x * 13 - bend, y * (ice ? 18 : 13), z * 13 + bend, 2);
+      const regionality = regime === 'single-star-lock' ? .26 * warp(1.4 * x, 1.4 * y, 1.4 * z)
+        : regime === 'multiple-sources' ? .1 * warp(3 * x, 3 * y, 3 * z) : 0;
+      const i = row * width + col;
+      field[i] = base + latWeight + cell * style.detail + regionality;
+      variation[i] = warp(x * 28, y * 28, z * 28);
+    }
+  }
+  const threshold = areaQuantile({ w: width, h: height, data: field }, 1 - recipe.coverage);
+  const data = new Uint8Array(field.length * 4);
+  for (let i = 0; i < field.length; i++) {
+    const margin = field[i] - threshold + variation[i] * style.erosion;
+    const edge = smooth(-style.feather * .35, style.feather, margin);
+    const core = smooth(0, .45, margin);
+    const alpha = (1 - Math.exp(-style.density * edge * (.24 + .76 * core))) * recipe.opacity;
+    const tone = .78 + .22 * core;
+    data[i * 4] = Math.round(255 * style.color[0] * tone);
+    data[i * 4 + 1] = Math.round(255 * style.color[1] * tone);
+    data[i * 4 + 2] = Math.round(255 * style.color[2] * tone);
+    data[i * 4 + 3] = Math.round(255 * alpha);
+  }
+  return { width, height, data };
 }
 
 // --- Worker tile memory (Stage 3) -------------------------------------------------
