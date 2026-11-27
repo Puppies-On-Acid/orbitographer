@@ -288,36 +288,169 @@ const BASE: BaseMaps = { width: W, height: H, albedoChannels: 3, normalChannels:
   albedo: Uint8Array.from({ length: W * H * 3 }, (_, i) => 60 + ((i * 29) % 120)),
   normal: Uint8Array.from({ length: W * H * 3 }, (_, i) => (i % 3 === 2 ? 250 : 118 + ((i * 11) % 20))),
   roughness: Uint8Array.from({ length: W * H }, (_, i) => 150 + ((i * 7) % 80)) };
-function bakeDigest(r: TerrestrialRecipe): string {
-  const tiles = new Map(recipeMaterialIds(r).map(id => [id, syntheticTile(id)] as const));
-  const bake = bakeTerrestrial(r, tiles, r.mode === 'overlay' ? BASE : null, { width: W, height: H });
-  const hash = createHash('sha256');
-  for (const part of [bake.albedo, bake.normal, bake.roughness, bake.cloud ?? new Uint8Array()]) hash.update(part);
-  return hash.digest('hex');
+function bakeDigests(r: TerrestrialRecipe): {
+  surface: string;
+  cloud: string | null;
+} {
+  const tiles = new Map(
+    recipeMaterialIds(r).map(
+      id => [id, syntheticTile(id)] as const
+    )
+  );
+
+  const bake = bakeTerrestrial(
+    r,
+    tiles,
+    r.mode === 'overlay' ? BASE : null,
+    { width: W, height: H }
+  );
+
+  const surface = createHash('sha256')
+    .update(bake.albedo)
+    .update(bake.normal)
+    .update(bake.roughness)
+    .digest('hex');
+
+  const cloud = bake.cloud
+    ? createHash('sha256')
+        .update(bake.cloud)
+        .digest('hex')
+    : null;
+
+  return { surface, cloud };
 }
 
-test('bodies whose recipe Stage 1 and Stage 3 do not change bake byte-identically to the pre-Stage-1 code (b769b9e)', () => {
-  const air = (cls: string, T: number, v: string, id: number) => planet(id, { PlanetClass: cls, SurfaceTemperature: T, Atmosphere: '', AtmosphereType: 'None', Volcanism: v });
-  // Digests computed with the baseline b769b9e terrestrial code on these exact
-  // synthetic inputs (64x32 bake, synthetic tiles and composite).
-  const GOLDEN: Array<[string, BodyRecord, string]> = [
-    ['Rocky 110 K cold-trap frost', air('Rocky body', 110, '', 61), '179ea087ad3749270e5a12519d7524c92b0de2cedb9c8c4c94c54ae03d7aba7e'],
-    ['HMC 300 K unchanged composite', air('High metal content body', 300, '', 62), '901ce71b9369efc458a848fdc2b1dc8b2e2e3d0d31d295a4f19801b96885014b'],
-    ['Metal-rich 120 K frost', air('Metal rich body', 120, '', 63), '04b30f5a341aadfcaf3c05d570fc6df61d4d76e0d5cdae7e4daff411530d469a'],
-    ['Icy 80 K unchanged composite', air('Icy body', 80, '', 64), '901ce71b9369efc458a848fdc2b1dc8b2e2e3d0d31d295a4f19801b96885014b'],
-    ['Rocky-Ice CO2 sediment', planet(65, { PlanetClass: 'Rocky ice body', SurfaceTemperature: 180, SurfacePressure: 5000, Atmosphere: 'Thin carbon dioxide atmosphere', AtmosphereType: 'CarbonDioxide', Volcanism: '' }), '116be1ffdf16cb67f7a279aa91f1db24c61d4fef3bf230722b94386958b3bc1c'],
-    ['Earth-like, no volcanism', planet(68, { PlanetClass: 'Earthlike body', SurfaceTemperature: 288, SurfacePressure: 101325, Atmosphere: 'Suitable for water-based life', AtmosphereType: 'EarthLike', SurfaceGravity: 9.8, Volcanism: '' }), '78f5319196763c3785f479659e48901c46f457628c754faa04b61e97bcdbba87'],
-    ['Water world, rocky magma islands', planet(69, { PlanetClass: 'Water world', SurfaceTemperature: 292, SurfacePressure: 180000, Atmosphere: 'Carbon dioxide atmosphere', AtmosphereType: 'CarbonDioxide', Volcanism: 'rocky magma volcanism' }), '1488da60252798c668418cffc533d31d786ba3c5b3851f52e0977852c522fb91'],
-    ['Ammonia world, no volcanism', planet(70, { PlanetClass: 'Ammonia world', SurfaceTemperature: 225, SurfacePressure: 400000, Atmosphere: 'Ammonia atmosphere', AtmosphereType: 'Ammonia', Volcanism: '' }), '8da0944d5c498e9f444fc3fd68ec2bcd7a99a6f0e141d12e8c01fa1116581c4c']
+
+test('historical terrestrial surface bakes remain byte-identical and revised cloud maps are pinned independently', () => {
+  const air = (cls: string, T: number, v: string, id: number) =>
+    planet(id, {
+      PlanetClass: cls,
+      SurfaceTemperature: T,
+      Atmosphere: '',
+      AtmosphereType: 'None',
+      Volcanism: v
+    });
+
+  // Historical surface fingerprints are preserved.
+  // Surface and cloud fingerprints are pinned independently.
+  // Surface identity was verified against the original generator.
+  // Synthetic inputs, 64x32 bake, synthetic tiles and composite.
+
+  const GOLDEN: Array<[string, BodyRecord, string, string?]> = [
+    [
+      'Rocky 110 K cold-trap frost',
+      air('Rocky body', 110, '', 61),
+      '179ea087ad3749270e5a12519d7524c92b0de2cedb9c8c4c94c54ae03d7aba7e'
+    ],
+    [
+      'HMC 300 K unchanged composite',
+      air('High metal content body', 300, '', 62),
+      '901ce71b9369efc458a848fdc2b1dc8b2e2e3d0d31d295a4f19801b96885014b'
+    ],
+    [
+      'Metal-rich 120 K frost',
+      air('Metal rich body', 120, '', 63),
+      '04b30f5a341aadfcaf3c05d570fc6df61d4d76e0d5cdae7e4daff411530d469a'
+    ],
+    [
+      'Icy 80 K unchanged composite',
+      air('Icy body', 80, '', 64),
+      '901ce71b9369efc458a848fdc2b1dc8b2e2e3d0d31d295a4f19801b96885014b'
+    ],
+    [
+      'Rocky-Ice CO2 sediment',
+      planet(65, {
+        PlanetClass: 'Rocky ice body',
+        SurfaceTemperature: 180,
+        SurfacePressure: 5000,
+        Atmosphere: 'Thin carbon dioxide atmosphere',
+        AtmosphereType: 'CarbonDioxide',
+        Volcanism: ''
+      }),
+      '116be1ffdf16cb67f7a279aa91f1db24c61d4fef3bf230722b94386958b3bc1c'
+    ],
+    [
+      'Earth-like, no volcanism',
+      planet(68, {
+        PlanetClass: 'Earthlike body',
+        SurfaceTemperature: 288,
+        SurfacePressure: 101325,
+        Atmosphere: 'Suitable for water-based life',
+        AtmosphereType: 'EarthLike',
+        SurfaceGravity: 9.8,
+        Volcanism: ''
+      }),
+      '95c769c53b3634986a8e75bce4970f37efe75973bc970c3b13b5671181df2cc8',
+      '4bd38cfc9f60abad4921c8bf996aac73e377389c92297b08916a53902959287c'
+    ],
+    [
+      'Water world, rocky magma islands',
+      planet(69, {
+        PlanetClass: 'Water world',
+        SurfaceTemperature: 292,
+        SurfacePressure: 180000,
+        Atmosphere: 'Carbon dioxide atmosphere',
+        AtmosphereType: 'CarbonDioxide',
+        Volcanism: 'rocky magma volcanism'
+      }),
+      'f02b6d6dd05edbb4727bbf5b7f39eda57509e7b97c46a6bb0811d6d6498bbce6',
+      'b6b605fba6890aa4a4be85ce13f2af07be226ef892f2851ad8a2ed2ecfae00f6'
+    ],
+    [
+      'Ammonia world, no volcanism',
+      planet(70, {
+        PlanetClass: 'Ammonia world',
+        SurfaceTemperature: 225,
+        SurfacePressure: 400000,
+        Atmosphere: 'Ammonia atmosphere',
+        AtmosphereType: 'Ammonia',
+        Volcanism: ''
+      }),
+      '3bc51574adee65ca7a1aedd5aa25efd4cc37ede89ee00e58569d83a1cf19bfdd',
+      '07ef75854a44a071c8e0d849c513fe05cbd6bdb8269c619ace8235925bfcc955'
+    ]
   ];
-  for (const [label, body, digest] of GOLDEN) assert.equal(bakeDigest(recipe(body)), digest, label);
-  // Intentionally changed by Stage 3 (geology layers); pinned here as Stage 3 determinism digests.
+
+  for (const [label, body, surface, cloud] of GOLDEN) {
+    const actual = bakeDigests(recipe(body));
+
+    assert.equal(
+      actual.surface,
+      surface,
+      label + ': surface'
+    );
+
+    assert.equal(
+      actual.cloud,
+      cloud ?? null,
+      label + ': cloud'
+    );
+  }
+
+  // Intentionally changed by Stage 3 geology layers.
+  // Original determinism fingerprints are preserved.
+
   const STAGE3: Array<[string, BodyRecord, string]> = [
-    ['rocky magma: flow provinces on mafic plains', air('Rocky body', 300, 'rocky magma volcanism', 66), '0058ab42994f3e7dc6ccc867cb8981b452193ab238f0ecd421ee8707fecd307d'],
-    ['Icy water magma at a stable 90 K: plains + tectonics + deposits', air('Icy body', 90, 'water magma volcanism', 67), 'f77e8deefbcd4b83ae1cb5d1f61a2b62402af26b9e89bc50718071b0a4268456']
+    [
+      'rocky magma: flow provinces on mafic plains',
+      air('Rocky body', 300, 'rocky magma volcanism', 66),
+      '0058ab42994f3e7dc6ccc867cb8981b452193ab238f0ecd421ee8707fecd307d'
+    ],
+    [
+      'Icy water magma at a stable 90 K: plains + tectonics + deposits',
+      air('Icy body', 90, 'water magma volcanism', 67),
+      'f77e8deefbcd4b83ae1cb5d1f61a2b62402af26b9e89bc50718071b0a4268456'
+    ]
   ];
-  for (const [label, body, digest] of STAGE3) assert.equal(bakeDigest(recipe(body)), digest, label);
+
+  for (const [label, body, digest] of STAGE3) {
+    const actual = bakeDigests(recipe(body));
+
+    assert.equal(actual.surface, digest, label);
+    assert.equal(actual.cloud, null, label + ': cloud');
+  }
 });
+
 
 test('vent deposits stay a small, restrained share of the surface', () => {
   const r = recipe(airless('High metal content body', 400, 'major silicate vapour geysers volcanism', 80));

@@ -343,3 +343,197 @@ test('clouds are mostly translucent with feathered margins, not opaque blocks', 
   assert.ok(thin > opaque, 'translucent ' + thin + ' vs near-opaque ' + opaque);
   assert.ok(opaque / any < 0.35, 'near-opaque share ' + (opaque / any));
 });
+
+test('revised cloud morphology is deterministic across all three composed classes', () => {
+  for (const body of [ELW(), WW(), AW()]) {
+    const recipe = terrestrialRecipe(body, ADDRESS, true)!;
+    const options = { width: 256, height: 128 };
+
+    assert.ok(recipe.clouds);
+    assert.ok(recipe.key.endsWith(':cloud-morphology-v1'));
+
+    const first = bakeTerrestrial(
+      recipe, new Map(), null, options
+    );
+
+    const second = bakeTerrestrial(
+      recipe, new Map(), null, options
+    );
+
+    assert.ok(first.cloud);
+    assert.deepEqual(first.cloud, second.cloud);
+
+    // Different identities must produce different weather maps.
+    const otherRecipe = terrestrialRecipe(
+      {
+        ...body,
+        id: body.id + 100,
+        scan: {
+          ...body.scan,
+          BodyID: body.id + 100
+        }
+      },
+      ADDRESS,
+      true
+    )!;
+
+    const other = bakeTerrestrial(
+      otherRecipe, new Map(), null, options
+    );
+
+    assert.ok(other.cloud);
+    assert.notDeepEqual(first.cloud, other.cloud);
+
+    // Clouds retain clear gaps and translucent formations.
+    let clear = 0;
+    let thin = 0;
+    let opaque = 0;
+
+    for (let i = 3; i < first.cloud.length; i += 4) {
+      const alpha = first.cloud[i] / 255;
+
+      if (alpha <= 0.05) clear++;
+      if (alpha > 0.05 && alpha < 0.6) thin++;
+      if (alpha > 0.85) opaque++;
+    }
+
+    assert.ok(clear > 0, 'Clear atmospheric gaps');
+    assert.ok(thin > opaque, 'Translucent cloud structure');
+
+    // Disabling clouds must not change the underlying surface.
+    const disabled = terrestrialRecipe(
+      body, ADDRESS, true, { clouds: false }
+    )!;
+
+    assert.equal(disabled.clouds, null);
+    assert.ok(!disabled.key.includes('cloud-morphology-v1'));
+
+    const withoutClouds = bakeTerrestrial(
+      disabled, new Map(), null, options
+    );
+
+    assert.equal(withoutClouds.cloud, null);
+    assert.deepEqual(first.albedo, withoutClouds.albedo);
+    assert.deepEqual(first.normal, withoutClouds.normal);
+    assert.deepEqual(first.roughness, withoutClouds.roughness);
+  }
+});
+
+test('cloud morphology preserves longitude continuity, latitude transitions and coverage response', () => {
+  const options = { width: 512, height: 256 };
+
+  for (const body of [ELW(), WW(), AW()]) {
+    const recipe = terrestrialRecipe(body, ADDRESS, true)!;
+    assert.ok(recipe.clouds);
+
+    const baked = bakeTerrestrial(
+      recipe, new Map(), null, options
+    );
+
+    assert.ok(baked.cloud);
+
+    const cloud = baked.cloud;
+    const w = baked.cloudWidth;
+    const h = baked.cloudHeight;
+
+    const alpha = (row: number, col: number) =>
+      cloud[(row * w + col) * 4 + 3] / 255;
+
+    const label = recipe.planetClass;
+
+    assert.equal(cloud.length, w * h * 4);
+
+    // Compare longitude wrapping against ordinary
+    // horizontal pixel-to-pixel variation.
+    let seam = 0;
+    let interior = 0;
+
+    let weightedAlpha = 0;
+    let totalWeight = 0;
+
+    const rowMeans: number[] = [];
+
+    for (let row = 0; row < h; row++) {
+      const latitude =
+        ((row + 0.5) / h - 0.5) * Math.PI;
+
+      const weight = Math.cos(latitude);
+
+      seam += Math.abs(
+        alpha(row, 0) - alpha(row, w - 1)
+      );
+
+      let rowSum = 0;
+
+      for (let col = 0; col < w; col++) {
+        const a = alpha(row, col);
+
+        rowSum += a;
+        weightedAlpha += a * weight;
+        totalWeight += weight;
+
+        if (col > 0) {
+          interior += Math.abs(
+            a - alpha(row, col - 1)
+          );
+        }
+      }
+
+      rowMeans.push(rowSum / w);
+    }
+
+    const seamMean = seam / h;
+    const interiorMean = interior / (h * (w - 1));
+
+    // Broad tolerance for naturally varying weather.
+    assert.ok(
+      seamMean <= interiorMean * 2.5 + 2 / 255,
+      `${label}: longitude seam ${seamMean} vs ${interiorMean}`
+    );
+
+    // Guard against abrupt global latitude boundaries.
+    // Local storms and natural latitude bands are allowed.
+    for (let row = 1; row < h; row++) {
+      assert.ok(
+        Math.abs(rowMeans[row] - rowMeans[row - 1]) < 0.2,
+        `${label}: abrupt latitude transition at row ${row}`
+      );
+    }
+
+    // Reported cloud fraction is area-weighted opacity,
+    // not simply the recipe's nominal coverage target.
+    assert.ok(
+      Math.abs(
+        baked.stats.cloudFraction -
+        weightedAlpha / totalWeight
+      ) <= 1 / 255,
+      `${label}: cloud fraction accounting`
+    );
+
+    // Increasing nominal coverage should increase
+    // actual cloud opacity for the same weather field.
+    const bakeCoverage = (coverage: number) =>
+      bakeTerrestrial(
+        {
+          ...recipe,
+          clouds: { ...recipe.clouds!, coverage }
+        },
+        new Map(),
+        null,
+        options
+      ).stats.cloudFraction;
+
+    const sparse = bakeCoverage(0.25);
+    const extensive = bakeCoverage(0.75);
+
+    assert.ok(
+      sparse > 0 && extensive < 1,
+      `${label}: bounded cloud fraction`
+    );
+
+    assert.ok(
+      extensive > sparse,
+      `${label}: increasing coverage increases cloud fraction`
+    );
+  }
+});

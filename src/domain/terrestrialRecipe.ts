@@ -61,6 +61,9 @@ import type { CompositionVariation, LayerPattern, Province } from './terrestrial
  *   exaggerated walls no longer light up on the night side.
  */
 export const TERRESTRIAL_ART_VERSION = 'terrestrial-s4-2';
+
+// Cloud morphology revision, independent of surface art.
+export const TERRESTRIAL_CLOUD_VERSION = 'cloud-morphology-v1';
 export type Rgb = readonly [number, number, number];
 
 // --- Recorded-value physics used by the recipe (documented approximations) --
@@ -693,7 +696,7 @@ export function terrestrialRecipe(body: BodyRecord, systemAddress: string, libra
       version: TERRESTRIAL_ART_VERSION, mode: 'compose', planetClass: klass, seed,
       // Cloud policy participates in the cache key without changing the
       // identity seed, library choice or surface geography.
-      key: [TERRESTRIAL_ART_VERSION, 'compose', systemAddress, body.id, library ? 'lib' : 'proc', conditionKey, JSON.stringify(parts.clouds)].join(':'),
+      key: [TERRESTRIAL_ART_VERSION, 'compose', systemAddress, body.id, library ? 'lib' : 'proc', conditionKey, JSON.stringify(parts.clouds), ...(parts.clouds ? [TERRESTRIAL_CLOUD_VERSION] : [])].join(':'),
       conditions, library, composite: null, overlays: [], ...parts, composition: null, craters: null, notes
     };
   }
