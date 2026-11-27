@@ -16,6 +16,7 @@ import { applyTerrestrialComposition, createTerrestrialShells, createTerrestrial
 import type { TerrestrialShells, TerrestrialTextures } from './terrestrialMaterial.ts';
 import { configureAtmosphericLighting, createAtmosphereShell } from './atmosphereMaterial.ts';
 import { createAtmosphereRingCompositor } from './atmosphereRingCompositing.ts';
+import { createAtmosphereOverlap } from './atmosphereOverlap.ts';
 import type { AtmosphereShell } from './atmosphereMaterial.ts';
 import type { TerrestrialRecipe } from '../domain/terrestrialRecipe.ts';
 import { SCENE_BACKGROUND } from './backgroundStars.ts';
@@ -1161,6 +1162,8 @@ export function OrreryScene({
     };
     reportRingDisplay();
     const atmosphereRingCompositor = createAtmosphereRingCompositor(ringSystems, atmosphereShells, atmosphereDecks);
+    const atmosphereOverlap = createAtmosphereOverlap(atmosphereShells,
+      [...tracker.values()].filter(item => !item.symbolic).map(item => item.body), atmosphereDecks);
     if (import.meta.env.DEV) renderer.domElement.dataset.ringSystems = JSON.stringify([...ringModels.values()].map(model => ({
       id: model.hostId, kind: model.hostKind, drawn: model.rings.length, samples: model.profile?.samples ?? 0,
       meanTau: model.rings.map(r => +r.meanTau.toFixed(4)), compositions: model.rings.map(r => r.composition),
@@ -1510,6 +1513,7 @@ export function OrreryScene({
         }
       }
       if (resolvedClouds.size) updateCloudVisibility(activeCamera, showingMap);
+      atmosphereOverlap?.(activeCamera, !showingMap);
       atmosphereRingCompositor?.update(activeCamera, !showingMap);
       if (activeMap) {
         // Render the existing angular sky with a perspective projection.

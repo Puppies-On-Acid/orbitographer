@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { ATMOSPHERE_OVERLAP_FRAGMENT, createAtmosphereOverlapUniforms, writeOverlapUniforms } from './atmosphereOverlap.ts';
+import type { OverlapBody } from './atmosphereOverlap.ts';
 import type { AerosolAppearance } from '../domain/atmosphericClouds.ts';
 import { getAtmosphericDetail } from './atmosphericDetailView.ts';
 import type { AtmosphereOptics } from '../domain/atmosphereOptics.ts';
@@ -123,6 +125,7 @@ export interface AtmosphereShell {
   /** The ring shader reuses this shell’s optics and per-receiver illumination. */
   transport: { dense: boolean; atmosphere: ReturnType<typeof createAtmosphereUniforms>; lights: ReturnType<typeof createPhysicalLightUniforms> };
   updateLights: LightWriter;
+  enableOverlap(): { use(bodies: readonly OverlapBody[], order: number, gap?: number): void };
   dispose(): void;
 }
 
@@ -150,24 +153,61 @@ export function createAtmosphereShell(optics: AtmosphereOptics, aerosol: Aerosol
   const lights = createPhysicalLightUniforms();
   const atmosphere = createAtmosphereUniforms(optics, outer);
   configureAtmosphericDetail(material, atmosphere, aerosol);
-  material.onBeforeCompile = shader => {
-    Object.assign(shader.uniforms, lights, atmosphere);
+  let overlap: ReturnType<typeof createAtmosphereOverlapUniforms> | null = null;
+  const prepareShell = (shader: THREE.WebGLProgramParametersWithUniforms, layer: 'ordinary' | 'emission' | 'transmission') => {
+    const overlapUniforms = layer === 'ordinary' ? null : overlap;
+    const extinctionOnly = layer === 'transmission';
+    Object.assign(shader.uniforms, lights, atmosphere, overlapUniforms);
     patchVertex(shader, dense, '\nvarying vec3 vAtmoView;', '\nvAtmoView = mvPosition.xyz;');
     let fragment = replaceOnce(shader.fragmentShader, '#include <common>',
       '#include <common>' + mode + ATMOSPHERE_LIGHT_DECLARATIONS + ATMOSPHERE_FRAGMENT_LIBRARY + '\nvarying vec3 vAtmoView;', 'fragment common');
+    if (overlapUniforms) {
+      fragment = replaceOnce(fragment, '#include <logdepthbuf_pars_fragment>',
+        '#include <logdepthbuf_pars_fragment>' + ATMOSPHERE_OVERLAP_FRAGMENT, 'overlap depth declarations');
+      fragment = replaceOnce(fragment, '#include <logdepthbuf_fragment>', `#include <logdepthbuf_fragment>
+      #if !defined( USE_LOGARITHMIC_DEPTH_BUFFER )
+        gl_FragDepth = gl_FragCoord.z;
+      #endif`, 'default proxy depth');
+    }
+    const depth = overlapUniforms ? `
+        vec3 overlapImpact;
+        float overlapEntry, overlapLimit;
+        overlapRay = atmoDepthOverlap( atmoQ, atmoRay, eye, overlapLimit, overlapEntry, overlapImpact, spectralWeight );
+        if ( overlapRay ) {
+          atmoWriteEntryDepth( atmoRay, overlapEntry );
+          limit = overlapLimit;
+        }` : '';
+    const scattering = `
+        eclipseEvaluate( length( atmoNear ) < 1.0 ? normalize( atmoNear + 1e-6 * atmoRay ) : atmoNear );
+        outgoingLight = ${overlapUniforms ? 'atmoSkyTo( atmoQ, atmoRay, eye, limit, atmoT )' : 'atmoSky( atmoQ, atmoRay, eye, atmoT )'};
+        diffuseColor.a = clamp( 1.0 - ( atmoT.r + atmoT.g + atmoT.b ) / 3.0, 0.0, 1.0 );`;
+    const extinction = `
+        if ( !overlapRay ) discard;
+        outgoingLight = atmoOverlapTransmission( overlapImpact, atmoRay, dot( atmoQ, atmoRay ) - eye, limit );`;
     fragment = replaceOnce(fragment, '#include <opaque_fragment>', `
+      bool overlapRay = false;
+      float spectralWeight = 0.0;
       {
         vec3 atmoT;
         vec3 atmoQ = ( vAtmoView - vAtmoCenter ) / vAtmoScale;
-        // ORR-089: eclipse factors at the limb ray's closest approach to the
-        // planet centre (on the surface when the ray hits it).
         vec3 atmoRay = normalize( vAtmoView );
         vec3 atmoNear = atmoQ - atmoRay * dot( atmoQ, atmoRay );
-        eclipseEvaluate( length( atmoNear ) < 1.0 ? normalize( atmoNear + 1e-6 * atmoRay ) : atmoNear );
-        outgoingLight = atmoSky( atmoQ, atmoRay, length( vAtmoView ) / vAtmoScale, atmoT );
-        diffuseColor.a = clamp( 1.0 - ( atmoT.r + atmoT.g + atmoT.b ) / 3.0, 0.0, 1.0 );
+        float eye = length( vAtmoView ) / vAtmoScale;
+        float limit = 1e20;
+        ${depth}
+        ${extinctionOnly ? extinction : scattering}
       }
       #include <opaque_fragment>`, 'opaque_fragment');
+    if (extinctionOnly) {
+      // Fixed-function blending uses the encoded destination. Fit one
+      // factor per channel at the same reference as the ring opacity fit.
+      fragment = replaceOnce(fragment, '#include <colorspace_fragment>', `
+        vec3 transmission = linearToOutputTexel( vec4( 0.4 * gl_FragColor.rgb, 1.0 ) ).rgb /
+          linearToOutputTexel( vec4( vec3( 0.4 ), 1.0 ) ).rgb;
+        gl_FragColor.rgb = mix( vec3( dot( gl_FragColor.rgb, vec3( 1.0 / 3.0 ) ) ), transmission, spectralWeight );`, 'extinction output');
+      shader.fragmentShader = fragment;
+      return;
+    }
     if (!dense) fragment = replaceOnce(fragment, '#include <tonemapping_fragment>', ATMOSPHERE_TONE_MAPPING, 'tonemapping_fragment');
     if (dense) {
       fragment = replaceOnce(fragment, '#include <tonemapping_fragment>', `
@@ -177,9 +217,16 @@ export function createAtmosphereShell(optics: AtmosphereOptics, aerosol: Aerosol
         #include <colorspace_fragment>
         gl_FragColor.rgb *= gl_FragColor.a;`, 'premultiply after output conversion');
     }
+    if (overlapUniforms) fragment = replaceOnce(fragment, '#include <dithering_fragment>', `#include <dithering_fragment>
+      // Extinction was applied just before this draw. Preserve the
+      // original alpha for dense tone mapping, then add emission only.
+      if ( overlapRay ) gl_FragColor.a = 0.0;`, 'additive overlap emission');
     shader.fragmentShader = fragment;
   };
-  material.customProgramCacheKey = () => ATMOSPHERE_PROGRAM + ':shell' + (dense ? ':dense' : '');
+  material.onBeforeCompile = shader => prepareShell(shader, 'ordinary');
+  const shellProgram = ATMOSPHERE_PROGRAM + ':shell' + (dense ? ':dense' : '');
+  material.customProgramCacheKey = () => shellProgram;
+  const overlapMaterials: THREE.Material[] = [];
   const mesh = new THREE.Mesh(geometry, material);
   mesh.scale.setScalar(outer);
   // After the opaque disk and far ring. New decks draw over the gas path.
@@ -189,11 +236,44 @@ export function createAtmosphereShell(optics: AtmosphereOptics, aerosol: Aerosol
   return {
     mesh,
     transport: { dense, atmosphere, lights },
+    enableOverlap() {
+      if (overlap) throw new Error('Atmosphere overlap already initialized');
+      const uniforms = createAtmosphereOverlapUniforms();
+      overlap = uniforms;
+      const emission = material.clone();
+      emission.onBeforeRender = material.onBeforeRender;
+      emission.onBeforeCompile = shader => prepareShell(shader, 'emission');
+      emission.customProgramCacheKey = () => shellProgram + ':overlap';
+      const scatter = new THREE.Mesh(geometry, emission);
+      scatter.raycast = () => {};
+      scatter.visible = false;
+      const transmission = new THREE.MeshBasicMaterial({
+        side: THREE.BackSide, transparent: true, depthWrite: false, depthTest: true, toneMapped: false,
+        blending: THREE.CustomBlending, blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcColorFactor,
+        blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor
+      });
+      transmission.onBeforeCompile = shader => prepareShell(shader, 'transmission');
+      transmission.customProgramCacheKey = () => ':atmosphere-overlap-transmission';
+      overlapMaterials.push(emission, transmission);
+      const extinction = new THREE.Mesh(geometry, transmission);
+      extinction.raycast = () => {};
+      extinction.visible = false;
+      mesh.add(extinction, scatter);
+      return { use(bodies, order, gap = .001) {
+        const affected = bodies.length > 0;
+        material.visible = !affected;
+        extinction.visible = scatter.visible = affected;
+        scatter.renderOrder = order;
+        extinction.renderOrder = order - gap;
+        writeOverlapUniforms(uniforms, bodies);
+      } };
+    },
     updateLights: (set, rotation = null, extraFloor = 0) => writePhysicalLights(lights, set, rotation, extraFloor),
     dispose() {
       mesh.removeFromParent();
       geometry.dispose();
       material.dispose();
+      for (const layer of overlapMaterials) layer.dispose();
     }
   };
 }
