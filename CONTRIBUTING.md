@@ -40,7 +40,19 @@ npm.cmd run check:all
 npm.cmd run audit:licenses
 ~~~
 
-`check:all` includes documentation and module checks, Node tests, the TypeScript/Vite build, Rust formatting, strict Clippy and Rust tests. The licence audit examines runtime dependencies and notice requirements; it is not a legal certification. For changes to rendering, journal import or packaging, test the native Windows app too.
+`check:all` includes documentation and module checks, Node tests, the TypeScript/Vite build, Rust formatting, strict Clippy and Rust tests. The licence audit examines runtime dependencies and notice requirements; it is not a legal certification.
+
+Three verification tiers are available:
+
+| Command | Use |
+|---|---|
+| `npm.cmd run check:quick` | While iterating: documentation and module checks, `tsc --noEmit`, the Node tests with a failures-first report and the Rust tests. It is not a substitute for `check:all`. |
+| `npm.cmd run check:all` | Before opening a pull request. |
+| `npm.cmd run check:release` | Before packaging or distribution: `check:all` plus the licence and source/distribution asset audits. |
+
+`npm.cmd run test:report` runs the Node tests and prints only failures, then the slowest files and tests. `npm.cmd run test:profile -- --jobs 1` reports each test file's wall time, including process start-up and any timer or handle that keeps a test process alive after its tests finish.
+
+Journal-import tests must stay hermetic. They name a synthetic journal folder through their temporary test database, and the test-only resolver ignores `ORRERY_JOURNAL_DIR` and never falls back to your real Elite Dangerous journals. Do not change the process environment inside a test; use a subprocess instead. The application itself still honours `ORRERY_JOURNAL_DIR`. For changes to rendering, journal import or packaging, test the native Windows app too.
 
 There is no hosted CI requirement. In your PR, say which commands you actually ran and include failures or untested areas; never report an unrun check as passed.
 
