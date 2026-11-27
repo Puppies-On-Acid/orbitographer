@@ -8,7 +8,7 @@ import { noticesText } from '../scripts/m6/dependency-licenses.mjs';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (name: string) => readFileSync(path.join(root, name), 'utf8');
 
-test('curated public source uses canonical GPL-3.0-only and never private Alpha licence', () => {
+test('curated source uses the canonical GPL-3.0-only licence', () => {
   const licence = read('LICENSE');
   const npm = JSON.parse(read('package.json'));
   const cargo = read('src-tauri/Cargo.toml');

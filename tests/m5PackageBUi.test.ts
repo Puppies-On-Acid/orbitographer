@@ -165,7 +165,7 @@ test('former status-strip disclosures are preserved in View Settings', () => {
 
 // ---------------------------------------------------------------- ORR-080
 test('Texture Quality: public-beta Low/Standard/High contract, enhanced Standard and verified-asset fallback', () => {
-  // ALPHA-002: Low remains lightweight. Standard (still the default) shares
+  // Low remains lightweight. Standard (still the default) shares
   // High's enhanced base materials, but suppresses crater/atmosphere work.
   assert.equal(DEFAULT_TEXTURE_QUALITY, 'standard');
   assert.equal(surfaceModeForQuality('low', true), 'minimal');

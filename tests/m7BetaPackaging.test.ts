@@ -8,7 +8,7 @@ import { verifyNsis, activeNsisLines } from '../scripts/m7/audit-beta-installer.
 const base = JSON.parse(readFileSync(new URL('../src-tauri/tauri.conf.json', import.meta.url), 'utf8'));
 const overlay = JSON.parse(readFileSync(new URL('../src-tauri/tauri.beta.conf.json', import.meta.url), 'utf8'));
 
-test('Beta NSIS is isolated from development and Alpha and uses per-user install', () => {
+test('Beta NSIS uses a per-user install isolated from development and legacy installs', () => {
   assert.equal(base.identifier, 'dev.orbitographer.beta');
   assert.equal(base.productName, 'Orbitographer Beta');
   assert.equal(base.mainBinaryName, 'orbitographer-beta');
@@ -108,7 +108,7 @@ test('NSIS install-mode conditionals exclude inactive per-machine branch', () =>
   assert.ok(!active.some(line => line.includes('HKLM')));
 });
 
-test('Beta release gate never imports the private Alpha fingerprint validator', () => {
+test('Beta release gate uses the approved runtime assets validator', () => {
   const code = readFileSync(new URL('../scripts/m7/audit-beta-installer.mjs', import.meta.url),'utf8');
   assert.doesNotMatch(code, /check-installer-payload\.mjs|private-asset-fingerprints\.mjs|sourceArchiveHashes/);
   assert.match(code, /auditPublicAssets/);

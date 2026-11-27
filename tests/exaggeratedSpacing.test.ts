@@ -135,7 +135,7 @@ for (const mode of ['logarithmic', 'linear'] as DistanceMode[]) test(`EXAG (${mo
   assert.equal(tested, 400 * 20);
 });
 
-test('ALPHA-001: REAL distances co-scale distant gas giants with the star constrained by inner orbits', () => {
+test('REAL distances co-scale distant gas giants with the star constrained by inner orbits', () => {
   const host = [{ Star: 0 }];
   const fixture: SystemSnapshot = { address: '9007199254799602', name: 'Wide binary-free system', bodies: [
     body(0, 'Primary', 'Star', { StarType: 'G', Radius: 696_000_000, StellarMass: 1 }),
@@ -160,7 +160,7 @@ test('ALPHA-001: REAL distances co-scale distant gas giants with the star constr
     [...positionsAt(tree, stampMs, 'linear', mpu)], 'REAL distances remain physically linear');
 });
 
-test('ALPHA-001: a small measured star still exceeds an outer giant in REAL EXAG presentation', () => {
+test('a small measured star still exceeds an outer giant in REAL EXAG presentation', () => {
   const fixture: SystemSnapshot = { address: '9007199254799603', name: 'Dwarf', bodies: [
     body(0, 'Dwarf star', 'Star', { StarType: 'M', Radius: 100_000_000, StellarMass: 0.14 }),
     body(1, 'Oversized gas giant', 'Planet', { ...orbit([{ Star: 0 }], 2e11, 2e7), Radius: 100_000_000 })

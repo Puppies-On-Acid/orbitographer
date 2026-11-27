@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import { historicalSystem, mixedSystem, HISTORICAL_EPOCH } from '../../tests/fixtures/historicalOrbits.ts';
 
 const newDirectory = process.argv[2];
-if (!newDirectory) throw new Error('Provide a new directory for disposable ALPHA-005 test data.');
+if (!newDirectory) throw new Error('Provide a new directory for disposable synthetic journals.');
 const root = resolve(newDirectory);
 mkdirSync(root);
 const journals = join(root, 'journals');
