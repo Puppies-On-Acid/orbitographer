@@ -560,7 +560,7 @@ pub fn badges(path: &Path, address: &str) -> rusqlite::Result<Vec<BodyRecordBadg
             result.push(BodyRecordBadge { body_id: *id, metric: metric.clone(), rank, value: *value, tied });
         }
     }
-    // Rank the alpha tester's moon-host category too. A host with no
+    // Rank the moon-host category too. A host with no
     // physical Scan may appear in a leaderboard, but has no body-list badge.
     let mut stmt = conn.prepare(
         "SELECT h.system_address,h.host_id,COUNT(*) AS n

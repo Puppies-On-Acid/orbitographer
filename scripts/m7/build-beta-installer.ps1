@@ -60,7 +60,7 @@ try {
         throw "Beta NSIS overlay does not match the required per-user identity."
     }
     foreach ($filename in @("src-tauri\tauri.alpha.conf.json", "scripts\check-installer-payload.mjs")) {
-        if (Test-Path -LiteralPath $filename) { throw ("Private Alpha file found in curated checkout: " + $filename) }
+        if (Test-Path -LiteralPath $filename) { throw ("Development-only packaging file found in curated checkout: " + $filename) }
     }
     $devBefore = Snapshot
     # PowerShell stores multiline native stdout as a String[]; -notmatch on
@@ -115,7 +115,7 @@ try {
     if (-not $SkipChecks) {
         Run "Full Windows check:all" "npm.cmd" @("run","check:all")
     }
-    # Separate Cargo target from developer and Alpha.
+    # Use a dedicated Cargo target for the Beta installer.
     $target = Join-Path $workDir "cargo-target"
     $env:CARGO_TARGET_DIR = $target
     $expectedName = ("Orbitographer Beta_" + $package.version + "_x64-setup.exe")
@@ -150,7 +150,7 @@ try {
     }
     $devAfter = Snapshot
     if (($devBefore | ConvertTo-Json -Depth 5 -Compress) -ne ($devAfter | ConvertTo-Json -Depth 5 -Compress)) {
-        throw "Developer/Alpha app catalogue metadata changed during build; investigate."
+        throw "Development or legacy app catalogue metadata changed during build; investigate."
     }
     $payload = Get-Content -Raw -LiteralPath $reportFile | ConvertFrom-Json
     $manifest = [ordered]@{

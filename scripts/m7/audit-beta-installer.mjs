@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * M7 private-review Beta NSIS payload verifier.
+ * Beta NSIS payload verifier.
  * Runs only against an already-built, unsigned per-user Windows installer.
  * Uses approved application asset pins, NEVER private Quixel source scans.
  * Does not install, sign, upload, publish, merge or modify source files.
@@ -242,7 +242,7 @@ export function auditBetaInstaller({installer,targetDir,work,notices}) {
   if (digest(bundledNotices)!==digest(read(notices))) fail('bundled notices differ from generated notices');
   const exe=read(path.join(work,BETA.binary));
   if (!exe.includes(Buffer.from(BETA.identifier))) fail('Beta executable lacks isolated app identifier');
-  if (forbiddenIds.some(id=>exe.includes(Buffer.from(id)))) fail('Beta binary references dev/Alpha app identifier');
+  if (forbiddenIds.some(id=>exe.includes(Buffer.from(id)))) fail('Beta binary references a development or legacy installer identifier');
   const compiled=read(path.join(targetDir,'release',BETA.binary));
   const cargo=cargoBuildMatch(compiled,exe);
   const embedded=verifyEmbedded(targetDir,path.join(work,BETA.binary),path.join(work,'_decoded_review'));

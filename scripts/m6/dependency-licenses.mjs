@@ -26,7 +26,7 @@ import { fileURLToPath } from 'node:url';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
-// Licences accepted for a private-Alpha binary with notice. Each still needs
+// Licences accepted for the Windows binary with notice. Each still needs
 // its copyright/licence text reproduced; none is copyleft on its own.
 const PERMISSIVE = new Set([
   'MIT', 'MIT-0', 'Apache-2.0', 'BSD-2-Clause', 'BSD-3-Clause', 'ISC', 'Zlib',
