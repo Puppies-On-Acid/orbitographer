@@ -529,7 +529,7 @@ test('mode switches use the live scene and scientific lighting remains on the st
   const source = readFileSync(new URL('../src/rendering/OrreryScene.tsx', import.meta.url), 'utf8');
   assert.match(source, /sceneActions\.current\?\.setWorkspaceView\(workspaceView\)/);
   assert.match(source, /sceneSky\.setScene\(mapView\.sky\)/);
-  assert.match(source, /const physical = positionsAt\(tree, clock, 'linear', 1\)/);
+  assert.match(source, /const geometry = lightingGeometryAt\(tree, clock, \{ estimates \}\);\s*const physical = geometry\.physical/);
   assert.match(source, /mapView\?\.dispose\(\)/);
   assert.match(source, /element\.removeEventListener\('keydown', mapKeys\)/);
   const effectDependencies = source.match(/\}, \[tree, schematicLayout, webglGeneration[^\]]+\]/)?.[0];

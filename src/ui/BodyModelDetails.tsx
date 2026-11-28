@@ -21,11 +21,13 @@ type Props = {
   surfaceMode: SurfaceViewMode;
   simTime: number;
   orreryEnvironmentFit?: EnvironmentFit;
+  /** Issue #88: labelled illustrative lighting allowed (false under Recorded Data Only). */
+  estimatedLighting?: boolean;
 };
 
-export function BodyModelDetails({ body, tree, surfaceMode, simTime, orreryEnvironmentFit }: Props) {
+export function BodyModelDetails({ body, tree, surfaceMode, simTime, orreryEnvironmentFit, estimatedLighting = true }: Props) {
   const [open, setOpen] = useState(false);
-  const notes = useBodyModelNotes({ body, lightingTree: tree, systemAddress: tree.address, surfaceMode, simTime, orreryEnvironmentFit });
+  const notes = useBodyModelNotes({ body, lightingTree: tree, systemAddress: tree.address, surfaceMode, simTime, orreryEnvironmentFit, estimatedLighting });
   if (notes.length === 0) return null;
   const warnings = notes.filter(n => n.warning).length;
   return <details className="inspector-group model-notes" data-model-notes open={open}

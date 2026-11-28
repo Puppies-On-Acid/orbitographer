@@ -38,6 +38,113 @@ export function orbitalEvidence(scan: RawScan): Record<Field, Evidence> {
   })) as Record<Field, Evidence>;
 }
 
+/**
+ * Stable illustrative angles for one body (exact decimal SystemAddress +
+ * BodyID). The node and phase come from `seedId` (the body's own id unless it
+ * belongs to a supported pair); the static-slot angle is always its own.
+ */
+function seededAngles(address: string, id: number, seedId = id): { nodeAngle: number; phaseAngle: number; slotAngle: number } {
+  const stream = (n: number) => mulberry32(fnv1a32('historical-orbit:' + address + ':' + n));
+  const shared = stream(seedId);
+  const nodeAngle = shared() * 360;
+  const phaseAngle = shared() * 360;
+  const own = stream(id);
+  own(); own();
+  const slotAngle = own() * Math.PI * 2;
+  return { nodeAngle, phaseAngle, slotAngle };
+}
+
+type OrbitEvidence = ReturnType<typeof orbitalEvidence>;
+function measured(evidence: OrbitEvidence, field: Field): number | null {
+  const entry = evidence[field];
+  return entry.status === 'recorded' ? entry.value : null;
+}
+
+const angleDistance = (a: number, b: number) => Math.abs((((a - b) % 360) + 540) % 360 - 180);
+
+function compatiblePair(a: OrbitEvidence, b: OrbitEvidence): boolean {
+  const required = ['SemiMajorAxis', 'OrbitalPeriod', 'Eccentricity', 'OrbitalInclination', 'Periapsis'] as const;
+  const [axisA, periodA, eccA, incA, periA] = required.map(field => measured(a, field));
+  const [axisB, periodB, eccB, incB, periB] = required.map(field => measured(b, field));
+  if (axisA === null || axisB === null || periodA === null || periodB === null ||
+      eccA === null || eccB === null || incA === null || incB === null || periA === null || periB === null ||
+      Math.abs(periodA - periodB) > 1e-9 * Math.min(periodA, periodB) ||
+      Math.abs(eccA - eccB) > 1e-6 || Math.abs(incA - incB) > 1e-4 ||
+      angleDistance(periA, periB + 180) > 1e-3) return false;
+
+  const nodeA = measured(a, 'AscendingNode'), nodeB = measured(b, 'AscendingNode');
+  if (nodeA !== null && nodeB !== null && angleDistance(nodeA, nodeB) > 1e-3) return false;
+  const phaseA = measured(a, 'MeanAnomaly'), phaseB = measured(b, 'MeanAnomaly');
+  const epochA = measured(a, 'MeanAnomalyTimestamp'), epochB = measured(b, 'MeanAnomalyTimestamp');
+  if (phaseA === null || phaseB === null)
+    return (phaseA === null || epochA !== null) && (phaseB === null || epochB !== null);
+  if (epochA === null || epochB === null) return false;
+  const delta = (epochB - epochA) / 1000;
+  return angleDistance(phaseA + 360 * (delta % periodA) / periodA, phaseB) <= 1e-3 &&
+    angleDistance(phaseB - 360 * (delta % periodB) / periodB, phaseA) <= 1e-3;
+}
+
+/** Require an unambiguous pair under a recorded barycentric parent relationship. */
+function orbitCompanion(tree: BodyTree, id: number, evidence: OrbitEvidence) {
+  const body = tree.nodes.get(id)!;
+  const parent = body.parentId === null ? undefined : tree.nodes.get(body.parentId);
+  if (parent?.kind !== 'Barycentre') return null;
+  const children = parent.children.map(child => ({
+    id: child, evidence: orbitalEvidence(tree.nodes.get(child)!.scan)
+  }));
+  const matches = children.filter(other => other.id !== id && compatiblePair(evidence, other.evidence));
+  if (matches.length !== 1) return null;
+  const match = matches[0];
+  return children.some(other => other.id !== id && other.id !== match.id &&
+    compatiblePair(match.evidence, other.evidence)) ? null : match;
+}
+
+
+/**
+ * The orbit a body is ILLUSTRATED on when its journal orbit is incomplete
+ * (ADR-0045): recorded size and shape where present, a seeded node/phase
+ * where absent. Issue #88 reuses it for the labelled Exploration lighting
+ * estimate so the drawn and the lit geometry agree. Null without a recorded
+ * semi-major axis: there is then no physical scale at all.
+ */
+export interface IllustrativeOrbit {
+  geometry: OrbitalGeometry;
+  /** Recorded period, or null (static illustration). */
+  periodSec: number | null;
+  meanAnomalyDeg: number;
+  epochMs: number;
+}
+
+export function illustrativeOrbitFor(tree: BodyTree, id: number, evidence = orbitalEvidence(tree.nodes.get(id)!.scan)): IllustrativeOrbit | null {
+  const value = (key: Field) => measured(evidence, key);
+  const semiMajorAxis = value('SemiMajorAxis');
+  if (semiMajorAxis === null) return null;
+  const node = value('AscendingNode'), phase = value('MeanAnomaly');
+  const companion = node === null || phase === null ? orbitCompanion(tree, id, evidence) : null;
+  const { nodeAngle, phaseAngle } = seededAngles(tree.address, id, Math.min(id, companion?.id ?? id));
+  const companionValue = (key: Field) => companion ? measured(companion.evidence, key) : null;
+  const borrowedPhase = phase === null ? companionValue('MeanAnomaly') : null;
+  return {
+    geometry: {
+      semiMajorAxis, eccentricity: value('Eccentricity') ?? 0,
+      inclinationDeg: value('OrbitalInclination') ?? 0, periapsisDeg: value('Periapsis') ?? 0,
+      ascendingNodeDeg: node ?? companionValue('AscendingNode') ?? nodeAngle
+    },
+    periodSec: value('OrbitalPeriod'),
+    meanAnomalyDeg: phase ?? borrowedPhase ?? phaseAngle,
+    epochMs: (phase !== null ? value('MeanAnomalyTimestamp') :
+      borrowedPhase !== null ? companionValue('MeanAnomalyTimestamp') : null) ?? ILLUSTRATIVE_EPOCH
+  };
+}
+
+/** Offset from the parent in METRES at `utcMs` on an illustrative orbit. */
+export function illustrativeOffset(orbit: IllustrativeOrbit, utcMs: number): Vector3 {
+  const { geometry, periodSec, meanAnomalyDeg, epochMs } = orbit;
+  return periodSec === null
+    ? offsetAtE(geometry, solveKepler(wrapRadians(meanAnomalyDeg * ANGLE), geometry.eccentricity))
+    : offsetAtTime({ ...geometry, periodSec, meanAnomalyDeg, epochMs }, utcMs);
+}
+
 export type SchematicOrbit = {
   id: number;
   parentId: number | null;
@@ -92,20 +199,9 @@ export function buildSchematicLayout(tree: BodyTree): SchematicLayout | undefine
   for (const [id, parentId] of parents) {
     const node = tree.nodes.get(id)!;
     const evidence = orbitalEvidence(node.scan);
-    const value = (key: Field) => {
-      const field = evidence[key];
-      return field.status === 'recorded' ? field.value : null;
-    };
-    const random = mulberry32(fnv1a32('historical-orbit:' + tree.address + ':' + id));
-    const nodeAngle = random() * 360;
-    const phaseAngle = random() * 360;
-    const slotAngle = random() * Math.PI * 2;
-    const semiMajorAxis = value('SemiMajorAxis');
-    const geometry = parentId === null || semiMajorAxis === null ? null : {
-      semiMajorAxis, eccentricity: value('Eccentricity') ?? 0,
-      inclinationDeg: value('OrbitalInclination') ?? 0, periapsisDeg: value('Periapsis') ?? 0,
-      ascendingNodeDeg: value('AscendingNode') ?? nodeAngle
-    };
+    const { phaseAngle, slotAngle } = seededAngles(tree.address, id);
+    const orbit = parentId === null ? null : illustrativeOrbitFor(tree, id, evidence);
+    const geometry = orbit?.geometry ?? null;
     if (geometry) maxExtent = Math.max(maxExtent, geometry.semiMajorAxis / 80 * (1 + geometry.eccentricity));
     let unscannedAncestor: SchematicOrbit['unscannedAncestor'] = null;
     for (let ancestorId = parentId; ancestorId !== null;) {
@@ -123,9 +219,9 @@ export function buildSchematicLayout(tree: BodyTree): SchematicLayout | undefine
     const radius = (parentId === null ? 12 : 4) * Math.sqrt(slot + 1);
     const angle = slotAngle + slot * 2.399963229728653;
     entries.set(id, {
-      id, parentId, geometry, periodSec: value('OrbitalPeriod'),
-      meanAnomalyDeg: value('MeanAnomaly') ?? phaseAngle,
-      epochMs: value('MeanAnomaly') === null ? ILLUSTRATIVE_EPOCH : value('MeanAnomalyTimestamp') ?? ILLUSTRATIVE_EPOCH,
+      id, parentId, geometry, periodSec: orbit?.periodSec ?? measured(evidence, 'OrbitalPeriod'),
+      meanAnomalyDeg: orbit?.meanAnomalyDeg ?? measured(evidence, 'MeanAnomaly') ?? phaseAngle,
+      epochMs: orbit?.epochMs ?? (measured(evidence, 'MeanAnomaly') === null ? null : measured(evidence, 'MeanAnomalyTimestamp')) ?? ILLUSTRATIVE_EPOCH,
       offset: { x: radius * Math.cos(angle), y: radius * Math.sin(angle), z: 0 },
       evidence, cycle: cycleRoots.has(id), unscannedAncestor
     });
@@ -152,9 +248,7 @@ export function displayPositionsAt(
     const { geometry, periodSec, meanAnomalyDeg, epochMs } = entry;
     let delta = entry.offset;
     if (geometry) {
-      const offset = periodSec === null
-        ? offsetAtE(geometry, solveKepler(wrapRadians(meanAnomalyDeg * ANGLE), geometry.eccentricity))
-        : offsetAtTime({ ...geometry, periodSec, meanAnomalyDeg, epochMs }, utcMs);
+      const offset = illustrativeOffset({ geometry, periodSec, meanAnomalyDeg, epochMs }, utcMs);
       delta = mode === 'logarithmic' ? mapParentOffset(entry.parentId, offset, context)
         : displayOffset(offset, mode, metresPerUnit);
     }

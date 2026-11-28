@@ -23,7 +23,11 @@ An orbit path and its moving body must use the same transform at the same simula
 
 Orbital completeness is evaluated field by field for journals of any date. When the full position is unknown, the viewport can use recorded geometry and a deterministic illustrative node or starting phase. Dashed paths mark schematic orbits. Diamonds mark unscanned ancestors or bodies without a usable shape. A recorded period can animate the illustration. Without a usable period, the placement stays static relative to its parent.
 
-Use **View Settings → Navigation & Overlays → Recorded Data Only** to hide schematic positions and keep listed bodies and inspector measurements. Schematic placement remains illustrative in REAL view and cannot supply lighting, eclipses or encounter forecasts. Later observations can resolve an orbit without changing the body's identity.
+Use **View Settings → Navigation & Overlays → Recorded Data Only** to hide schematic positions and keep listed bodies and inspector measurements. Schematic placement remains illustrative in REAL view and cannot supply eclipses or encounter forecasts. Later observations can resolve an orbit without changing the body's identity.
+
+## Lighting incomplete systems
+
+Starlight needs only the displacement between a world and each star. When complete recorded orbits link them, that displacement is exact even if the whole group has no known absolute origin, in both Physical and Exploration views. When recorded orbits do not locate a star but every orbit between them has a recorded size, Exploration view lights the world from a labelled estimate: the recorded size, shape and period with an illustrative orientation and phase, using the star's recorded radius and temperature. Recorded Data Only and Physical view never use it, and it never enters irradiance totals, the Physical status, eclipses or forecasts. A star in an unrelated frame, or one separated by an orbit without a recorded size, stays unresolved with a stated reason. Only an unambiguous pair under a barycentre with compatible recorded size, period, eccentricity, inclination and opposed periapses can share an illustrative orbit phase. Compatible recorded nodes and phase epochs constrain missing values before seeded defaults are used. The L/T/Y companion-light inspector distinguishes recorded and estimated reflection.
 
 ## System orientation
 

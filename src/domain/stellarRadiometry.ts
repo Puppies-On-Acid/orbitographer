@@ -1,4 +1,4 @@
-import { positionsAt } from './hierarchy.ts';
+import { LightingGeometry, lightingGeometryAt } from './illuminationGeometry.ts';
 import { isBlackHoleStarType } from './materialCatalog.ts';
 import { numberField, textField } from './types.ts';
 import type { BodyNode, BodyTree, Vector3 } from './types.ts';
@@ -212,35 +212,47 @@ export function systemSources(tree: BodyTree): readonly StellarSourceFacts[] {
 // ---------------------------------------------------------------------------
 
 export type ContributionStatus =
-  | 'contributing'            // counted in the physical sums
+  | 'contributing'            // counted in the physical sums (recorded geometry)
+  | 'estimated'               // Issue #88: Exploration-only illustrative geometry; never in physical sums
   | 'black-hole'              // known zero photospheric emission
   | 'source-data-unavailable' // missing/invalid R or T, or unscanned star
-  | 'source-unpositioned'     // star position unknown at this UTC
+  | 'source-unpositioned'     // no recorded geometry relates star and target
   | 'inside-photosphere'      // d <= R: outside the point/sphere model
   | 'overlapping-target'      // target sphere intersects the photosphere
   | 'non-finite';             // numerical overflow; never clipped silently
 
+/** Where a contribution's displacement comes from (Issue #88). */
+export type ContributionBasis = 'recorded' | 'estimated';
+
 export interface SourceContribution {
   sourceId: number;
   status: ContributionStatus;
+  /** `recorded`: strict journal geometry (absolute, or relative inside a
+   * common frame of complete orbits). `estimated`: illustrative Exploration
+   * geometry. Null when no displacement exists. */
+  basis: ContributionBasis | null;
   /** Unit vector from the target centre toward the star, physical frame. */
   directionToSource: Vector3 | null;
   distanceM: number | null;
   /** Angular radius of the stellar disc seen from the target centre. */
   angularRadiusRad: number | null;
-  /** Bolometric irradiance (W/m^2); 0 unless contributing. */
+  /** Bolometric irradiance (W/m^2); 0 unless `contributing` or `estimated`. */
   bolometricWm2: number;
-  /** CIE-weighted visible irradiance (W/m^2 x CMF); zero unless contributing. */
+  /** CIE-weighted visible irradiance (W/m^2 x CMF); zero unless `contributing` or `estimated`. */
   visibleXyzWm2: readonly [number, number, number];
-  /** Linear sRGB (D65) visible irradiance; zero unless contributing. */
+  /** Linear sRGB (D65) visible irradiance; zero unless `contributing` or `estimated`. */
   visibleLinearRgbWm2: readonly [number, number, number];
   reason: string | null;
 }
 
 /** known: every luminous star contributes (zero is known only for black
  * holes). partial: some contribute, others are unavailable. unknown: no
- * physically resolved contribution exists. */
+ * physically resolved contribution exists. Estimated contributions are NOT
+ * physical: they leave this status and the `total*` fields unchanged. */
 export type IlluminationStatus = 'known' | 'partial' | 'unknown';
+
+/** What the light shown on the body is made of. */
+export type IlluminationBasis = 'recorded' | 'mixed' | 'estimated' | 'none';
 
 export interface TargetIllumination {
   targetId: number;
@@ -250,42 +262,61 @@ export interface TargetIllumination {
   contributions: readonly SourceContribution[];
   contributing: number;
   unavailable: number;
+  /** Physical totals: recorded geometry only, never any estimate. */
   totalBolometricWm2: number;
   totalVisibleXyzWm2: readonly [number, number, number];
   totalVisibleLinearRgbWm2: readonly [number, number, number];
+  /** Issue #88: number of `estimated` contributions (0 unless estimates were enabled). */
+  estimated: number;
+  basis: IlluminationBasis;
+  /** DISPLAY totals: recorded + estimated. Only display code reads these. */
+  displayBolometricWm2: number;
+  displayVisibleXyzWm2: readonly [number, number, number];
+  displayVisibleLinearRgbWm2: readonly [number, number, number];
 }
 
 const ZERO3 = Object.freeze([0, 0, 0] as const);
 
 function emptyIllumination(targetId: number, utcMs: number, reason: string): TargetIllumination {
   return { targetId, utcMs, status: 'unknown', reason, contributions: [], contributing: 0, unavailable: 0,
-    totalBolometricWm2: 0, totalVisibleXyzWm2: ZERO3, totalVisibleLinearRgbWm2: ZERO3 };
+    totalBolometricWm2: 0, totalVisibleXyzWm2: ZERO3, totalVisibleLinearRgbWm2: ZERO3,
+    estimated: 0, basis: 'none', displayBolometricWm2: 0, displayVisibleXyzWm2: ZERO3, displayVisibleLinearRgbWm2: ZERO3 };
+}
+
+/** Visible Y (W/m^2) a display may show: recorded plus any estimate. */
+export function displayVisibleY(illumination: TargetIllumination): number {
+  return illumination.displayVisibleXyzWm2[1];
 }
 
 /**
  * Physical illumination of one body at simulated UTC from EVERY star.
  * Each source keeps its own direction, distance and flux; totals are plain
  * linear sums in BodyID order (no averaging, no dominant-star selection, no
- * normalisation by star count). `physicalPositions` may be passed to share
- * one `positionsAt(tree, utcMs, 'linear', 1)` solve across many targets; it
- * MUST be the physical metre solution for the same UTC.
+ * normalisation by star count).
+ *
+ * `geometry` is either a `LightingGeometry` (Issue #88: relative frames and,
+ * only when it was built with `estimates: true`, labelled Exploration
+ * estimates) or the legacy absolute map `positionsAt(tree, utcMs, 'linear',
+ * 1)` for the SAME UTC (recorded geometry only). Without an argument the
+ * absolute solution is computed here. A star without recorded relative
+ * geometry is reported unavailable, never positioned by guesswork.
  */
 export function computeSystemIllumination(
   tree: BodyTree, utcMs: number, targetBodyId: number,
-  physicalPositions: ReadonlyMap<number, Vector3 | null> = positionsAt(tree, utcMs, 'linear', 1)
+  geometry: ReadonlyMap<number, Vector3 | null> | LightingGeometry | undefined = undefined
 ): TargetIllumination {
   const target = tree.nodes.get(targetBodyId);
   if (!target) return emptyIllumination(targetBodyId, utcMs, 'Body not in this system');
-  const at = physicalPositions.get(targetBodyId) ?? null;
-  if (!at) return emptyIllumination(targetBodyId, utcMs, 'Body position unknown at this time');
+  const lighting = geometry instanceof LightingGeometry ? geometry
+    : lightingGeometryAt(tree, utcMs, { physical: geometry });
   const sources = systemSources(tree).filter(source => source.id !== targetBodyId);
   if (!sources.length) return emptyIllumination(targetBodyId, utcMs, 'No star recorded in this system');
   const targetRadius = numberField(target.scan, 'Radius');
   const contributions: SourceContribution[] = [];
-  let bol = 0, contributing = 0, unavailable = 0;
-  const xyz = [0, 0, 0], rgb = [0, 0, 0];
+  let bol = 0, contributing = 0, unavailable = 0, estimated = 0, estBol = 0;
+  const xyz = [0, 0, 0], rgb = [0, 0, 0], estXyz = [0, 0, 0], estRgb = [0, 0, 0];
   for (const source of sources) {
-    const base = { sourceId: source.id, directionToSource: null, distanceM: null, angularRadiusRad: null,
+    const base = { sourceId: source.id, basis: null, directionToSource: null, distanceM: null, angularRadiusRad: null,
       bolometricWm2: 0, visibleXyzWm2: ZERO3, visibleLinearRgbWm2: ZERO3 };
     if (source.kind === 'black-hole') { contributions.push({ ...base, status: 'black-hole', reason: source.reason }); continue; }
     if (source.kind !== 'luminous') {
@@ -293,25 +324,27 @@ export function computeSystemIllumination(
       contributions.push({ ...base, status: 'source-data-unavailable', reason: source.reason });
       continue;
     }
-    const p = physicalPositions.get(source.id) ?? null;
-    if (!p) {
+    const pair = lighting.displacement(targetBodyId, source.id);
+    if (pair.basis === 'unresolved' || !pair.vector) {
       unavailable++;
-      contributions.push({ ...base, status: 'source-unpositioned', reason: 'Star position unknown at this time' });
+      contributions.push({ ...base, status: 'source-unpositioned',
+        reason: 'Star position unknown at this time' + (pair.reason ? ': ' + pair.reason : '') });
       continue;
     }
-    const dx = p.x - at.x, dy = p.y - at.y, dz = p.z - at.z;
+    const basis: ContributionBasis = pair.basis;
+    const { x: dx, y: dy, z: dz } = pair.vector;
     const d = Math.hypot(dx, dy, dz);
     const R = source.radiusM!;
     const direction = d > 0 ? { x: dx / d, y: dy / d, z: dz / d } : null;
-    const geometry = { directionToSource: direction, distanceM: d, angularRadiusRad: d > 0 ? Math.asin(Math.min(1, R / d)) : null };
+    const shape = { basis, directionToSource: direction, distanceM: d, angularRadiusRad: d > 0 ? Math.asin(Math.min(1, R / d)) : null };
     if (!(d > R)) {
       unavailable++;
-      contributions.push({ ...base, ...geometry, status: 'inside-photosphere', reason: 'Body centre at or inside the photosphere; point-source model invalid' });
+      contributions.push({ ...base, ...shape, status: 'inside-photosphere', reason: 'Body centre at or inside the photosphere; point-source model invalid' });
       continue;
     }
     if (targetRadius !== null && targetRadius > 0 && d < R + targetRadius) {
       unavailable++;
-      contributions.push({ ...base, ...geometry, status: 'overlapping-target', reason: 'Body overlaps the photosphere; irradiance not modelled' });
+      contributions.push({ ...base, ...shape, status: 'overlapping-target', reason: 'Body overlaps the photosphere; irradiance not modelled' });
       continue;
     }
     // F = sigma T^4 (R/d)^2: the ratio form avoids forming L and d^2 separately.
@@ -319,25 +352,42 @@ export function computeSystemIllumination(
     const flux = source.exitanceWm2! * ratio * ratio;
     if (!Number.isFinite(flux) || flux < 0) {
       unavailable++;
-      contributions.push({ ...base, ...geometry, status: 'non-finite', reason: 'Irradiance not finite' });
+      contributions.push({ ...base, ...shape, status: 'non-finite', reason: 'Irradiance not finite' });
       continue;
     }
     const v = source.visible!;
     const sx = [v.xyzPerWatt[0] * flux, v.xyzPerWatt[1] * flux, v.xyzPerWatt[2] * flux] as const;
     const sr = [v.linearRgbPerWatt[0] * flux, v.linearRgbPerWatt[1] * flux, v.linearRgbPerWatt[2] * flux] as const;
+    if (basis === 'estimated') {
+      estimated++;
+      estBol += flux;
+      for (let k = 0; k < 3; k++) { estXyz[k] += sx[k]; estRgb[k] += sr[k]; }
+      contributions.push({ ...base, ...shape, status: 'estimated', bolometricWm2: flux,
+        visibleXyzWm2: sx, visibleLinearRgbWm2: sr, reason: 'Illustrative geometry: ' + pair.reason });
+      continue;
+    }
     bol += flux;
     for (let k = 0; k < 3; k++) { xyz[k] += sx[k]; rgb[k] += sr[k]; }
     contributing++;
-    contributions.push({ ...base, ...geometry, status: 'contributing', bolometricWm2: flux,
+    contributions.push({ ...base, ...shape, status: 'contributing', bolometricWm2: flux,
       visibleXyzWm2: sx, visibleLinearRgbWm2: sr, reason: null });
   }
-  const status: IlluminationStatus = contributing > 0 ? (unavailable > 0 ? 'partial' : 'known')
-    : unavailable > 0 ? 'unknown' : 'known';
+  // Physical status ignores estimates: an estimated star is a gap in the
+  // recorded evidence, however plausible its illustrative light looks.
+  const gaps = unavailable + estimated;
+  const status: IlluminationStatus = contributing > 0 ? (gaps > 0 ? 'partial' : 'known')
+    : gaps > 0 ? 'unknown' : 'known';
+  const targetPositioned = (lighting.physical.get(targetBodyId) ?? null) !== null;
   const reason = status === 'known' && contributing === 0 ? 'Only non-emitting black holes recorded'
-    : status === 'partial' ? unavailable + ' star(s) without a resolvable contribution'
-    : status === 'unknown' ? 'No star with a resolvable contribution' : null;
+    : status === 'partial' ? gaps + ' star(s) without a resolvable contribution'
+    : status === 'unknown' ? (!targetPositioned && estimated === 0 ? 'Body position unknown at this time' : 'No star with a resolvable contribution') : null;
+  const basisOut: IlluminationBasis = contributing > 0 ? (estimated > 0 ? 'mixed' : 'recorded') : estimated > 0 ? 'estimated' : 'none';
   return { targetId: targetBodyId, utcMs, status, reason, contributions, contributing, unavailable,
-    totalBolometricWm2: bol, totalVisibleXyzWm2: [xyz[0], xyz[1], xyz[2]], totalVisibleLinearRgbWm2: [rgb[0], rgb[1], rgb[2]] };
+    totalBolometricWm2: bol, totalVisibleXyzWm2: [xyz[0], xyz[1], xyz[2]], totalVisibleLinearRgbWm2: [rgb[0], rgb[1], rgb[2]],
+    estimated, basis: basisOut,
+    displayBolometricWm2: bol + estBol,
+    displayVisibleXyzWm2: [xyz[0] + estXyz[0], xyz[1] + estXyz[1], xyz[2] + estXyz[2]],
+    displayVisibleLinearRgbWm2: [rgb[0] + estRgb[0], rgb[1] + estRgb[1], rgb[2] + estRgb[2]] };
 }
 
 /** Planets and moons whose illumination the renderer shades. */
@@ -345,12 +395,12 @@ export function illuminatedBodyIds(tree: BodyTree): number[] {
   return [...tree.nodes.values()].filter(node => node.kind === 'Planet').map(node => node.id).sort((a, b) => a - b);
 }
 
-/** Every planet/moon at one UTC, sharing a single physical position solve. */
+/** Every planet/moon at one UTC, sharing a single geometry solve. */
 export function computeAllIllumination(
   tree: BodyTree, utcMs: number,
-  physicalPositions: ReadonlyMap<number, Vector3 | null> = positionsAt(tree, utcMs, 'linear', 1)
+  geometry: ReadonlyMap<number, Vector3 | null> | LightingGeometry = lightingGeometryAt(tree, utcMs)
 ): Map<number, TargetIllumination> {
   const result = new Map<number, TargetIllumination>();
-  for (const id of illuminatedBodyIds(tree)) result.set(id, computeSystemIllumination(tree, utcMs, id, physicalPositions));
+  for (const id of illuminatedBodyIds(tree)) result.set(id, computeSystemIllumination(tree, utcMs, id, geometry));
   return result;
 }

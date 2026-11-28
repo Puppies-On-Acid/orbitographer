@@ -35,6 +35,7 @@ import { GASES, assessAtmosphere } from '../domain/atmosphereOptics.ts';
 import { interpretAtmosphere } from '../domain/atmosphericInterpretation.ts';
 import { gasRecipe } from '../domain/gasAppearance.ts';
 import { ringModel } from '../domain/planetaryRings.ts';
+import { lightingGeometryAt } from '../domain/illuminationGeometry.ts';
 import { computeSystemIllumination, systemSources } from '../domain/stellarRadiometry.ts';
 import type { TargetIllumination } from '../domain/stellarRadiometry.ts';
 import { observerAdaptation, systemLightingExposure } from './lightingDisplay.ts';
@@ -83,39 +84,53 @@ function formatDistance(metres: number): string {
 }
 
 /** Display-only observer exposure of a system in photographic stops (0 = none). */
-export function observerExposureStops(tree: BodyTree): number {
-  return Math.log2(observerAdaptation(systemLightingExposure(tree).adaptationVisibleWm2));
+export function observerExposureStops(tree: BodyTree, estimates = false): number {
+  return Math.log2(observerAdaptation(systemLightingExposure(tree, estimates).adaptationVisibleWm2));
 }
 
 /** Honest starlight summary for a planet: physical W/m^2 per star at the
- * simulated UTC, unavailable stars and what the display does on top. */
-export function planetLightingNotice(tree: BodyTree, body: BodyNode, utcMs: number): { summary: string; text: string; illumination: TargetIllumination } {
-  const illumination = computeSystemIllumination(tree, utcMs, body.id);
+ * simulated UTC, unavailable stars and what the display does on top.
+ * `estimates` (Issue #88; Exploration and not Recorded Data Only) adds the
+ * labelled illustrative lighting. It is never mixed into the physical figures. */
+export function planetLightingNotice(tree: BodyTree, body: BodyNode, utcMs: number, estimates = false): { summary: string; text: string; illumination: TargetIllumination } {
+  const illumination = computeSystemIllumination(tree, utcMs, body.id, lightingGeometryAt(tree, utcMs, { estimates }));
   const prefix = tree.name.replace(/ · DEMO$/, '') + ' ';
   const name = (id: number) => { const n = tree.nodes.get(id)?.name ?? 'Star ' + id; return n.startsWith(prefix) ? n.slice(prefix.length) : n; };
-  const stops = observerExposureStops(tree);
+  const stops = observerExposureStops(tree, estimates);
   const display = ' Display: bounded absolute visible-light gain with a compressed bright range; no ambient/night-side fill.'
     + (stops > 0.05 ? ' Observer exposure +' + stops.toFixed(1) + ' stops: the display camera adapts (partially, bounded) to this dim system; this adds no light and is the same for every body here.' : '')
     + ' Eclipses (M5 Package E): each star is treated as a finite, uniformly bright disc and dimmed separately by every planet, moon or nearer star with a recorded Radius and a resolved position (umbra, penumbra, annular; computed from physical positions at the shown UTC, never from LOG/EXAG). Bodies without a recorded Radius or position cast no shadow; occluder atmospheres, limb darkening and refraction are not modelled.'
     + ' A body’s OWN rings shadow it and are shadowed by it (see the rings note); atmospheric scattering is drawn only at High texture quality (see the atmosphere note).';
   const parts = illumination.contributions.map(c => {
     const temperature = tree.nodes.get(c.sourceId)?.scan.SurfaceTemperature;
-    return c.status === 'contributing'
-      ? name(c.sourceId) + ' ' + formatFlux(c.bolometricWm2) + ' (' + (typeof temperature === 'number' ? Math.round(temperature) + ' K, ' : '') + formatDistance(c.distanceM!) + ')'
-      : name(c.sourceId) + ': ' + (c.status === 'black-hole' ? 'black hole, no photospheric light' : c.reason ?? c.status);
+    const detail = '(' + (typeof temperature === 'number' ? Math.round(temperature) + ' K, ' : '') + formatDistance(c.distanceM!) + ')';
+    if (c.status === 'contributing') return name(c.sourceId) + ' ' + formatFlux(c.bolometricWm2) + ' ' + detail;
+    if (c.status === 'estimated') return name(c.sourceId) + ' ≈' + formatFlux(c.bolometricWm2) + ' ESTIMATED ' + detail + ' on an illustrative orbit';
+    return name(c.sourceId) + ': ' + (c.status === 'black-hole' ? 'black hole, no photospheric light' : c.reason ?? c.status);
   });
-  if (illumination.contributing === 0) {
+  const estimatedText = illumination.estimated > 0
+    ? ' ESTIMATED (Exploration only, not measured): ' + illumination.estimated + ' star' + (illumination.estimated === 1 ? ' is' : 's are')
+      + ' not located relative to this body by complete recorded orbits. Each uses an illustrative orbit built from its recorded orbit sizes and periods with a seeded orientation and phase (the same placement as the schematic orbits), and the same blackbody irradiance from its recorded Radius and SurfaceTemperature. Directions, phases and eclipses are therefore not measured: no eclipse is drawn from them, and Physical view shows no light from these stars.'
+    : '';
+  if (illumination.contributing === 0 && illumination.estimated === 0) {
     const why = illumination.reason ?? 'No starlight';
     return { illumination, summary: 'Starlight ' + (illumination.status === 'known' ? 'none modelled' : 'unknown') + ' · unlit (no invented illumination)',
       text: 'Starlight ' + (illumination.status === 'known' ? 'none modelled' : 'unknown') + ': ' + why + '.'
       + (parts.length ? ' ' + parts.join(' · ') + '.' : '') + ' No artificial inspection light is supplied; reflective surfaces remain unlit.' };
   }
+  const total = illumination.contributions.length + ' star' + (illumination.contributions.length === 1 ? '' : 's');
+  if (illumination.contributing === 0) {
+    return { illumination,
+      summary: 'Starlight ≈' + formatFlux(illumination.displayBolometricWm2) + ' bolometric · ESTIMATED · ' + illumination.estimated + '/' + total + ' (Exploration, illustrative geometry)',
+      text: 'Starlight ESTIMATED: total ≈' + formatFlux(illumination.displayBolometricWm2) + ' bolometric from ' + illumination.estimated + ' of ' + total + '.'
+        + estimatedText + ' ' + parts.join(' · ') + '.' + display };
+  }
   const label = illumination.status === 'known' ? 'KNOWN' : 'PARTIAL';
   return { illumination, summary: 'Starlight ' + formatFlux(illumination.totalBolometricWm2) + ' bolometric · ' + illumination.contributing + '/'
-      + illumination.contributions.length + ' star' + (illumination.contributions.length === 1 ? '' : 's') + ' · ' + label.toLowerCase() + ' (blackbody estimate)',
+      + total + ' · ' + label.toLowerCase() + (illumination.estimated ? ' + ' + illumination.estimated + ' estimated (≈' + formatFlux(illumination.displayBolometricWm2 - illumination.totalBolometricWm2) + ')' : '') + ' (blackbody estimate)',
     text: 'Starlight at simulated UTC (' + label + ', blackbody approximation from recorded Radius and SurfaceTemperature): total '
     + formatFlux(illumination.totalBolometricWm2) + ' bolometric from ' + illumination.contributing + ' of '
-    + illumination.contributions.length + ' star' + (illumination.contributions.length === 1 ? '' : 's') + '. ' + parts.join(' · ') + '.' + display };
+    + total + '.' + estimatedText + ' ' + parts.join(' · ') + '.' + display };
 }
 
 /** Planet display-assistance disclosure (the former visibility line). */
@@ -221,14 +236,25 @@ export function stellarNotice(body: BodyNode, systemAddress: string, youngEnviro
  * calculation the orrery and inspector draw. Separates recorded inputs,
  * calculated irradiance and the MODEL-CHOICE albedo; unknown stays unknown.
  */
-export function companionLightNotice(tree: BodyTree, body: BodyNode, simTime: number) {
+export function companionLightNotice(tree: BodyTree, body: BodyNode, simTime: number, estimates = false) {
   const t = body.scan.SurfaceTemperature;
   const temperature = typeof t === 'number' && Number.isFinite(t) && t > 0 ? t : null;
-  const lit = ultracoolLighting(tree, simTime, body.id, String(body.scan.StarType) as UltracoolFamily, temperature, systemLightingExposure(tree));
+  const lit = ultracoolLighting(tree, simTime, body.id, String(body.scan.StarType) as UltracoolFamily, temperature,
+    systemLightingExposure(tree, estimates), lightingGeometryAt(tree, simTime, { estimates }));
   const { illumination, balance, reflectance } = lit;
   const albedo = 'model albedo ' + reflectance.albedoY.toFixed(2) + ' (' + reflectance.regime
     + (reflectance.basis === 'assumed-class' ? '; class-typical assumption because the temperature is not recorded' : '; from the recorded temperature') + ')';
   const own = 'The dwarf never lights itself: its own thermal glow is the separate visible-light emission.';
+  if (illumination.estimated > 0) {
+    const mixed = illumination.contributing > 0;
+    const chip = mixed ? 'Recorded + estimated companion light' : 'Estimated companion light';
+    const recorded = mixed ? 'Recorded-geometry visible irradiance ' + formatFlux(balance.incidentVisibleY) + ' (CIE-Y). ' : '';
+    return { illumination, unknown: illumination.unavailable > 0, chip,
+      summary: chip + ' · ' + formatFlux(lit.displayBalance.incidentVisibleY) + ' visible (display CIE-Y)',
+      text: recorded + 'Exploration reflection includes estimates from illustrative orbital geometry. Physical view and Recorded Data Only omit those contributions. '
+        + (illumination.unavailable > 0 ? 'Other companion contributions remain unresolved. ' : '')
+        + 'Uses ' + albedo + ' and modelled Lambert scattering. ' + own };
+  }
   if (illumination.contributing === 0) {
     // Only the dwarf itself is recorded: no external source exists in the
     // data, so nothing is reflected (not a missing-data warning).
@@ -272,6 +298,8 @@ export interface BodyModelNoteInput {
   readonly simTime: number;
   readonly orreryEnvironmentFit?: EnvironmentFit;
   readonly planetDisplayMode: PlanetDisplayMode;
+  /** Issue #88: labelled illustrative lighting is on (Exploration and not Recorded Data Only). */
+  readonly estimatedLighting?: boolean;
   readonly brownEnhanced: boolean;
   readonly youngEnvironment: boolean;
   readonly evolvedEnvironment: boolean;
@@ -291,14 +319,17 @@ export function buildBodyModelNotes(input: BodyModelNoteInput): BodyModelNote[] 
   const plan = renderPlan(surfaceMode, input.features ?? DEFAULT_RENDER_FEATURES);
 
   if (body.kind === 'Planet' && lightingTree) {
-    const lighting = planetLightingNotice(lightingTree, body, simTime);
-    const unlit = lighting.illumination.contributing === 0;
+    const estimates = input.estimatedLighting === true && input.planetDisplayMode === 'exploration';
+    const lighting = planetLightingNotice(lightingTree, body, simTime, estimates);
+    const estimated = lighting.illumination.estimated > 0;
+    const unlit = lighting.illumination.contributing === 0 && !estimated;
     const partial = !unlit && lighting.illumination.status !== 'known';
     notes.push({ id: 'lighting', title: 'Starlight', summary: lighting.summary, detail: lighting.text, warning: unlit || partial,
       illumination: lighting.illumination,
       chip: unlit ? (lighting.illumination.status === 'known' ? 'No starlight modelled · unlit' : 'Starlight unknown · unlit')
-        : 'Starlight ' + formatFlux(lighting.illumination.totalBolometricWm2) + (partial ? ' · partial' : '') });
-    const display = planetDisplayNotice(input.planetDisplayMode, observerExposureStops(lightingTree));
+        : lighting.illumination.contributing === 0 ? 'Starlight ≈' + formatFlux(lighting.illumination.displayBolometricWm2) + ' · ESTIMATED'
+        : 'Starlight ' + formatFlux(lighting.illumination.totalBolometricWm2) + (partial ? ' · partial' : '') + (estimated ? ' + estimated' : '') });
+    const display = planetDisplayNotice(input.planetDisplayMode, observerExposureStops(lightingTree, estimates));
     notes.push({ id: 'display', title: 'Planet display', summary: display.summary, detail: display.text, warning: false,
       chip: input.planetDisplayMode === 'exploration' ? 'Exploration view' : display.summary.replace('Physical · stellar light', 'Physical view') });
   }
@@ -414,7 +445,7 @@ export function buildBodyModelNotes(input: BodyModelNoteInput): BodyModelNote[] 
     notes.push({ id: 'brown-dwarf', title: 'Brown dwarf view', summary, detail: summary + (known ? '' : ' Temperature unknown.'),
       warning: !known, chip: known ? null : 'Temperature unknown' });
     if (lightingTree) {
-      const companion = companionLightNotice(lightingTree, body, simTime);
+      const companion = companionLightNotice(lightingTree, body, simTime, input.estimatedLighting === true && input.planetDisplayMode === 'exploration');
       notes.push({ id: 'companion-light', title: 'Companion starlight', summary: companion.summary, detail: companion.text,
         warning: companion.unknown, chip: companion.chip, illumination: companion.illumination });
     }
@@ -452,9 +483,9 @@ export function useBodyModelNotes(args: Omit<BodyModelNoteInput, 'planetDisplayM
   const installed = useTerrestrialLibrary();
   const terrestrialLibrary = args.terrestrialLibraryOverride ?? installed;
   const features = useRenderFeatures();
-  const { body, lightingTree, systemAddress, surfaceMode, simTime, orreryEnvironmentFit, rings } = args;
-  return useMemo(() => enabled ? buildBodyModelNotes({ body, lightingTree, systemAddress, surfaceMode, simTime, orreryEnvironmentFit, rings,
+  const { body, lightingTree, systemAddress, surfaceMode, simTime, orreryEnvironmentFit, rings, estimatedLighting } = args;
+  return useMemo(() => enabled ? buildBodyModelNotes({ body, lightingTree, systemAddress, surfaceMode, simTime, orreryEnvironmentFit, rings, estimatedLighting,
     planetDisplayMode, brownEnhanced, youngEnvironment, evolvedEnvironment, compactEffects, terrestrialLibrary, features }) : [],
-  [enabled, body, lightingTree, systemAddress, surfaceMode, simTime, orreryEnvironmentFit, rings,
+  [enabled, body, lightingTree, systemAddress, surfaceMode, simTime, orreryEnvironmentFit, rings, estimatedLighting,
     planetDisplayMode, brownEnhanced, youngEnvironment, evolvedEnvironment, compactEffects, terrestrialLibrary, features]);
 }
