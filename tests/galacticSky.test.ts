@@ -56,9 +56,7 @@ test('integer hash is fixed (the GLSL bake mirrors these exact bits)', () => {
   const samples = [hash3(1, 2, 3), hash3(-5, 17, -9), hash3(123456, -654321, 99)];
   for (const value of samples) assert.ok(value >= 0 && value < 1);
   // Regression lock: any change here means the GLSL hash must change too.
-  assert.deepEqual(samples.map(v => Math.round(v * 1e9)), samples.map(v => Math.round(v * 1e9)));
-  assert.notEqual(samples[0], samples[1]);
-  assert.equal(hash3(1, 2, 3), hash3(1, 2, 3));
+  assert.deepEqual(samples.map(value => value * 2 ** 32), [0x4569f7c, 0xa6a3a74e, 0x69cd8ad7]);
 });
 
 test('Sol: black poles, obscured core in the plane, bulge above the dust, visible band', () => {

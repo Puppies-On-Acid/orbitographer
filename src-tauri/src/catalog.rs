@@ -3,9 +3,13 @@
 use rusqlite::{params, params_from_iter, Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::collections::{BTreeSet, HashMap};
+use sha2::{Digest, Sha256};
+#[path = "catalog/journal_input.rs"]
+mod journal;
+use journal::{bounded_line, Checkpoint, FileStamp};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader, Seek, SeekFrom};
+use std::io::{self, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 /// Error type of fallible catalog operations. Tauri commands convert it to a
@@ -124,6 +128,10 @@ pub struct ImportReport {
     coordinate_updates: usize,
     /// Malformed `StarPos` values rejected by this incremental import.
     invalid_coordinates: usize,
+    /// Skipped records and deferred/restarted sources, without private content.
+    skipped_journal_records: usize,
+    deferred_journal_files: usize,
+    restarted_journal_files: usize,
     /// Present only when this import ran the one-time historical backfill.
     #[serde(skip_serializing_if = "Option::is_none")]
     coordinate_backfill: Option<CoordinateBackfillReport>,
@@ -157,10 +165,34 @@ fn initialize_connection(mut conn: Connection) -> rusqlite::Result<()> {
            scan_json TEXT NOT NULL,
            PRIMARY KEY(system_address, body_id)
          );
+         CREATE TABLE IF NOT EXISTS body_scan_order (
+           system_address TEXT NOT NULL,
+           body_id INTEGER NOT NULL,
+           ordering_json TEXT NOT NULL,
+           PRIMARY KEY(system_address, body_id)
+         ) WITHOUT ROWID;
+         CREATE TABLE IF NOT EXISTS system_name_order (
+           system_address TEXT PRIMARY KEY,
+           observed_at TEXT
+         ) WITHOUT ROWID;
          CREATE TABLE IF NOT EXISTS cursors (
            file_path TEXT PRIMARY KEY,
            byte_offset INTEGER NOT NULL
          );
+         CREATE TABLE IF NOT EXISTS journal_checkpoints (
+           file_path TEXT PRIMARY KEY,
+           byte_offset INTEGER NOT NULL,
+           stamp TEXT NOT NULL,
+           prefix_hash BLOB NOT NULL,
+           system_address TEXT,
+           system_name TEXT,
+           discarding INTEGER NOT NULL
+         );
+         CREATE TABLE IF NOT EXISTS journal_replays (
+           migration TEXT NOT NULL,
+           file_path TEXT NOT NULL,
+           PRIMARY KEY(migration, file_path)
+         ) WITHOUT ROWID;
          CREATE TABLE IF NOT EXISTS settings (
            key TEXT PRIMARY KEY,
            value TEXT NOT NULL
@@ -552,7 +584,7 @@ pub fn galactic_position(conn: &Connection, address: &str) -> rusqlite::Result<O
 /// facets, cursors and the current-system settings are never modified.
 const GALACTIC_COORDINATE_VERSION: &str = "1";
 /// Generous sanity bound (light years) for one Elite `StarPos` component.
-/// The Elite galaxy spans roughly x ±45,000, y ±7,000, z -25,000..+70,000 ly
+/// The Elite galaxy spans roughly x ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â±45,000, y ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â±7,000, z -25,000..+70,000 ly
 /// around Sol; anything beyond this is treated as corrupt, not as a location.
 const MAX_STAR_POS_ABS_LY: f64 = 100_000.0;
 /// Elite publishes `StarPos` on a 1/32 ly grid, so distinct values differ by
@@ -605,6 +637,11 @@ fn record_coordinates(
     observed_at: &str,
     journal_file: &str,
 ) -> rusqlite::Result<()> {
+    let prior: Option<String> = tx
+        .prepare_cached("SELECT observed_at FROM system_coordinates WHERE system_address=?1")?
+        .query_row([address], |row| row.get(0))
+        .optional()?;
+    let newer = normalized_journal_utc(observed_at) > prior.as_deref().and_then(normalized_journal_utc);
     tx.execute(
         "INSERT INTO system_coordinates
            (system_address,x,y,z,source_event,observed_at,journal_file,conflict_detected)
@@ -614,17 +651,17 @@ fn record_coordinates(
                OR abs(excluded.x-system_coordinates.x)>?8
                OR abs(excluded.y-system_coordinates.y)>?8
                OR abs(excluded.z-system_coordinates.z)>?8 THEN 1 ELSE 0 END,
-           x = CASE WHEN excluded.observed_at > system_coordinates.observed_at
+           x = CASE WHEN ?9
                THEN excluded.x ELSE system_coordinates.x END,
-           y = CASE WHEN excluded.observed_at > system_coordinates.observed_at
+           y = CASE WHEN ?9
                THEN excluded.y ELSE system_coordinates.y END,
-           z = CASE WHEN excluded.observed_at > system_coordinates.observed_at
+           z = CASE WHEN ?9
                THEN excluded.z ELSE system_coordinates.z END,
-           source_event = CASE WHEN excluded.observed_at > system_coordinates.observed_at
+           source_event = CASE WHEN ?9
                THEN excluded.source_event ELSE system_coordinates.source_event END,
-           journal_file = CASE WHEN excluded.observed_at > system_coordinates.observed_at
+           journal_file = CASE WHEN ?9
                THEN excluded.journal_file ELSE system_coordinates.journal_file END,
-           observed_at = CASE WHEN excluded.observed_at > system_coordinates.observed_at
+           observed_at = CASE WHEN ?9
                THEN excluded.observed_at ELSE system_coordinates.observed_at END",
         params![
             address,
@@ -634,7 +671,8 @@ fn record_coordinates(
             source_event,
             observed_at,
             journal_file,
-            STAR_POS_CONFLICT_TOLERANCE_LY
+            STAR_POS_CONFLICT_TOLERANCE_LY,
+            newer
         ],
     )?;
     Ok(())
@@ -642,6 +680,54 @@ fn record_coordinates(
 
 fn journal_file_name(path: &Path) -> String {
     path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+fn replayed(tx: &Transaction<'_>, migration: &str, file: &Path) -> rusqlite::Result<bool> {
+    tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM journal_replays WHERE migration=?1 AND file_path=?2)",
+        params![migration, file.to_string_lossy()],
+        |row| row.get(0),
+    )
+}
+
+fn mark_replayed(tx: &Transaction<'_>, migration: &str, file: &Path) -> rusqlite::Result<()> {
+    tx.execute(
+        "INSERT INTO journal_replays(migration,file_path) VALUES(?1,?2)",
+        params![migration, file.to_string_lossy()],
+    )?;
+    Ok(())
+}
+
+/// Backfill a single imported prefix under a savepoint. A transient journal
+/// I/O failure can retry without preventing live imports from other files.
+fn replay_journal_prefix<T>(
+    tx: &Transaction<'_>,
+    file: &Path,
+    offset: u64,
+    replay: impl FnOnce(&mut std::io::Take<BufReader<File>>) -> Result<T, CatalogError>,
+) -> Result<Option<T>, CatalogError> {
+    tx.execute_batch("SAVEPOINT replay_journal")?;
+    let result = (|| {
+        let input = File::open(file)?;
+        let stamp = FileStamp::of(input.metadata()?)?;
+        let mut reader = BufReader::new(input).take(stamp.len.min(offset));
+        let result = replay(&mut reader)?;
+        if FileStamp::of(reader.get_ref().get_ref().metadata()?)?.key != stamp.key {
+            return Err(io::Error::other("Journal changed during historical replay").into());
+        }
+        Ok::<_, CatalogError>(result)
+    })();
+    match result {
+        Ok(result) => {
+            tx.execute_batch("RELEASE replay_journal")?;
+            Ok(Some(result))
+        }
+        Err(error) if error.downcast_ref::<io::Error>().is_some() => {
+            tx.execute_batch("ROLLBACK TO replay_journal; RELEASE replay_journal")?;
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 /// One-time, versioned historical `StarPos` backfill for catalogs imported
@@ -662,6 +748,7 @@ fn backfill_coordinates(
     }
     let started = std::time::Instant::now();
     let mut report = CoordinateBackfillReport::default();
+    let mut complete = true;
     for file in journals {
         let key = file.to_string_lossy().to_string();
         let cursor: u64 = tx
@@ -669,75 +756,153 @@ fn backfill_coordinates(
             .optional()?
             .unwrap_or(0)
             .max(0) as u64;
-        if cursor == 0 {
+        if cursor == 0 || replayed(tx, "coordinates-v1", file)? {
             continue;
         }
-        let limit = cursor.min(fs::metadata(file)?.len());
         let journal_file = journal_file_name(file);
-        let mut reader = BufReader::new(File::open(file)?);
-        let mut consumed = 0u64;
-        let mut line = Vec::new();
-        report.files_scanned += 1;
-        while consumed < limit {
-            line.clear();
-            let bytes = reader.read_until(b'\n', &mut line)? as u64;
-            if bytes == 0 || consumed + bytes > limit {
-                break;
-            }
-            consumed += bytes;
-            // Cheap byte prefilter: only travel events can carry StarPos here.
-            let has = |needle: &[u8]| line.windows(needle.len()).any(|w| w == needle);
-            if !has(b"FSDJump") && !has(b"Location") {
-                continue;
-            }
-            let text = String::from_utf8_lossy(&line);
-            let Ok(event) = serde_json::from_str::<Value>(text.trim().trim_start_matches('\u{feff}')) else { continue };
-            let kind = event_type(&event);
-            if kind != "FSDJump" && kind != "Location" {
-                continue;
-            }
-            let Some(address) = decimal_address(&event) else { continue };
-            report.travel_events += 1;
-            match star_pos(&event) {
-                StarPosField::Valid(position) => {
-                    // Never rename or re-date an existing system; only make
-                    // sure the coordinate row has a system to belong to.
-                    tx.execute(
-                        "INSERT OR IGNORE INTO systems(address,name,updated_at) VALUES(?1,?2,?3)",
-                        params![
-                            address,
-                            event_text(&event, "StarSystem").unwrap_or("Unknown system"),
-                            event_text(&event, "timestamp").unwrap_or("")
-                        ],
-                    )?;
-                    record_coordinates(
-                        tx,
-                        &address,
-                        position,
-                        kind,
-                        event_text(&event, "timestamp").unwrap_or(""),
-                        &journal_file,
-                    )?;
-                    report.valid_positions += 1;
+        let Some(part) = replay_journal_prefix(tx, file, cursor, |reader| {
+            let mut part = CoordinateBackfillReport::default();
+            let mut line = Vec::new();
+            loop {
+                let record = bounded_line(reader, &mut line, false)?;
+                if !record.complete {
+                    break;
                 }
-                StarPosField::Invalid => report.invalid_positions += 1,
-                StarPosField::Missing => report.missing_positions += 1,
+                part.bytes_scanned += record.bytes;
+                if record.oversized {
+                    continue;
+                }
+                // Cheap byte prefilter: only travel events can carry StarPos here.
+                let has = |needle: &[u8]| line.windows(needle.len()).any(|w| w == needle);
+                if !has(b"FSDJump") && !has(b"Location") {
+                    continue;
+                }
+                let Some(event) = journal::parse_event(&line) else { continue };
+                let kind = event_type(&event);
+                if kind != "FSDJump" && kind != "Location" {
+                    continue;
+                }
+                let Some(address) = decimal_address(&event) else { continue };
+                part.travel_events += 1;
+                match star_pos(&event) {
+                    StarPosField::Valid(position) => {
+                        // Never rename or re-date an existing system; only make
+                        // sure the coordinate row has a system to belong to.
+                        tx.execute(
+                            "INSERT OR IGNORE INTO systems(address,name,updated_at) VALUES(?1,?2,?3)",
+                            params![
+                                address,
+                                event_text(&event, "StarSystem").unwrap_or("Unknown system"),
+                                event_text(&event, "timestamp").unwrap_or("")
+                            ],
+                        )?;
+                        record_coordinates(
+                            tx,
+                            &address,
+                            position,
+                            kind,
+                            event_text(&event, "timestamp").unwrap_or(""),
+                            &journal_file,
+                        )?;
+                        part.valid_positions += 1;
+                    }
+                    StarPosField::Invalid => part.invalid_positions += 1,
+                    StarPosField::Missing => part.missing_positions += 1,
+                }
             }
-        }
-        report.bytes_scanned += consumed;
+            Ok(part)
+        })?
+        else {
+            complete = false;
+            continue;
+        };
+        mark_replayed(tx, "coordinates-v1", file)?;
+        report.files_scanned += 1;
+        report.bytes_scanned += part.bytes_scanned;
+        report.travel_events += part.travel_events;
+        report.valid_positions += part.valid_positions;
+        report.invalid_positions += part.invalid_positions;
+        report.missing_positions += part.missing_positions;
     }
-    upsert_setting(tx, "galactic_coordinate_version", GALACTIC_COORDINATE_VERSION)?;
+    if complete {
+        upsert_setting(tx, "galactic_coordinate_version", GALACTIC_COORDINATE_VERSION)?;
+    }
     report.elapsed_ms = started.elapsed().as_millis() as u64;
     Ok(Some(report))
 }
 
-fn decimal_address(obj: &Value) -> Option<String> {
-    let value = obj.get("SystemAddress")?;
-    if let Some(num) = value.as_u64() {
-        return Some(num.to_string());
-    }
-    value.as_str().and_then(|raw| raw.parse::<u64>().ok()).map(|num| num.to_string())
+enum SystemAddress {
+    Missing,
+    Invalid,
+    Explicit(String),
 }
+
+fn system_address(event: &Value) -> SystemAddress {
+    let Some(value) = event.get("SystemAddress") else { return SystemAddress::Missing };
+    let parsed = value.as_u64().or_else(|| {
+        value.as_str().filter(|raw| !raw.is_empty() && raw.bytes().all(|byte| byte.is_ascii_digit()))?.parse().ok()
+    });
+    match parsed {
+        Some(address) => SystemAddress::Explicit(address.to_string()),
+        None => SystemAddress::Invalid,
+    }
+}
+
+fn decimal_address(event: &Value) -> Option<String> {
+    match system_address(event) {
+        SystemAddress::Explicit(address) => Some(address),
+        _ => None,
+    }
+}
+
+/// Only a valid travel event in the same file/session can supply missing
+/// identity. A context is never seeded from the global current-system setting.
+#[derive(Clone, Default)]
+struct JournalContext {
+    address: Option<String>,
+    name: Option<String>,
+}
+
+impl JournalContext {
+    fn observe(&mut self, event: &Value) -> bool {
+        match event_type(event) {
+            "Location" | "FSDJump" => {
+                self.address = decimal_address(event);
+                self.name = self
+                    .address
+                    .as_ref()
+                    .and(event_text(event, "StarSystem"))
+                    .filter(|name| !name.is_empty())
+                    .map(str::to_string);
+                return true;
+            }
+            "Fileheader" | "LoadGame" | "Shutdown" | "CarrierJump" => *self = Self::default(),
+            "StartJump" if event_text(event, "JumpType") == Some("Hyperspace") => *self = Self::default(),
+            _ => {}
+        }
+        false
+    }
+
+    fn resolve(&self, event: &Value) -> Option<(String, String)> {
+        let supplied = event_text(event, "StarSystem").map(str::trim).filter(|name| !name.is_empty());
+        match system_address(event) {
+            SystemAddress::Missing => {
+                let address = self.address.clone()?;
+                if supplied.is_some_and(|name| {
+                    !self.name.as_deref().is_some_and(|known| name.eq_ignore_ascii_case(known.trim()))
+                }) {
+                    return None;
+                }
+                // The travel event already recorded the name. An inferred address
+                // must not turn its context name into a newer explicit observation.
+                Some((address, String::new()))
+            }
+            SystemAddress::Invalid => None,
+            SystemAddress::Explicit(address) => Some((address, supplied.unwrap_or("").to_owned())),
+        }
+    }
+}
+
 fn journal_number(obj: &Value, key: &str) -> Option<i64> {
     obj.get(key)?.as_i64()
 }
@@ -747,17 +912,133 @@ fn event_type(obj: &Value) -> &str {
 fn event_text<'a>(obj: &'a Value, key: &str) -> Option<&'a str> {
     obj.get(key).and_then(Value::as_str)
 }
+fn observed_time(value: &Value, field: &str) -> Option<String> {
+    event_text(value, field).and_then(normalized_journal_utc)
+}
+
+/// Dated evidence outranks undated observations. Resolve equal evidence
+/// deterministically by the canonical value, without implying a time order.
+fn newer_evidence<T: Ord>(incoming_time: Option<&str>, incoming: T, previous_time: Option<&str>, previous: T) -> bool {
+    (incoming_time, incoming) > (previous_time, previous)
+}
+
+fn wins_value_tie(next: &Value, prior: &Value) -> bool {
+    if next == prior {
+        return false;
+    }
+    // Value has deterministic map ordering and can always serialize to memory.
+    let bytes = |value: &Value| serde_json::to_vec(value).expect("JSON value serializes to memory");
+    bytes(next) > bytes(prior)
+}
+
 fn upsert_system(tx: &Transaction<'_>, address: &str, name: &str, time: &str) -> rusqlite::Result<()> {
-    tx.execute(
-        "INSERT INTO systems(address,name,updated_at) VALUES(?1,?2,?3)
-         ON CONFLICT(address) DO UPDATE SET
-           name=CASE WHEN excluded.name='' THEN systems.name ELSE excluded.name END,
-           updated_at=CASE WHEN excluded.updated_at > systems.updated_at
-                THEN excluded.updated_at ELSE systems.updated_at END",
-        params![address, name, time],
-    )?;
+    let incoming = normalized_journal_utc(time);
+    let previous: Option<(String, String, bool, Option<String>)> = tx
+        .prepare_cached(
+            "SELECT s.name,s.updated_at,n.system_address IS NOT NULL,n.observed_at
+         FROM systems s LEFT JOIN system_name_order n ON n.system_address=s.address WHERE s.address=?1",
+        )?
+        .query_row([address], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))
+        .optional()?;
+    let (old_name, old_update, has_name_time, name_time) = previous
+        .as_ref()
+        .map(|(name, update, has, time)| (name.as_str(), update.as_str(), *has, time.as_deref()))
+        .unwrap_or(("", "", false, None));
+    let old_time = normalized_journal_utc(old_update);
+    let update_name = !name.is_empty()
+        && (old_name.is_empty()
+            || old_name == "Unknown system"
+            || if has_name_time {
+                newer_evidence(incoming.as_deref(), name, name_time, old_name)
+            } else {
+                old_time.as_deref().is_some_and(|limit| incoming.as_deref().is_some_and(|next| next > limit))
+            });
+    let effective_name = if update_name {
+        name
+    } else if old_name.is_empty() {
+        "Unknown system"
+    } else {
+        old_name
+    };
+    let updated =
+        if newer_evidence(incoming.as_deref(), time, old_time.as_deref(), old_update) { time } else { old_update };
+    if previous.is_none() || effective_name != old_name || updated != old_update {
+        tx.prepare_cached(
+            "INSERT INTO systems(address,name,updated_at) VALUES(?1,?2,?3)
+             ON CONFLICT(address) DO UPDATE SET name=excluded.name, updated_at=excluded.updated_at",
+        )?
+        .execute(params![address, effective_name, updated])?;
+    }
+    if update_name {
+        tx.prepare_cached(
+            "INSERT INTO system_name_order VALUES(?1,?2)
+             ON CONFLICT(system_address) DO UPDATE SET observed_at=excluded.observed_at",
+        )?
+        .execute(params![address, incoming])?;
+    }
     Ok(())
 }
+
+#[derive(Default, Deserialize, Serialize)]
+struct ScanOrder {
+    // Conservative cutoff for the original merged fields, not their observation
+    // dates. Keep it fixed across later sparse scans.
+    legacy_cutoff: Option<String>,
+    fields: BTreeMap<String, Option<String>>,
+}
+
+impl ScanOrder {
+    fn accepts(
+        &mut self,
+        key: &str,
+        candidate: &Value,
+        previous: Option<&Value>,
+        time: Option<&str>,
+        paired_epoch: Option<&str>,
+    ) -> bool {
+        let accept = previous.filter(|value| !value.is_null()).is_none_or(|old| {
+            if let Some(epoch) = paired_epoch {
+                match time {
+                    Some(next) if next != epoch => next > epoch,
+                    Some(_) => wins_value_tie(candidate, old),
+                    None => false,
+                }
+            } else if let Some(old_time) = self.fields.get(key) {
+                match (time, old_time.as_deref()) {
+                    (Some(next), Some(prior)) if next != prior => next > prior,
+                    (Some(_), None) => true,
+                    (None, Some(_)) => false,
+                    _ => wins_value_tie(candidate, old),
+                }
+            } else {
+                self.legacy_cutoff.as_deref().is_some_and(|cutoff| time.is_some_and(|next| next > cutoff))
+            }
+        });
+        if accept {
+            self.fields.insert(key.into(), time.map(str::to_owned));
+        }
+        accept
+    }
+}
+
+fn store_body(
+    tx: &Transaction<'_>,
+    address: &str,
+    id: i64,
+    name: &str,
+    kind: &str,
+    scan: &Value,
+) -> Result<(), CatalogError> {
+    tx.prepare_cached(
+        "INSERT INTO bodies(system_address,body_id,name,kind,scan_json) VALUES(?1,?2,?3,?4,?5)
+         ON CONFLICT(system_address,body_id) DO UPDATE SET
+           name=excluded.name, kind=excluded.kind, scan_json=excluded.scan_json",
+    )?
+    .execute(params![address, id, name, kind, serde_json::to_string(scan)?])?;
+    crate::records::update_body(tx, address, id, kind, scan)?;
+    Ok(())
+}
+
 fn upsert_body(
     tx: &Transaction<'_>,
     address: &str,
@@ -766,156 +1047,299 @@ fn upsert_body(
     kind: &str,
     event: &Value,
 ) -> Result<(), CatalogError> {
-    let previous: Option<(String, String, String)> = tx
-        .query_row(
-            "SELECT name,kind,scan_json FROM bodies
-         WHERE system_address=?1 AND body_id=?2",
-            params![address, id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
+    let previous: Option<(String, String, String, Option<String>)> = tx
+        .prepare_cached(
+            "SELECT b.name,b.kind,b.scan_json,o.ordering_json FROM bodies b
+         LEFT JOIN body_scan_order o ON o.system_address=b.system_address AND o.body_id=b.body_id
+         WHERE b.system_address=?1 AND b.body_id=?2",
+        )?
+        .query_row(params![address, id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))
         .optional()?;
-    // A Scan-derived star or planet always wins over a coincident barycentre placeholder.
-    if kind == "Barycentre" && previous.as_ref().is_some_and(|prior| prior.1 == "Star" || prior.1 == "Planet") {
+    let (prior_name, prior_kind, mut combined, saved_order) = match previous {
+        Some((name, kind, json, order)) => (name, kind, serde_json::from_str::<Map<String, Value>>(&json)?, order),
+        None => ("Unknown body".into(), "Unknown".into(), Map::new(), None),
+    };
+    // A physical Scan always has priority over a coincident barycentre placeholder.
+    if kind == "Barycentre" && matches!(prior_kind.as_str(), "Star" | "Planet") {
         return Ok(());
     }
-    let mut combined: Map<String, Value> = if let Some((_, _, ref json)) = previous {
-        serde_json::from_str::<Value>(json)?.as_object().cloned().unwrap_or_default()
-    } else {
-        Map::new()
+    let physical_scan_replaces_placeholder = prior_kind == "Barycentre" && matches!(kind, "Star" | "Planet");
+    let mut order = match saved_order {
+        Some(ref json) => serde_json::from_str::<ScanOrder>(json)?,
+        None => ScanOrder {
+            legacy_cutoff: combined.get("timestamp").and_then(Value::as_str).and_then(normalized_journal_utc),
+            fields: BTreeMap::new(),
+        },
     };
+    let time = observed_time(event, "timestamp");
+    let time = time.as_deref();
+    let mut changed = false;
+    let mut effective_kind = prior_kind.as_str();
+    if kind != "Unknown" {
+        let old =
+            (prior_kind != "Unknown" && !physical_scan_replaces_placeholder).then(|| Value::String(prior_kind.clone()));
+        if order.accepts("@kind", &Value::String(kind.into()), old.as_ref(), time, None) {
+            effective_kind = kind;
+            changed = true;
+        }
+    }
+    let mut effective_name = prior_name.as_str();
+    if !name.is_empty() && !(prior_kind != "Unknown" && kind != "Unknown" && kind != effective_kind) {
+        let observation_only = prior_kind == "Unknown" && !combined.contains_key("event") && saved_order.is_none();
+        let old = (prior_name != "Unknown body" && !observation_only && !physical_scan_replaces_placeholder)
+            .then(|| Value::String(prior_name.clone()));
+        if order.accepts("@name", &Value::String(name.into()), old.as_ref(), time, None) {
+            effective_name = name;
+            changed = true;
+        }
+    }
+
+    let legacy_phase_date = (combined.contains_key("MeanAnomaly") && !combined.contains_key("MeanAnomalyTimestamp"))
+        .then(|| combined.get("timestamp").cloned());
     if let Some(object) = event.as_object() {
         for (key, value) in object {
-            if !value.is_null() {
-                combined.insert(key.clone(), value.clone());
+            if value.is_null()
+                || key.starts_with('@')
+                || matches!(
+                    key.as_str(),
+                    "SystemAddress"
+                        | "BodyID"
+                        | "MeanAnomalyTimestamp"
+                        | "FSSSignals"
+                        | "FSSSignalsTimestamp"
+                        | "SAAObservations"
+                        | "OrganicObservations"
+                        | "MappedByPlayer"
+                        | "MappingProbesUsed"
+                        | "MappingEfficiencyTarget"
+                        | "MappingTimestamp"
+                )
+            {
+                continue;
             }
-        }
-        // The mean anomaly and its sample epoch are one measurement. If a
-        // subsequent sparse Scan omits MeanAnomaly, keep the previous phase
-        // timestamp rather than assigning the later Scan's clock to it.
-        // Catalogs cached before this field existed were re-paired once by the
-        // versioned journal replay in `import_journals`
-        // (`mean_anomaly_epoch_version`); a timestamp is never invented.
-        if object.get("MeanAnomaly").and_then(Value::as_f64).is_some() {
-            if let Some(time) = object.get("timestamp").and_then(Value::as_str) {
-                combined.insert("MeanAnomalyTimestamp".into(), Value::String(time.into()));
+            if (key == "StarType" && effective_kind == "Planet") || (key == "PlanetClass" && effective_kind == "Star") {
+                continue;
+            }
+            if key == "MeanAnomaly" && value.as_f64().is_none() {
+                continue;
+            }
+            let epoch = (key == "MeanAnomaly")
+                .then(|| combined.get("MeanAnomalyTimestamp").and_then(Value::as_str).and_then(normalized_journal_utc))
+                .flatten();
+            // A retained event with a valid epoch can substantiate the same
+            // legacy phase value even when its original field date is unknown.
+            let corroborated_phase =
+                key == "MeanAnomaly" && epoch.is_none() && time.is_some() && combined.get(key) == Some(value);
+            let previous_value =
+                if physical_scan_replaces_placeholder && key == "event" { None } else { combined.get(key) };
+            if order.accepts(key, value, previous_value, time, epoch.as_deref()) || corroborated_phase {
+                if corroborated_phase {
+                    order.fields.insert(key.clone(), time.map(str::to_owned));
+                }
+                combined.insert(key.clone(), value.clone());
+                changed = true;
+                if key == "MeanAnomaly" {
+                    combined.insert(
+                        "MeanAnomalyTimestamp".into(),
+                        if time.is_some() { object["timestamp"].clone() } else { Value::Null },
+                    );
+                }
             }
         }
     }
-    // JSON numeric IDs beyond 2^53 are unsafe in JS. Convert before IPC or storage.
-    combined.insert("SystemAddress".into(), Value::String(address.into()));
-    let effective_name =
-        if name.is_empty() { previous.as_ref().map(|v| v.0.as_str()).unwrap_or("Unknown body") } else { name };
-    let effective_kind = if kind == "Unknown" { previous.as_ref().map(|v| v.1.as_str()).unwrap_or(kind) } else { kind };
-    let updated = Value::Object(combined);
-    tx.execute(
-        "INSERT INTO bodies(system_address,body_id,name,kind,scan_json)
-         VALUES(?1,?2,?3,?4,?5)
-         ON CONFLICT(system_address,body_id) DO UPDATE SET
-           name=excluded.name, kind=excluded.kind, scan_json=excluded.scan_json",
-        params![address, id, effective_name, effective_kind, serde_json::to_string(&updated)?],
-    )?;
-    crate::records::update_body(tx, address, id, effective_kind, &updated)?;
+    if let Some(prior_time) = legacy_phase_date {
+        if !combined.contains_key("MeanAnomalyTimestamp") && combined.get("timestamp") != prior_time.as_ref() {
+            // A sparse Scan can move the row timestamp. Without a separately
+            // corroborated epoch, the older phase must not inherit that date.
+            combined.insert("MeanAnomalyTimestamp".into(), Value::Null);
+        }
+    }
+    if effective_kind != prior_kind {
+        let incompatible = match effective_kind {
+            "Star" => Some("PlanetClass"),
+            "Planet" => Some("StarType"),
+            _ => None,
+        };
+        if let Some(field) = incompatible {
+            combined.remove(field);
+            order.fields.remove(field);
+        }
+    }
+    if let Some(body_id) = event.get("BodyID").filter(|value| value.as_i64() == Some(id)) {
+        if !combined.contains_key("BodyID") {
+            combined.insert("BodyID".into(), body_id.clone());
+            changed = true;
+        }
+    }
+    if changed || !combined.contains_key("SystemAddress") {
+        // Preserve exact 64-bit decimal text across storage and IPC.
+        combined.insert("SystemAddress".into(), Value::String(address.into()));
+        store_body(tx, address, id, effective_name, effective_kind, &Value::Object(combined))?;
+        tx.prepare_cached(
+            "INSERT INTO body_scan_order VALUES(?1,?2,?3)
+             ON CONFLICT(system_address,body_id) DO UPDATE SET ordering_json=excluded.ordering_json",
+        )?
+        .execute(params![address, id, serde_json::to_string(&order)?])?;
+    }
     Ok(())
 }
 
-/// Store FSS/SAA/organic discoveries alongside Scan without overwriting the
-/// actual scan's timestamp or physical fields. Observations may arrive before
-/// Scan and must survive the later sparse merge.
-fn upsert_body_observation(tx: &Transaction<'_>, address: &str, id: i64, event: &Value) -> Result<(), CatalogError> {
-    let kind = event_type(event);
-    let previous: Option<String> = tx
-        .query_row("SELECT scan_json FROM bodies WHERE system_address=?1 AND body_id=?2", params![address, id], |row| {
-            row.get(0)
-        })
-        .optional()?;
-    let earlier: Value =
-        previous.as_deref().and_then(|raw| serde_json::from_str(raw).ok()).unwrap_or_else(|| Value::Object(Map::new()));
-    let mut patch = Map::new();
+/// A discovery payload and its observation timestamp travel together.
+fn replaces_observation(next: &Value, prior: &Value) -> bool {
+    let time = observed_time(next, "timestamp");
+    let old_time = observed_time(prior, "timestamp");
+    match time.cmp(&old_time) {
+        std::cmp::Ordering::Equal => wins_value_tie(next, prior),
+        ordering => ordering.is_gt(),
+    }
+}
 
-    match kind {
+fn update_observation_list(scan: &mut Map<String, Value>, field: &str, entry: Value, identity: &[&str]) -> bool {
+    let key =
+        |row: &Value| identity.iter().map(|field| event_text(row, field).unwrap_or("").to_owned()).collect::<Vec<_>>();
+    let key_for_entry = key(&entry);
+    let mut rows = scan.get(field).and_then(Value::as_array).cloned().unwrap_or_default();
+    if let Some(prior) = rows.iter_mut().find(|row| key(row) == key_for_entry) {
+        if !replaces_observation(&entry, prior) {
+            return false;
+        }
+        *prior = entry;
+    } else {
+        rows.push(entry);
+    }
+    rows.sort_by_cached_key(key);
+    scan.insert(field.into(), Value::Array(rows));
+    true
+}
+
+fn project_fields(event: &Value, fields: &[(&str, &str)]) -> Value {
+    Value::Object(
+        fields
+            .iter()
+            .filter_map(|&(from, to)| {
+                event.get(from).filter(|value| !value.is_null()).map(|value| (to.into(), value.clone()))
+            })
+            .collect(),
+    )
+}
+
+fn update_flat_observation(scan: &mut Map<String, Value>, event: &Value, fields: &[(&str, &str)]) -> bool {
+    let candidate = Value::Object(
+        fields
+            .iter()
+            .filter_map(|&(from, _)| {
+                event.get(from).filter(|value| !value.is_null()).map(|value| (from.into(), value.clone()))
+            })
+            .collect(),
+    );
+    let prior = Value::Object(
+        fields
+            .iter()
+            .filter_map(|&(from, to)| {
+                scan.get(to).filter(|value| !value.is_null()).map(|value| (from.into(), value.clone()))
+            })
+            .collect(),
+    );
+    if candidate.as_object().is_some_and(Map::is_empty)
+        || (prior.as_object().is_some_and(|row| !row.is_empty()) && !replaces_observation(&candidate, &prior))
+    {
+        return false;
+    }
+    for &(from, to) in fields {
+        if let Some(value) = candidate.get(from) {
+            scan.insert(to.into(), value.clone());
+        } else {
+            scan.remove(to);
+        }
+    }
+    true
+}
+
+/// Discoveries never borrow the latest Scan timestamp or change physical fields.
+fn upsert_body_observation(tx: &Transaction<'_>, address: &str, id: i64, event: &Value) -> Result<(), CatalogError> {
+    let previous: Option<(String, String, String)> = tx
+        .prepare_cached("SELECT name,kind,scan_json FROM bodies WHERE system_address=?1 AND body_id=?2")?
+        .query_row(params![address, id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .optional()?;
+    let (name, kind, mut scan) = match previous {
+        Some((name, kind, json)) => (name, kind, serde_json::from_str::<Map<String, Value>>(&json)?),
+        None => ("Unknown body".into(), "Unknown".into(), Map::new()),
+    };
+    let changed = match event_type(event) {
         "FSSBodySignals" => {
-            if let Some(signals) = event.get("Signals").filter(|value| value.is_array()) {
-                patch.insert("FSSSignals".into(), signals.clone());
-            }
-            if let Some(time) = event.get("timestamp") {
-                patch.insert("FSSSignalsTimestamp".into(), time.clone());
-            }
+            event.get("Signals").is_some_and(Value::is_array)
+                && update_flat_observation(
+                    &mut scan,
+                    event,
+                    &[("Signals", "FSSSignals"), ("timestamp", "FSSSignalsTimestamp")],
+                )
         }
         "SAASignalsFound" => {
-            let body_name = event_text(event, "BodyName").unwrap_or("");
-            let mut observed = earlier.get("SAAObservations").and_then(Value::as_array).cloned().unwrap_or_default();
-            // A body and each of its rings can emit separate SAA signals,
-            // sometimes sharing BodyID. Keep them distinct by BodyName.
-            observed.retain(|row| row.get("BodyName").and_then(Value::as_str) != Some(body_name));
-            let mut entry = Map::new();
-            entry.insert("BodyName".into(), Value::String(body_name.to_string()));
-            for key in ["Signals", "Genuses", "timestamp"] {
-                if let Some(value) = event.get(key) {
-                    entry.insert(key.into(), value.clone());
-                }
-            }
-            observed.push(Value::Object(entry));
-            patch.insert("SAAObservations".into(), Value::Array(observed));
-        }
-        "SAAScanComplete" => {
-            for (from, to) in [
-                ("ProbesUsed", "MappingProbesUsed"),
-                ("EfficiencyTarget", "MappingEfficiencyTarget"),
-                ("timestamp", "MappingTimestamp"),
-            ] {
-                if let Some(value) = event.get(from) {
-                    patch.insert(to.into(), value.clone());
-                }
-            }
-            patch.insert("MappedByPlayer".into(), Value::Bool(true));
-        }
-        "ScanOrganic" => {
-            let mut observed =
-                earlier.get("OrganicObservations").and_then(Value::as_array).cloned().unwrap_or_default();
-            // A repeat Log/Sample/Analyse of the same variant is not another
-            // species. Keep the latest event for each variant and scan stage.
-            let genus = event_text(event, "Genus").unwrap_or("");
-            let species = event_text(event, "Species").unwrap_or("");
-            let variant = event_text(event, "Variant").unwrap_or("");
-            let stage = event_text(event, "ScanType").unwrap_or("");
-            if species.is_empty() || stage.is_empty() {
+            if !["Signals", "Genuses"].iter().any(|key| event.get(key).is_some_and(Value::is_array)) {
                 return Ok(());
             }
-            observed.retain(|row| {
-                !(row.get("Genus").and_then(Value::as_str).unwrap_or("") == genus
-                    && row.get("Species").and_then(Value::as_str).unwrap_or("") == species
-                    && row.get("Variant").and_then(Value::as_str).unwrap_or("") == variant
-                    && row.get("ScanType").and_then(Value::as_str).unwrap_or("") == stage)
-            });
-            let mut entry = Map::new();
-            for key in [
-                "Genus",
-                "Genus_Localised",
-                "Species",
-                "Species_Localised",
-                "Variant",
-                "Variant_Localised",
-                "ScanType",
-                "timestamp",
-            ] {
-                if let Some(value) = event.get(key) {
-                    entry.insert(key.into(), value.clone());
-                }
-            }
-            observed.push(Value::Object(entry));
-            patch.insert("OrganicObservations".into(), Value::Array(observed));
+            let mut entry =
+                project_fields(event, &[("Signals", "Signals"), ("Genuses", "Genuses"), ("timestamp", "timestamp")]);
+            entry["BodyName"] = Value::String(event_text(event, "BodyName").unwrap_or("").into());
+            update_observation_list(&mut scan, "SAAObservations", entry, &["BodyName"])
         }
-        _ => return Ok(()),
-    }
-    if !patch.is_empty() {
-        upsert_body(
-            tx,
-            address,
-            id,
-            event_text(event, "BodyName").filter(|name| !name.ends_with(" Ring")).unwrap_or(""),
-            "Unknown",
-            &Value::Object(patch),
-        )?;
+        "SAAScanComplete" => {
+            let updated = update_flat_observation(
+                &mut scan,
+                event,
+                &[
+                    ("ProbesUsed", "MappingProbesUsed"),
+                    ("EfficiencyTarget", "MappingEfficiencyTarget"),
+                    ("timestamp", "MappingTimestamp"),
+                ],
+            );
+            if updated || scan.get("MappedByPlayer") != Some(&Value::Bool(true)) {
+                scan.insert("MappedByPlayer".into(), Value::Bool(true));
+                true
+            } else {
+                false
+            }
+        }
+        "ScanOrganic" => {
+            if event_text(event, "Species").unwrap_or("").is_empty()
+                || event_text(event, "ScanType").unwrap_or("").is_empty()
+            {
+                return Ok(());
+            }
+            let entry = Value::Object(
+                [
+                    "Genus",
+                    "Genus_Localised",
+                    "Species",
+                    "Species_Localised",
+                    "Variant",
+                    "Variant_Localised",
+                    "ScanType",
+                    "timestamp",
+                ]
+                .into_iter()
+                .filter_map(|key| {
+                    event.get(key).filter(|value| !value.is_null()).map(|value| (key.into(), value.clone()))
+                })
+                .collect(),
+            );
+            update_observation_list(
+                &mut scan,
+                "OrganicObservations",
+                entry,
+                &["Genus", "Species", "Variant", "ScanType"],
+            )
+        }
+        _ => false,
+    };
+    if changed {
+        let name = if name == "Unknown body" {
+            event_text(event, "BodyName").filter(|name| !name.is_empty() && !name.ends_with(" Ring")).unwrap_or(&name)
+        } else {
+            &name
+        };
+        scan.insert("SystemAddress".into(), Value::String(address.into()));
+        store_body(tx, address, id, name, &kind, &Value::Object(scan))?;
     }
     Ok(())
 }
@@ -1016,53 +1440,62 @@ fn backfill_system_history(tx: &Transaction<'_>, files: &[PathBuf]) -> Result<()
     if version.as_deref() == Some("1") {
         return Ok(());
     }
-    let mut active: Option<String> = None;
+    let mut complete = true;
     for file in files {
+        let mut context = JournalContext::default();
         let path = file.to_string_lossy();
         let cursor: i64 = tx
             .query_row("SELECT byte_offset FROM cursors WHERE file_path=?1", [path.as_ref()], |row| row.get(0))
             .optional()?
             .unwrap_or(0);
-        if cursor <= 0 {
+        if cursor <= 0 || replayed(tx, "history-v1", file)? {
             continue;
         }
-        let limit = (cursor as u64).min(fs::metadata(file)?.len());
-        let mut reader = BufReader::new(File::open(file)?);
-        let mut consumed = 0u64;
-        while consumed < limit {
+        if replay_journal_prefix(tx, file, cursor as u64, |reader| {
             let mut line = Vec::new();
-            let bytes = reader.read_until(b'\n', &mut line)?;
-            if bytes == 0 || consumed + bytes as u64 > limit {
-                break;
-            }
-            consumed += bytes as u64;
-            if !line.ends_with(b"\n") {
-                break;
-            }
-            let text = String::from_utf8_lossy(&line);
-            let Ok(event) = serde_json::from_str::<Value>(text.trim().trim_start_matches('\u{feff}')) else {
-                continue;
-            };
-            let kind = event_type(&event);
-            match kind {
-                "Location" | "FSDJump" => {
-                    active = decimal_address(&event);
-                    if let Some(address) = &active {
-                        record_system_history(tx, address, kind, event_text(&event, "timestamp").unwrap_or(""))?;
-                    }
+            loop {
+                let record = bounded_line(reader, &mut line, false)?;
+                if !record.complete {
+                    break;
                 }
-                "Scan" if journal_number(&event, "BodyID").is_some() => {
-                    if let Some(address) = decimal_address(&event).or_else(|| active.clone()) {
-                        // A historical Scan can omit SystemAddress; only
-                        // explicit journal context may identify its system.
-                        record_system_history(tx, &address, kind, event_text(&event, "timestamp").unwrap_or(""))?;
-                    }
+                if record.oversized {
+                    context = JournalContext::default();
+                    continue;
                 }
-                _ => {}
+                let Some(event) = journal::parse_event(&line) else {
+                    context = JournalContext::default();
+                    continue;
+                };
+                let kind = event_type(&event);
+                context.observe(&event);
+                match kind {
+                    "Location" | "FSDJump" => {
+                        if let Some(address) = &context.address {
+                            record_system_history(tx, address, kind, event_text(&event, "timestamp").unwrap_or(""))?;
+                        }
+                    }
+                    "Scan" if journal_number(&event, "BodyID").is_some() => {
+                        if let Some((address, _)) = context.resolve(&event) {
+                            // A historical Scan can omit SystemAddress; only
+                            // explicit journal context may identify its system.
+                            record_system_history(tx, &address, kind, event_text(&event, "timestamp").unwrap_or(""))?;
+                        }
+                    }
+                    _ => {}
+                }
             }
+            Ok(())
+        })?
+        .is_none()
+        {
+            complete = false;
+        } else {
+            mark_replayed(tx, "history-v1", file)?;
         }
     }
-    upsert_setting(tx, "system_history_version", "1")?;
+    if complete {
+        upsert_setting(tx, "system_history_version", "1")?;
+    }
     Ok(())
 }
 
@@ -1198,166 +1631,247 @@ pub fn import_journals_with_progress(
     let coordinate_backfill = backfill_coordinates(&tx, &filenames)?;
     let mut coordinate_updates = 0usize;
     let mut invalid_coordinates = 0usize;
-    let mut active_address: Option<String> =
-        tx.query_row("SELECT value FROM settings WHERE key='current_address'", [], |row| row.get(0)).optional()?;
-    let mut active_name: Option<String> =
-        tx.query_row("SELECT value FROM settings WHERE key='current_name'", [], |row| row.get(0)).optional()?;
+    let mut current_location_time: Option<String> = tx.query_row(
+        "SELECT COALESCE(
+            (SELECT value FROM settings WHERE key='current_location_time'),
+            (SELECT last_visited_at FROM system_history
+             WHERE system_address=(SELECT value FROM settings WHERE key='current_address')))",
+        [],
+        |row| row.get(0),
+    )?;
     let mut processed = 0usize;
     let mut body_updates = 0usize;
     let mut record_changed_systems = BTreeSet::<String>::new();
 
-    // Count the actual unimported bytes, after any versioned cursor reset.
-    // Never report 100% for text still held as an incomplete journal line.
-    let mut journal_bytes_total = 0_u64;
-    for file in &filenames {
-        let key = file.to_string_lossy();
-        let cursor: u64 = tx
-            .query_row("SELECT byte_offset FROM cursors WHERE file_path=?1", [key.as_ref()], |row| row.get::<_, i64>(0))
-            .optional()?
-            .unwrap_or(0)
-            .max(0) as u64;
-        let size = fs::metadata(file)?.len();
-        journal_bytes_total += if size < cursor { size } else { size - cursor };
+    let mut skipped_journal_records = 0usize;
+    let mut deferred_journal_files = 0usize;
+    let mut restarted_journal_files = 0usize;
+    let mut pending = Vec::new();
+    let mut journal_bytes_total = 0u64;
+    for file in filenames {
+        let key = file.to_string_lossy().into_owned();
+        let offset = journal::cursor(&tx, &key)?;
+        let checkpoint = Checkpoint::load(&tx, &key)?.filter(|saved| saved.offset == offset);
+        let stamp = match fs::metadata(&file).and_then(FileStamp::of) {
+            Ok(stamp) => stamp,
+            Err(_) => {
+                deferred_journal_files += 1;
+                continue;
+            }
+        };
+        if checkpoint.as_ref().is_some_and(|saved| saved.stamp == stamp.key) {
+            continue;
+        }
+        journal_bytes_total =
+            journal_bytes_total.saturating_add(if stamp.len < offset { stamp.len } else { stamp.len - offset });
+        pending.push((file, key, stamp, offset, checkpoint));
     }
-    let mut journal_bytes_done = 0_u64;
+
+    let mut journal_bytes_done = 0u64;
     if journal_bytes_total > 0 {
         report(CatalogProgress {
             phase: "Reading Elite Dangerous journals",
             completed: 0,
             total: Some(journal_bytes_total),
             unit: "bytes",
-            detail: "Importing new journal events",
+            detail: "Validating continuity and importing new journal events",
         });
     }
-
-    for file in filenames {
-        let key = file.to_string_lossy().to_string();
+    for (file, key, planned_stamp, mut offset, checkpoint) in pending {
         let journal_file = journal_file_name(&file);
-        let mut offset: u64 = tx
-            .query_row("SELECT byte_offset FROM cursors WHERE file_path=?1", [&key], |row| row.get::<_, i64>(0))
-            .optional()?
-            .unwrap_or(0)
-            .max(0) as u64;
-        let file_size = fs::metadata(&file)?.len();
-        if file_size == offset {
-            continue;
-        } // No disk read needed for unchanged historical journals.
-        if file_size < offset {
-            offset = 0;
-        }
-        let starting_offset = offset;
-        let mut next_report = offset.saturating_add(1024 * 1024);
-        let input = File::open(&file)?;
-        let mut reader = BufReader::new(input);
-        reader.seek(SeekFrom::Start(offset))?;
+        tx.execute_batch("SAVEPOINT import_journal")?;
+        let import = (|| -> Result<_, CatalogError> {
+            let mut input = File::open(&file)?;
+            let stamp = FileStamp::of(input.metadata()?)?;
+            if stamp.key != planned_stamp.key {
+                return Err(io::Error::other("Journal changed before opening").into());
+            }
+            let mut digest = Sha256::new();
+            let mut restarted = offset > stamp.len;
+            if !restarted {
+                journal::hash_range(&mut input, 0, offset, &mut digest)?;
+                if let Some(saved) = &checkpoint {
+                    restarted = digest.clone().finalize().as_slice() != saved.hash;
+                }
+            }
+            let mut context = JournalContext::default();
+            let mut discarding = false;
+            if restarted {
+                // The replacement is new evidence. Preserve old catalogue rows
+                // because their source measurements may no longer be available.
+                offset = 0;
+                digest = Sha256::new();
+            } else if let Some(saved) = checkpoint {
+                context = saved.context;
+                discarding = saved.discarding;
+            } else if offset > 0 {
+                context = journal::recover_context(&mut input, offset)?;
+            }
 
-        loop {
+            let starting_offset = offset;
+            let mut next_report = offset.saturating_add(1024 * 1024);
+            input.seek(SeekFrom::Start(offset))?;
+            let mut reader = BufReader::new(&mut input).take(stamp.len - offset);
             let mut line = Vec::new();
-            let bytes = reader.read_until(b'\n', &mut line)?;
-            if bytes == 0 {
-                break;
-            }
-            // Never advance past an incomplete line. It will be completed next poll.
-            if line.last() != Some(&b'\n') {
-                break;
-            }
-            offset = reader.stream_position()?;
-            if journal_bytes_total > 0 && offset >= next_report {
-                report(CatalogProgress {
-                    phase: "Reading Elite Dangerous journals",
-                    completed: journal_bytes_done + offset.saturating_sub(starting_offset),
-                    total: Some(journal_bytes_total),
-                    unit: "bytes",
-                    detail: "Importing new journal events",
-                });
-                next_report = offset.saturating_add(1024 * 1024);
-            }
-            let trimmed = String::from_utf8_lossy(&line);
-            let cleaned = trimmed.trim().trim_start_matches('\u{feff}');
-            let event = match serde_json::from_str::<Value>(cleaned) {
-                Ok(value) if value.is_object() => value,
-                _ => continue,
-            };
-            processed += 1;
-            let kind = event_type(&event);
-            let event_time = event_text(&event, "timestamp").unwrap_or("");
-            if kind == "FSDJump" || kind == "Location" {
-                if let Some(address) = decimal_address(&event) {
-                    active_address = Some(address.clone());
-                    active_name = event_text(&event, "StarSystem").map(str::to_string);
-                    upsert_system(&tx, &address, active_name.as_deref().unwrap_or("Unknown system"), event_time)?;
-                    record_system_history(&tx, &address, kind, event_time)?;
-                    upsert_setting(&tx, "current_address", &address)?;
-                    if let Some(name) = &active_name {
-                        upsert_setting(&tx, "current_name", name)?;
-                    }
-                    // Missing StarPos stays unknown; malformed StarPos is
-                    // rejected and never overwrites a stored position.
-                    match star_pos(&event) {
-                        StarPosField::Valid(position) => {
-                            record_coordinates(&tx, &address, position, kind, event_time, &journal_file)?;
-                            coordinate_updates += 1;
-                        }
-                        StarPosField::Invalid => invalid_coordinates += 1,
-                        StarPosField::Missing => {}
-                    }
+            let mut processed = 0usize;
+            let mut body_updates = 0usize;
+            let mut skipped_identity = 0usize;
+            let mut coordinate_updates = 0usize;
+            let mut invalid_coordinates = 0usize;
+            let mut record_changed_systems = BTreeSet::<String>::new();
+            let mut current_location_time = current_location_time.clone();
+            loop {
+                let record = bounded_line(&mut reader, &mut line, discarding)?;
+                if record.bytes == 0 || (!record.complete && !record.oversized) {
+                    break;
                 }
-            } else if kind == "Scan" || kind == "ScanBaryCentre" {
-                if let (Some(address), Some(id)) =
-                    (decimal_address(&event).or_else(|| active_address.clone()), journal_number(&event, "BodyID"))
-                {
-                    let system_name =
-                        event_text(&event, "StarSystem").or(active_name.as_deref()).unwrap_or("Unknown system");
-                    upsert_system(&tx, &address, system_name, event_time)?;
-                    if kind == "Scan" {
-                        record_system_history(&tx, &address, kind, event_time)?;
-                    }
-                    let body_kind = if kind == "ScanBaryCentre" {
-                        "Barycentre"
-                    } else if event.get("StarType").and_then(Value::as_str).is_some() {
-                        "Star"
-                    } else if event.get("PlanetClass").and_then(Value::as_str).is_some() {
-                        "Planet"
-                    } else {
-                        "Unknown"
-                    };
-                    let body_name = event_text(&event, "BodyName").unwrap_or("");
-                    upsert_body(&tx, &address, id, body_name, body_kind, &event)?;
-                    record_changed_systems.insert(address);
-                    body_updates += 1;
+                offset += record.bytes;
+                if journal_bytes_total > 0 && offset >= next_report {
+                    report(CatalogProgress {
+                        phase: "Reading Elite Dangerous journals",
+                        completed: journal_bytes_done + offset.saturating_sub(starting_offset),
+                        total: if restarted { None } else { Some(journal_bytes_total) },
+                        unit: "bytes",
+                        detail: "Importing journal events",
+                    });
+                    next_report = offset.saturating_add(1024 * 1024);
                 }
-            } else if matches!(kind, "FSSBodySignals" | "SAASignalsFound" | "SAAScanComplete" | "ScanOrganic") {
-                let id = if kind == "ScanOrganic" {
-                    journal_number(&event, "Body")
-                } else {
-                    journal_number(&event, "BodyID")
+                if record.oversized {
+                    if !discarding {
+                        skipped_identity += 1;
+                    }
+                    discarding = !record.complete;
+                    context = JournalContext::default();
+                    continue;
+                }
+                let event = match journal::parse_event(&line) {
+                    Some(event) => event,
+                    None => {
+                        // An unreadable event may have established a new context.
+                        skipped_identity += 1;
+                        context = JournalContext::default();
+                        continue;
+                    }
                 };
-                if let (Some(address), Some(id)) = (decimal_address(&event).or_else(|| active_address.clone()), id) {
-                    let system_name = event_text(&event, "StarSystem").or(active_name.as_deref()).unwrap_or("");
-                    upsert_system(&tx, &address, system_name, event_time)?;
-                    upsert_body_observation(&tx, &address, id, &event)?;
-                    record_changed_systems.insert(address);
-                    body_updates += 1;
+                processed += 1;
+                let kind = event_type(&event);
+                let event_time = event_text(&event, "timestamp").unwrap_or("");
+                if context.observe(&event) {
+                    if let Some(address) = &context.address {
+                        upsert_system(&tx, address, context.name.as_deref().unwrap_or(""), event_time)?;
+                        record_system_history(&tx, address, kind, event_time)?;
+                        let time = normalized_journal_utc(event_time);
+                        if current_location_time
+                            .as_deref()
+                            .is_none_or(|prior| time.as_deref().is_some_and(|next| next >= prior))
+                        {
+                            upsert_setting(&tx, "current_address", address)?;
+                            upsert_setting(&tx, "current_name", context.name.as_deref().unwrap_or(""))?;
+                            if let Some(time) = time {
+                                upsert_setting(&tx, "current_location_time", &time)?;
+                                current_location_time = Some(time);
+                            }
+                        }
+                        // Missing StarPos stays unknown; malformed StarPos is
+                        // rejected and never overwrites a stored position.
+                        match star_pos(&event) {
+                            StarPosField::Valid(position) => {
+                                record_coordinates(&tx, address, position, kind, event_time, &journal_file)?;
+                                coordinate_updates += 1;
+                            }
+                            StarPosField::Invalid => invalid_coordinates += 1,
+                            StarPosField::Missing => {}
+                        }
+                    } else {
+                        skipped_identity += 1;
+                    }
+                } else if kind == "Scan" || kind == "ScanBaryCentre" {
+                    if let (Some((address, system_name)), Some(id)) =
+                        (context.resolve(&event), journal_number(&event, "BodyID"))
+                    {
+                        upsert_system(&tx, &address, &system_name, event_time)?;
+                        if kind == "Scan" {
+                            record_system_history(&tx, &address, kind, event_time)?;
+                        }
+                        let body_kind = if kind == "ScanBaryCentre" {
+                            "Barycentre"
+                        } else if event.get("StarType").and_then(Value::as_str).is_some() {
+                            "Star"
+                        } else if event.get("PlanetClass").and_then(Value::as_str).is_some() {
+                            "Planet"
+                        } else {
+                            "Unknown"
+                        };
+                        let body_name = event_text(&event, "BodyName").unwrap_or("");
+                        upsert_body(&tx, &address, id, body_name, body_kind, &event)?;
+                        record_changed_systems.insert(address);
+                        body_updates += 1;
+                    } else {
+                        skipped_identity += 1;
+                    }
+                } else if matches!(kind, "FSSBodySignals" | "SAASignalsFound" | "SAAScanComplete" | "ScanOrganic") {
+                    let id = if kind == "ScanOrganic" {
+                        journal_number(&event, "Body")
+                    } else {
+                        journal_number(&event, "BodyID")
+                    };
+                    if let (Some((address, system_name)), Some(id)) = (context.resolve(&event), id) {
+                        upsert_system(&tx, &address, &system_name, event_time)?;
+                        upsert_body_observation(&tx, &address, id, &event)?;
+                        record_changed_systems.insert(address);
+                        body_updates += 1;
+                    } else {
+                        skipped_identity += 1;
+                    }
                 }
             }
+            journal::hash_range(&mut input, starting_offset, offset, &mut digest)?;
+            let hash = digest.finalize().to_vec();
+            let after = FileStamp::of(input.metadata()?)?;
+            if after.key != stamp.key {
+                return Err(io::Error::other("Journal changed while reading").into());
+            }
+            Checkpoint { offset, stamp: stamp.key, hash, context, discarding }.store(&tx, &key)?;
+            Ok((
+                processed,
+                body_updates,
+                skipped_identity,
+                coordinate_updates,
+                invalid_coordinates,
+                record_changed_systems,
+                current_location_time,
+                offset - starting_offset,
+                restarted,
+            ))
+        })();
+        match import {
+            Ok((events, bodies, skipped, positions, invalid, changed, time, bytes, restarted)) => {
+                tx.execute_batch("RELEASE import_journal")?;
+                processed += events;
+                body_updates += bodies;
+                skipped_journal_records += skipped;
+                restarted_journal_files += usize::from(restarted);
+                coordinate_updates += positions;
+                invalid_coordinates += invalid;
+                record_changed_systems.extend(changed);
+                current_location_time = time;
+                journal_bytes_done += bytes;
+                if journal_bytes_total > 0 {
+                    report(CatalogProgress {
+                        phase: "Reading Elite Dangerous journals",
+                        completed: journal_bytes_done,
+                        total: (restarted_journal_files == 0).then_some(journal_bytes_total),
+                        unit: "bytes",
+                        detail: "Applying new journal records",
+                    });
+                }
+            }
+            Err(error) if error.downcast_ref::<io::Error>().is_some() => {
+                tx.execute_batch("ROLLBACK TO import_journal; RELEASE import_journal")?;
+                deferred_journal_files += 1;
+            }
+            Err(error) => return Err(error),
         }
-        journal_bytes_done += offset.saturating_sub(starting_offset);
-        if journal_bytes_total > 0 {
-            report(CatalogProgress {
-                phase: "Reading Elite Dangerous journals",
-                completed: journal_bytes_done,
-                total: Some(journal_bytes_total),
-                unit: "bytes",
-                detail: "Importing new journal events",
-            });
-        }
-        // Cursor key: the path as listed from the journal folder (absolute when
-        // the configured folder is). Changing the folder starts new cursors.
-        tx.execute(
-            "INSERT INTO cursors(file_path,byte_offset) VALUES(?1,?2)
-             ON CONFLICT(file_path) DO UPDATE SET byte_offset=excluded.byte_offset",
-            params![key, offset as i64],
-        )?;
     }
     // Refresh one aggregate per affected system after every body Scan and
     // observation event has been merged, never per six-second idle poll/frame.
@@ -1401,6 +1915,9 @@ pub fn import_journals_with_progress(
         system_count,
         coordinate_updates,
         invalid_coordinates,
+        skipped_journal_records,
+        deferred_journal_files,
+        restarted_journal_files,
         coordinate_backfill,
     })
 }
@@ -1409,6 +1926,408 @@ pub fn import_journals_with_progress(
 mod tests {
     use super::*;
 
+    fn synthetic_import(db: &Path, dir: &Path) -> ImportReport {
+        import_journals_with_progress(db, dir, &mut |_| {}).unwrap()
+    }
+
+    #[test]
+    fn catalog_ipc_snapshot_matches_the_shared_serialized_fixture() {
+        let root = tempfile::tempdir().unwrap();
+        let db = root.path().join("synthetic.sqlite3");
+        initialize(&db).unwrap();
+        fs::write(root.path().join("Journal.01.log"), concat!(
+            "{\"event\":\"Location\",\"SystemAddress\":18446744073709551615,\"StarSystem\":\"Synthetic IPC\"}\n",
+            "{\"event\":\"Scan\",\"SystemAddress\":18446744073709551615,\"BodyID\":42,\"BodyName\":\"Synthetic IPC 42\",\"PlanetClass\":\"Rocky body\",\"Radius\":2000}\n"
+        )).unwrap();
+        synthetic_import(&db, root.path());
+        let actual = serde_json::to_value(get_system(&db, "18446744073709551615").unwrap()).unwrap();
+        let fixture: Value = serde_json::from_str(include_str!("../../tests/fixtures/catalog-ipc.json")).unwrap();
+        assert_eq!(actual, fixture);
+    }
+
+    fn write_review_journal(path: &Path, events: &[Value]) {
+        let mut lines = events.iter().map(Value::to_string).collect::<Vec<_>>().join("\n");
+        lines.push('\n');
+        fs::write(path, lines).unwrap();
+    }
+
+    #[test]
+    fn review_missing_address_requires_compatible_system_name() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path();
+        let db = dir.join("synthetic.sqlite3");
+        initialize(&db).unwrap();
+        write_review_journal(
+            &dir.join("Journal.review.log"),
+            &[
+                serde_json::json!({"event":"Location","SystemAddress":9007199254740995_u64,"StarSystem":"Other"}),
+                serde_json::json!({"event":"Location","SystemAddress":9007199254740993_u64,"StarSystem":"Active"}),
+                serde_json::json!({"event":"Scan","StarSystem":"Active","BodyID":7,"Radius":2000,"timestamp":"2026-01-03T00:00:00Z"}),
+                serde_json::json!({"event":"Scan","BodyID":7,"MassEM":0.5}),
+                serde_json::json!({"event":"Scan","StarSystem":"Other","BodyID":7,"Radius":1000,"timestamp":"2026-01-01T00:00:00Z"}),
+                serde_json::json!({"event":"FSSBodySignals","StarSystem":"Other","BodyID":7,"Signals":[]}),
+                serde_json::json!({"event":"Scan","SystemAddress":9007199254740995_u64,"StarSystem":"Other","BodyID":7,"Radius":4000}),
+            ],
+        );
+        synthetic_import(&db, dir);
+        let active = get_system(&db, "9007199254740993").unwrap();
+        assert_eq!(active.bodies[0].scan["Radius"], 2000);
+        assert_eq!(active.bodies[0].scan["MassEM"], 0.5);
+        assert!(active.bodies[0].scan.get("FSSSignals").is_none());
+        assert_eq!(active.name, "Active");
+        let first_scan = normalized_journal_utc("2026-01-03T00:00:00Z");
+        assert_eq!(active.first_scan_at, first_scan);
+        open(&db)
+            .unwrap()
+            .execute_batch("DELETE FROM system_history; DELETE FROM settings WHERE key='system_history_version';")
+            .unwrap();
+        synthetic_import(&db, dir);
+        assert_eq!(get_system(&db, "9007199254740993").unwrap().first_scan_at, first_scan);
+        let other = get_system(&db, "9007199254740995").unwrap();
+        assert_eq!(other.name, "Other");
+        assert_eq!(other.bodies[0].scan["Radius"], 4000);
+    }
+
+    #[test]
+    fn review_deferred_and_replaced_journals_cannot_overwrite_newer_measurements() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path();
+        let db = dir.join("synthetic.sqlite3");
+        initialize(&db).unwrap();
+        let old = dir.join("Journal.01.log");
+        fs::create_dir(&old).unwrap();
+        let address = 18446744073709551615_u64;
+        write_review_journal(
+            &dir.join("Journal.02.log"),
+            &[
+                serde_json::json!({"event":"Location","SystemAddress":address,"StarSystem":"New Name","timestamp":"2026-01-02T00:00:00Z"}),
+                serde_json::json!({"event":"Scan","SystemAddress":address,"BodyID":42,"BodyName":"New Body","PlanetClass":"Rocky body","Parents":[{"Star":0}],"Radius":2000,"MeanAnomaly":25,"timestamp":"2026-01-02T00:01:00.2Z"}),
+                serde_json::json!({"event":"FSSBodySignals","SystemAddress":address,"BodyID":42,"Signals":[{"Count":5}],"timestamp":"2026-01-02T00:02:00Z"}),
+                serde_json::json!({"event":"SAAScanComplete","SystemAddress":address,"BodyID":42,"ProbesUsed":8,"timestamp":"2026-01-02T00:03:00Z"}),
+                serde_json::json!({"event":"SAASignalsFound","SystemAddress":address,"BodyID":42,"BodyName":"New Body","Signals":[{"Count":4}],"timestamp":"2026-01-02T00:04:00Z"}),
+                serde_json::json!({"event":"ScanOrganic","SystemAddress":address,"Body":42,"Species":"Example","ScanType":"Log","Species_Localised":"New organism","timestamp":"2026-01-02T00:05:00Z"}),
+                serde_json::json!({"event":"ScanBaryCentre","SystemAddress":address,"BodyID":43,"BodyName":"Placeholder","timestamp":"2026-01-02T00:06:00Z"}),
+            ],
+        );
+        assert_eq!(synthetic_import(&db, dir).deferred_journal_files, 1);
+        fs::remove_dir(&old).unwrap();
+        let archived = |radius, mass| {
+            [
+                serde_json::json!({"event":"Location","SystemAddress":address,"StarSystem":"Old Name","timestamp":"2026-01-01T00:00:00Z"}),
+                serde_json::json!({"event":"Scan","SystemAddress":address,"BodyID":42,"BodyName":"Old Body","PlanetClass":"Icy body","Radius":radius,"MassEM":mass,"MeanAnomaly":10,"timestamp":"2026-01-01T00:01:00Z"}),
+                serde_json::json!({"event":"FSSBodySignals","SystemAddress":address,"BodyID":42,"Signals":[{"Count":1}],"timestamp":"2026-01-01T00:02:00Z"}),
+                serde_json::json!({"event":"SAAScanComplete","SystemAddress":address,"BodyID":42,"ProbesUsed":1,"timestamp":"2026-01-01T00:03:00Z"}),
+                serde_json::json!({"event":"SAASignalsFound","SystemAddress":address,"BodyID":42,"BodyName":"New Body","Signals":[{"Count":2}],"timestamp":"2026-01-01T00:04:00Z"}),
+                serde_json::json!({"event":"ScanOrganic","SystemAddress":address,"Body":42,"Species":"Example","ScanType":"Log","Species_Localised":"Old organism","timestamp":"2026-01-01T00:05:00Z"}),
+                serde_json::json!({"event":"Scan","SystemAddress":address,"BodyID":43,"BodyName":"Physical Body","PlanetClass":"Rocky body","Parents":[{"Star":0}],"Radius":9000,"timestamp":"2026-01-01T00:06:00Z"}),
+            ]
+        };
+        write_review_journal(&old, &archived(1000, 0.5));
+        synthetic_import(&db, dir);
+        let check = || {
+            let snapshot = get_system(&db, &address.to_string()).unwrap();
+            let body = &snapshot.bodies[0];
+            assert_eq!(body.scan["Radius"], 2000);
+            assert_eq!(body.scan["MassEM"], 0.5);
+            assert_eq!(body.scan["MeanAnomaly"], 25);
+            assert_eq!(body.scan["MeanAnomalyTimestamp"], "2026-01-02T00:01:00.2Z");
+            assert_eq!(body.scan["FSSSignals"][0]["Count"], 5);
+            assert_eq!(body.scan["MappingProbesUsed"], 8);
+            assert_eq!(body.scan["SAAObservations"][0]["Signals"][0]["Count"], 4);
+            assert_eq!(body.scan["OrganicObservations"][0]["Species_Localised"], "New organism");
+            assert_eq!(body.name, "New Body");
+            let physical = snapshot.bodies.iter().find(|body| body.id == 43).unwrap();
+            assert_eq!(physical.kind, "Planet");
+            assert_eq!(physical.name, "Physical Body");
+            assert_eq!(physical.scan["event"], "Scan");
+            assert_eq!(snapshot.name, "New Name");
+            assert_eq!(
+                crate::records::leaderboard(&db, "world_radius", "planet", None, false)
+                    .unwrap()
+                    .entries
+                    .iter()
+                    .find(|entry| entry.body_id == Some(42))
+                    .unwrap()
+                    .value,
+                2000.0
+            );
+        };
+        check();
+        write_review_journal(&old, &archived(200, 0.125));
+        assert_eq!(synthetic_import(&db, dir).restarted_journal_files, 1);
+        check();
+    }
+
+    #[test]
+    fn review_sparse_and_fractional_evidence_converges_in_both_import_orders() {
+        let event = |time, radius, mass, phase| {
+            serde_json::json!({
+                "event":"Scan","SystemAddress":37,"BodyID":8,"PlanetClass":"Rocky body",
+                "Radius":radius,"MassEM":mass,"MeanAnomaly":phase,"timestamp":time
+            })
+        };
+        let observations = [
+            event("2026-01-01T00:00:00Z", Some(1000), Some(3), Some(15)),
+            event("2026-01-01T00:00:00.1Z", Some(2000), Some(4), Some(30)),
+            event("2026-01-01T00:00:00.2Z", None, Some(5), None),
+            event("malformed", Some(5000), Some(9), Some(45)),
+            // Same time/evidence: deterministic conflict handling, not file order.
+            event("2026-01-01T00:00:00.100000000Z", Some(3000), None, None),
+        ];
+        let mut results = Vec::new();
+        for reverse in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let dir = root.path();
+            let db = dir.join("catalog.sqlite3");
+            initialize(&db).unwrap();
+            for index in if reverse { vec![4, 3, 2, 1, 0] } else { vec![0, 1, 2, 3, 4] } {
+                write_review_journal(&dir.join(format!("Journal.{index}.log")), &[observations[index].clone()]);
+                synthetic_import(&db, dir);
+            }
+            let scan = get_system(&db, "37").unwrap().bodies.remove(0).scan;
+            assert_eq!(scan["Radius"], 3000);
+            assert_eq!(scan["MassEM"], 5);
+            assert_eq!(scan["MeanAnomaly"], 30);
+            assert_eq!(scan["MeanAnomalyTimestamp"], "2026-01-01T00:00:00.1Z");
+            assert_eq!(scan["timestamp"], "2026-01-01T00:00:00.2Z");
+            results.push(scan);
+        }
+        assert_eq!(results[0], results[1]);
+    }
+
+    #[test]
+    fn review_legacy_adoption_and_undated_phase_keep_provenance_honest() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path();
+        let db = dir.join("catalog.sqlite3");
+        initialize(&db).unwrap();
+        let conn = open(&db).unwrap();
+        conn.execute_batch(
+            "DROP TABLE body_scan_order; DROP TABLE system_name_order;
+             INSERT INTO systems VALUES('55','Legacy Name','2026-01-03T00:00:00Z');
+             INSERT INTO systems VALUES('56','Legacy Undated','');
+             INSERT INTO systems VALUES('57','Legacy Unpaired','2026-01-03T00:00:00Z');",
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO bodies VALUES('55',8,'Legacy Body','Planet',?1)",
+            [r#"{"SystemAddress":"55","BodyID":8,"Radius":3000,"timestamp":"2026-01-03T00:00:00Z","MeanAnomaly":30}"#],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO bodies VALUES('56',8,'Undated Body','Planet',?1)",
+            [r#"{"SystemAddress":"56","BodyID":8,"Radius":4000}"#],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO bodies VALUES('57',8,'Unpaired Body','Planet',?1)",
+            [r#"{"SystemAddress":"57","BodyID":8,"MeanAnomaly":50,"timestamp":"2026-01-03T00:00:00Z"}"#],
+        )
+        .unwrap();
+        drop(conn);
+        initialize_existing(&db).unwrap();
+        write_review_journal(
+            &dir.join("Journal.01.log"),
+            &[
+                serde_json::json!({"event":"Location","SystemAddress":55,"StarSystem":"Old Name","timestamp":"2026-01-01T00:00:00Z"}),
+                serde_json::json!({"event":"Scan","SystemAddress":55,"BodyID":8,"BodyName":"Old Body","Radius":1000,"MassEM":3,"MeanAnomaly":30,"timestamp":"2026-01-01T00:01:00Z"}),
+                serde_json::json!({"event":"Scan","SystemAddress":55,"BodyID":8,"timestamp":"2026-01-05T00:00:00Z","SurfaceTemperature":280}),
+                serde_json::json!({"event":"Scan","SystemAddress":56,"BodyID":8,"Radius":5000,"MeanAnomaly":40}),
+                serde_json::json!({"event":"Scan","SystemAddress":56,"BodyID":8,"Radius":6000,"timestamp":"2026-01-05T00:00:00Z","MassEM":5}),
+                serde_json::json!({"event":"Scan","SystemAddress":57,"BodyID":8,"Radius":5000,"timestamp":"2026-01-05T00:00:00Z"}),
+            ],
+        );
+        synthetic_import(&db, dir);
+        let legacy = get_system(&db, "55").unwrap();
+        assert_eq!(legacy.name, "Legacy Name");
+        assert_eq!(legacy.bodies[0].name, "Legacy Body");
+        assert_eq!(legacy.bodies[0].scan["Radius"], 3000);
+        assert_eq!(legacy.bodies[0].scan["MassEM"], 3);
+        assert_eq!(legacy.bodies[0].scan["MeanAnomalyTimestamp"], "2026-01-01T00:01:00Z");
+        let undated = get_system(&db, "56").unwrap();
+        assert_eq!(undated.bodies[0].scan["Radius"], 4000);
+        assert_eq!(undated.bodies[0].scan["MassEM"], 5);
+        assert_eq!(undated.bodies[0].scan.get("MeanAnomalyTimestamp"), Some(&Value::Null));
+        let unpaired = get_system(&db, "57").unwrap().bodies.remove(0).scan;
+        assert_eq!(unpaired["MeanAnomaly"], 50);
+        assert_eq!(unpaired.get("MeanAnomalyTimestamp"), Some(&Value::Null));
+        initialize_existing(&db).unwrap();
+        write_review_journal(
+            &dir.join("Journal.02.log"),
+            &[
+                // Newer than the legacy aggregate, earlier than a later sparse Scan.
+                serde_json::json!({"event":"Scan","SystemAddress":55,"BodyID":8,"Radius":4500,"timestamp":"2026-01-04T00:00:00Z"}),
+            ],
+        );
+        synthetic_import(&db, dir);
+        let scan = get_system(&db, "55").unwrap().bodies.remove(0).scan;
+        assert_eq!(scan["Radius"], 4500);
+        assert_eq!(scan["SurfaceTemperature"], 280);
+    }
+
+    #[test]
+    fn journal_identity_never_crosses_explicit_addresses_or_sessions() {
+        let root = tempfile::tempdir().unwrap();
+        let journals = root.path();
+        let db = journals.join("synthetic.sqlite3");
+        initialize(&db).unwrap();
+        let first = journals.join("Journal.01.log");
+        fs::write(&first, concat!(
+            "{\"event\":\"Location\",\"SystemAddress\":9007199254740995,\"StarSystem\":\"Other\",\"timestamp\":\"2026-01-01T00:00:00Z\"}\n",
+            "{\"event\":\"FSDJump\",\"SystemAddress\":9007199254740993,\"StarSystem\":\"Active\",\"timestamp\":\"2026-01-01T00:01:00Z\"}\n",
+            "{\"event\":\"Scan\",\"SystemAddress\":9007199254740993,\"BodyID\":99,\"PlanetClass\":\"Rocky body\",\"Radius\":2000}\n"
+        )).unwrap();
+        assert_eq!(synthetic_import(&db, journals).processed_events, 3);
+        let mut file = fs::OpenOptions::new().append(true).open(&first).unwrap();
+        use std::io::Write;
+        file.write_all(
+            concat!(
+            "{\"event\":\"ScanBaryCentre\",\"SystemAddress\":\"9007199254740995\",\"BodyID\":42}\n",
+            "{\"event\":\"Scan\",\"SystemAddress\":\"invalid\",\"BodyID\":99,\"Radius\":1000}\n",
+            "{\"event\":\"FSSBodySignals\",\"SystemAddress\":null,\"BodyID\":99,\"Signals\":[{\"Type\":\"wrong\"}]}\n",
+            "{\"event\":\"Scan\",\"BodyID\":100,\"PlanetClass\":\"Rocky body\",\"Radius\":5}\n",
+            "{\"event\":\"FSDJump\",\"SystemAddress\":-1}\n",
+            "{\"event\":\"Scan\",\"BodyID\":101,\"Radius\":8}\n"
+        )
+            .as_bytes(),
+        )
+        .unwrap();
+        drop(file);
+        fs::write(journals.join("Journal.02.log"), b"{\"event\":\"Scan\",\"BodyID\":102,\"Radius\":5}\n").unwrap();
+        let result = synthetic_import(&db, journals);
+        assert_eq!(result.skipped_journal_records, 5);
+        let active = get_system(&db, "9007199254740993").unwrap();
+        assert_eq!(active.bodies.iter().map(|body| body.id).collect::<Vec<_>>(), vec![99, 100]);
+        assert_eq!(active.bodies[0].scan["Radius"], 2000);
+        assert_eq!(active.bodies[0].scan["SystemAddress"], "9007199254740993");
+        assert!(active.bodies[0].scan.get("FSSSignals").is_none());
+        assert_eq!(get_system(&db, "9007199254740995").unwrap().name, "Other");
+    }
+
+    #[test]
+    fn replacement_detection_preserves_previous_evidence_and_ingests_new_records() {
+        let root = tempfile::tempdir().unwrap();
+        let journals = root.path();
+        let db = journals.join("synthetic.sqlite3");
+        initialize(&db).unwrap();
+        let file = journals.join("Journal.01.log");
+        let line = |id| format!("{{\"event\":\"Scan\",\"SystemAddress\":17,\"BodyID\":{id},\"Radius\":25}}\n");
+        fs::write(&file, line(1)).unwrap();
+        assert_eq!(synthetic_import(&db, journals).processed_events, 1);
+        // Match length while changing already consumed bytes.
+        fs::write(&file, line(2)).unwrap();
+        assert_eq!(synthetic_import(&db, journals).restarted_journal_files, 1);
+        fs::write(&file, line(3) + &line(4)).unwrap();
+        assert_eq!(synthetic_import(&db, journals).restarted_journal_files, 1);
+        fs::write(&file, line(5)).unwrap();
+        assert_eq!(synthetic_import(&db, journals).restarted_journal_files, 1);
+        use std::io::Write;
+        fs::OpenOptions::new().append(true).open(&file).unwrap().write_all(line(6).as_bytes()).unwrap();
+        let appended = synthetic_import(&db, journals);
+        assert_eq!(appended.processed_events, 1);
+        assert_eq!(appended.restarted_journal_files, 0);
+        assert_eq!(synthetic_import(&db, journals).processed_events, 0);
+        assert_eq!(get_system(&db, "17").unwrap().bodies.len(), 6);
+    }
+
+    #[test]
+    fn oversized_and_malformed_lines_resume_without_blocking_other_files() {
+        let root = tempfile::tempdir().unwrap();
+        let journals = root.path();
+        let db = journals.join("synthetic.sqlite3");
+        initialize(&db).unwrap();
+        let oversized = journals.join("Journal.01.log");
+        let mut bytes = vec![b'x'; 1024 * 1024 + 5];
+        bytes.extend_from_slice(b"\nmalformed\n");
+        bytes.resize(2 * 1024 * 1024 + 20, b'x'); // oversized unfinished record
+        fs::write(&oversized, bytes).unwrap();
+        fs::create_dir(journals.join("Journal.unavailable.log")).unwrap();
+        fs::write(journals.join("Journal.02.log"), b"{\"event\":\"Location\",\"SystemAddress\":17}\n").unwrap();
+        let initial = synthetic_import(&db, journals);
+        assert_eq!(initial.skipped_journal_records, 3);
+        assert_eq!(initial.deferred_journal_files, 1);
+        assert_eq!(initial.processed_events, 1);
+        assert_eq!(synthetic_import(&db, journals).skipped_journal_records, 0);
+        use std::io::Write;
+        fs::OpenOptions::new()
+            .append(true)
+            .open(&oversized)
+            .unwrap()
+            .write_all(b"endpoint\n{\"event\":\"Scan\",\"SystemAddress\":17,\"BodyID\":42,\"Radius\":6}\n")
+            .unwrap();
+        let completed = synthetic_import(&db, journals);
+        assert_eq!(completed.processed_events, 1);
+        assert_eq!(completed.skipped_journal_records, 0);
+        assert_eq!(get_system(&db, "17").unwrap().bodies[0].id, 42);
+    }
+
+    #[test]
+    fn archival_replay_retries_unavailable_file_without_blocking_live_import() {
+        let root = tempfile::tempdir().unwrap();
+        let db = root.path().join("catalog.sqlite3");
+        let archived = root.path().join("Journal.archived.log");
+        let backup = root.path().join("archived-copy");
+        initialize(&db).unwrap();
+        fs::write(&archived,
+            b"{\"event\":\"Location\",\"SystemAddress\":22,\"timestamp\":\"2026-01-01T00:00:00Z\",\"StarPos\":[1,2,3]}\n").unwrap();
+        synthetic_import(&db, root.path());
+        let connection = open(&db).unwrap();
+        connection
+            .execute_batch(
+                "DELETE FROM settings WHERE key IN ('system_history_version','galactic_coordinate_version');
+             DELETE FROM system_history; DELETE FROM system_coordinates;",
+            )
+            .unwrap();
+        fs::rename(&archived, &backup).unwrap();
+        fs::create_dir(&archived).unwrap();
+        fs::write(root.path().join("Journal.next.log"), b"{\"event\":\"Location\",\"SystemAddress\":23}\n").unwrap();
+        let report = synthetic_import(&db, root.path());
+        assert_eq!(report.processed_events, 1);
+        assert_eq!(report.deferred_journal_files, 1);
+        assert!(get_setting(&db, "system_history_version").unwrap().is_none());
+        assert!(get_system(&db, "22").unwrap().galactic_position.is_none());
+        fs::remove_dir(&archived).unwrap();
+        fs::rename(backup, archived).unwrap();
+        synthetic_import(&db, root.path());
+        let snapshot = get_system(&db, "22").unwrap();
+        assert!(snapshot.galactic_position.is_some());
+        assert!(snapshot.last_visited_at.is_some());
+    }
+
+    #[test]
+    fn legacy_cursor_gets_identity_without_reapplying_old_measurements() {
+        let root = tempfile::tempdir().unwrap();
+        let journals = root.path();
+        let db = journals.join("synthetic.sqlite3");
+        initialize(&db).unwrap();
+        let file = journals.join("Journal.01.log");
+        let start = b"{\"event\":\"Location\",\"SystemAddress\":42,\"StarSystem\":\"Local\"}\n";
+        fs::write(&file, start).unwrap();
+        synthetic_import(&db, journals);
+        let mut connection = open(&db).unwrap();
+        connection.execute("DROP TABLE journal_checkpoints", []).unwrap();
+        initialize_existing(&db).unwrap();
+        use std::io::Write;
+        fs::OpenOptions::new()
+            .append(true)
+            .open(file)
+            .unwrap()
+            .write_all(b"{\"event\":\"Scan\",\"BodyID\":8,\"Radius\":100}\n")
+            .unwrap();
+        let result = synthetic_import(&db, journals);
+        assert_eq!(result.processed_events, 1);
+        assert_eq!(get_system(&db, "42").unwrap().bodies[0].scan["Radius"], 100);
+        // Ordinary DB failures roll back both successful file writes and cursors.
+        let tx = connection.transaction().unwrap();
+        tx.execute_batch("CREATE TRIGGER fake_failure BEFORE INSERT ON cursors BEGIN SELECT RAISE(ABORT, 'synthetic rollback'); END;").unwrap();
+        tx.commit().unwrap();
+        fs::write(journals.join("Journal.02.log"), b"{\"event\":\"Location\",\"SystemAddress\":31}\n").unwrap();
+        assert!(import_journals_with_progress(&db, journals, &mut |_| {}).is_err());
+        assert!(get_system(&db, "31").is_err());
+        connection.execute("DROP TRIGGER fake_failure", []).unwrap();
+        assert_eq!(synthetic_import(&db, journals).processed_events, 1);
+        assert_eq!(get_system(&db, "31").unwrap().address, "31");
+    }
     #[test]
     fn a_first_install_reports_real_progress_then_idle_poll_is_silent() {
         let id = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
@@ -1855,7 +2774,7 @@ mod tests {
                 3,
                 "Live 3",
                 "Planet",
-                serde_json::json!({"PlanetClass": "Water world",
+                serde_json::json!({"timestamp": "2026-11-19T02:00:00Z", "PlanetClass": "Water world",
                 "TerraformState": "Terraformable"}),
             )],
         );
@@ -1873,7 +2792,7 @@ mod tests {
                 3,
                 "Live 3",
                 "Planet",
-                serde_json::json!({"PlanetClass": "Earthlike body",
+                serde_json::json!({"timestamp": "2026-11-19T04:00:00Z", "PlanetClass": "Earthlike body",
                 "TerraformState": "Terraformed"}),
             )],
         );

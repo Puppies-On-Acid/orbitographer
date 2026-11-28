@@ -4,7 +4,7 @@
  */
 import { displayOffset, type DistanceMode } from './displayScale.ts';
 import { positionsAt, systemAnchorId } from './hierarchy.ts';
-import { offsetAtE, offsetAtTime, solveKepler, wrapRadians } from './kepler.ts';
+import { finitePosition, offsetAtE, offsetAtTime, safeOrbitalMagnitude, solveKepler, wrapRadians } from './kepler.ts';
 import { isAsteroidBeltCluster } from './orbitingBands.ts';
 import { isUnresolved, orbitResolution } from './orbitResolution.ts';
 import { fnv1a32, mulberry32 } from './seededRandom.ts';
@@ -28,11 +28,11 @@ type Evidence = { status: 'recorded'; value: number } | { status: 'missing' | 'i
 
 export function orbitalEvidence(scan: RawScan): Record<Field, Evidence> {
   return Object.fromEntries(Object.keys(FIELDS).map(key => {
-    const raw = key === 'MeanAnomalyTimestamp' ? scan.MeanAnomalyTimestamp ?? scan.timestamp : scan[key];
+    const raw = key === 'MeanAnomalyTimestamp' && !Object.hasOwn(scan, key) ? scan.timestamp : scan[key];
     const value = key === 'MeanAnomalyTimestamp'
       ? typeof raw === 'string' ? Date.parse(raw) : NaN : numberField(scan, key);
     const valid = value !== null && Number.isFinite(value) &&
-      (key !== 'SemiMajorAxis' && key !== 'OrbitalPeriod' || value > 0) &&
+      (key !== 'SemiMajorAxis' && key !== 'OrbitalPeriod' || safeOrbitalMagnitude(value)) &&
       (key !== 'Eccentricity' || value >= 0 && value < 1);
     return [key, valid ? { status: 'recorded', value } : { status: raw == null ? 'missing' : 'invalid' }];
   })) as Record<Field, Evidence>;
@@ -238,7 +238,7 @@ export function displayPositionsAt(
   context: SystemDisplayScaleContext, layout?: SchematicLayout
 ): Map<number, Vector3 | null> {
   const positions = positionsAt(tree, utcMs, mode, metresPerUnit, context);
-  if (!layout) return positions;
+  if (!layout || !Number.isFinite(utcMs)) return positions;
   function place(id: number): Vector3 | null {
     const position = positions.get(id);
     if (position) return position;
@@ -249,12 +249,14 @@ export function displayPositionsAt(
     let delta = entry.offset;
     if (geometry) {
       const offset = illustrativeOffset({ geometry, periodSec, meanAnomalyDeg, epochMs }, utcMs);
+      if (!finitePosition(offset)) return null;
       delta = mode === 'logarithmic' ? mapParentOffset(entry.parentId, offset, context)
         : displayOffset(offset, mode, metresPerUnit);
     }
     const result = parent ? { x: parent.x + delta.x, y: parent.y + delta.y, z: parent.z + delta.z } : delta;
-    positions.set(id, result);
-    return result;
+    const finite = finitePosition(result) ? result : null;
+    positions.set(id, finite);
+    return finite;
   }
   for (const id of layout.entries.keys()) place(id);
   return positions;

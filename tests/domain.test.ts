@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { solveKepler, compressDistance, compressOffset, offsetAtE, offsetAtTime, readOrbit } from '../src/domain/kepler.ts';
-import { buildHierarchy, positionsAt } from '../src/domain/hierarchy.ts';
+import { buildHierarchy, positionsAt, systemAnchorId } from '../src/domain/hierarchy.ts';
+import { LightingGeometry } from '../src/domain/illuminationGeometry.ts';
+import { orbitResolutionText, orbitResolution } from '../src/domain/orbitResolution.ts';
 import { fitPeriodToThirtySeconds, advanceClock } from '../src/domain/clock.ts';
 import { ELITE_YEAR_OFFSET, eliteTimeInput, formatEliteUtc, parseEliteTimeInput } from '../src/domain/eliteTime.ts';
 import { spinAt } from '../src/domain/spin.ts';
@@ -545,4 +547,92 @@ test('foreground opaque sphere occludes background body and floating label', asy
   assert.equal(sphereOccludesBody(eye, target, { x: 0, y: 0, z: 5 }, 2), false);
   assert.equal(sphereOccludesBody(eye, target, { x: 0, y: 0, z: -10 }, 0), false);
   assert.equal(sphereOccludesBody(eye, target, { x: 0, y: 0, z: -10 }, Number.NaN), false);
+});
+
+
+const robustnessEpoch = Date.UTC(2026, 0, 1);
+const robustnessScan = {
+  SemiMajorAxis: 1e9, Eccentricity: 0, AscendingNode: 0, Periapsis: 0,
+  OrbitalInclination: 0, MeanAnomaly: 0, OrbitalPeriod: 600, timestamp: '2026-01-01T00:00:00Z'
+};
+function robustnessBody(id: number, Parents: unknown[], extra = {}): BodyRecord {
+  return { id, name: 'Synthetic ' + id, kind: id === 0 ? 'Star' : 'Planet',
+    scan: { ...robustnessScan, Parents, ...extra } };
+}
+function robustnessTree(bodies: BodyRecord[]) {
+  return buildHierarchy({ name: 'Synthetic robustness', address: '9007199254740993', bodies });
+}
+function permutations<T>(items: T[]): T[][] {
+  if (!items.length) return [[]];
+  return items.flatMap((item, index) => permutations(items.filter((_, i) => i !== index))
+    .map(rest => [item, ...rest]));
+}
+
+test('recorded direct parent wins over indirect ancestry for all body orders', () => {
+  const bodies = [
+    robustnessBody(0, []), robustnessBody(1, [{ Star: 0 }]), robustnessBody(2, [{ Star: 0 }]),
+    robustnessBody(3, [{ Planet: 1 }, { Star: 0 }], { SemiMajorAxis: 1e6 }),
+    robustnessBody(4, [{ Planet: 3 }, { Planet: 2 }, { Star: 0 }])
+  ];
+  for (const ordered of permutations(bodies)) {
+    const tree = robustnessTree(ordered);
+    assert.equal(tree.nodes.get(3)?.parentId, 1);
+    assert.deepEqual(positionsAt(tree, robustnessEpoch, 'linear', 1).get(3), { x: 1_001_000_000, y: 0, z: 0 });
+  }
+});
+
+test('equally authoritative conflicts are unresolved and never anchor physics', () => {
+  const root = robustnessBody(0, []);
+  const inferred = [
+    robustnessBody(1, [{ Null: 9 }, { Star: 0 }]), robustnessBody(2, [{ Null: 9 }, { Planet: 8 }])
+  ];
+  const direct = [robustnessBody(9, [{ Star: 0 }]), robustnessBody(9, [{ Planet: 8 }])];
+  for (const records of [inferred, direct]) {
+    for (const ordered of permutations([root, ...records])) {
+      const tree = robustnessTree(ordered);
+      assert.equal(tree.nodes.get(9)?.parentConflict, true);
+      assert.equal(positionsAt(tree, robustnessEpoch, 'linear', 1).get(9), null);
+      assert.match(orbitResolutionText(orbitResolution(tree, 9)) ?? '', /conflicting recorded parents/);
+      assert.equal(new LightingGeometry(tree, robustnessEpoch, { estimates: true }).displacement(9, 0).vector, null);
+    }
+  }
+  const self = robustnessTree([robustnessBody(0, [{ Star: 0 }])]);
+  assert.equal(systemAnchorId(self), null);
+  const cycle = robustnessTree([root, robustnessBody(1, [{ Planet: 2 }]), robustnessBody(2, [{ Planet: 1 }])]);
+  assert.equal(positionsAt(cycle, robustnessEpoch, 'linear', 1).get(1), null);
+});
+
+test('reject unsafe finite orbit inputs without rewriting journal evidence', () => {
+  const huge = robustnessBody(1, [{ Star: 0 }], { SemiMajorAxis: 1.7e308, Eccentricity: 0.9, MeanAnomaly: 180 });
+  const invalidPeriod = robustnessBody(2, [{ Star: 0 }], { OrbitalPeriod: Number.MIN_VALUE });
+  const invalidPhase = robustnessBody(3, [{ Star: 0 }], { timestamp: 'not a date' });
+  const tree = robustnessTree([robustnessBody(0, []), huge, invalidPeriod, invalidPhase]);
+  for (const mode of ['logarithmic', 'linear'] as const)
+    for (const id of [1, 2, 3]) assert.equal(positionsAt(tree, robustnessEpoch, mode).get(id), null);
+  assert.equal(tree.nodes.get(1)?.scan.SemiMajorAxis, 1.7e308);
+  const overflowRates = readOrbit({ ...robustnessScan, SemiMajorAxis: 1e100,
+    OrbitalPeriod: 1e-100, Eccentricity: 1 - Number.EPSILON });
+  assert.equal(overflowRates.quality, 'geometryOnly');
+  assert.match(overflowRates.reason ?? '', /numerical limits/);
+  assert.equal(new LightingGeometry(tree, NaN).displacement(0, 1).vector, null);
+  const extreme = robustnessTree([robustnessBody(0, []), robustnessBody(1, [{ Star: 0 }], { SemiMajorAxis: 1e100 })]);
+  assert.equal(positionsAt(extreme, robustnessEpoch, 'linear', Number.MIN_VALUE).get(1), null);
+});
+
+test('near-parabolic solve controls anomaly and distance at periapsis and apoapsis', () => {
+  const e = 1 - 1e-10;
+  assert.equal(solveKepler(0, e), 0);
+  const expected = 1e-6;
+  const m = (1 - e) * expected + e * expected ** 3 / 6;
+  assert.ok(Math.abs(solveKepler(m, e) - expected) < 1e-18);
+  const orbit = readOrbit({ ...robustnessScan, Eccentricity: e }).elements!;
+  assert.equal(offsetAtE(orbit, 0).x, 1e9 * (1 - e));
+  assert.ok(Math.abs(offsetAtE(orbit, Math.PI).x + 1e9 * (1 + e)) < 1e-6);
+});
+
+
+test('an explicitly unknown phase epoch never borrows a later sparse Scan timestamp', () => {
+  const scan = { ...robustnessScan, MeanAnomalyTimestamp: null };
+  assert.equal(readOrbit(scan).quality, 'geometryOnly');
+  assert.equal(readOrbit(robustnessScan).quality, 'full', 'legacy data without a separate field stays compatible');
 });

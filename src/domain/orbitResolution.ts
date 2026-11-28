@@ -32,22 +32,27 @@ export type OrbitResolution =
       /** The blocking body was never scanned (inferred from a Parents array): no orbit is recorded at all. */
       unscanned: boolean;
       cause: 'ancestor-orbit' | 'unanchored-root' }
-  | { kind: 'unanchored' };
+  | { kind: 'unanchored' }
+  | { kind: 'parent-conflict' | 'numerical-limit'; bodyName: string };
 
 export function orbitResolution(tree: BodyTree, id: number, anchorId: number | null = systemAnchorId(tree)): OrbitResolution | null {
   const node = tree.nodes.get(id);
   if (!node) return null;
+  if (node.parentConflict) return { kind: 'parent-conflict', bodyName: node.name };
   if (node.parentId === null) return node.id === anchorId ? { kind: 'anchor' } : { kind: 'unanchored' };
+  if (node.orbit.numericalLimit) return { kind: 'numerical-limit', bodyName: node.name };
   if (!node.orbit.elements) return { kind: 'own', quality: node.orbit.quality };
   const seen = new Set<number>([node.id]);
   for (let parentId: number | null = node.parentId; parentId !== null;) {
     const parent = tree.nodes.get(parentId);
     if (!parent || seen.has(parentId)) return { kind: 'unanchored' };
     seen.add(parentId);
+    if (parent.parentConflict) return { kind: 'parent-conflict', bodyName: parent.name };
     if (parent.parentId === null) {
       return parent.id === anchorId ? { kind: 'resolved' }
         : { kind: 'inherited', ancestorId: parent.id, ancestorName: parent.name, ancestorKind: parent.kind, ancestorQuality: parent.orbit.quality, direct: parent.id === node.parentId, unscanned: parent.inferred, cause: 'unanchored-root' };
     }
+    if (parent.orbit.numericalLimit) return { kind: 'numerical-limit', bodyName: parent.name };
     if (!parent.orbit.elements) {
       return { kind: 'inherited', ancestorId: parent.id, ancestorName: parent.name, ancestorKind: parent.kind, ancestorQuality: parent.orbit.quality, direct: parent.id === node.parentId, unscanned: parent.inferred, cause: 'ancestor-orbit' };
     }
@@ -83,6 +88,8 @@ export function orbitResolutionText(resolution: OrbitResolution | null, label: (
         : 'Position unknown: its orbit is recorded, but its ' + (resolution.direct ? 'parent ' : 'ancestor ') + (resolution.ancestorKind === 'Barycentre' ? 'barycentre ' : '') +
           label(resolution.ancestorName) + (resolution.unscanned && resolution.ancestorKind !== 'Barycentre'
             ? ' was never scanned, so no orbit is recorded for it.' : ' has ' + QUALITY_TEXT[resolution.ancestorQuality] + '.');
+    case 'numerical-limit': return 'Position unknown: recorded orbital rates for ' + label(resolution.bodyName) + ' exceed finite numerical limits.';
+    case 'parent-conflict': return 'Position unknown: conflicting recorded parents for ' + label(resolution.bodyName) + '.';
     case 'unanchored': return 'Position unknown: this body is not tied to the system reference.';
   }
 }

@@ -1,4 +1,4 @@
-import { offsetAtTime } from './kepler.ts';
+import { finitePosition, offsetAtTime } from './kepler.ts';
 import { positionsAt } from './hierarchy.ts';
 import { illustrativeOffset, illustrativeOrbitFor, orbitalEvidence } from './schematicOrbits.ts';
 import type { IllustrativeOrbit } from './schematicOrbits.ts';
@@ -75,6 +75,8 @@ export function orbitLink(tree: BodyTree, id: number): OrbitLink | null {
     const base = { id, parentId: node.parentId };
     if (node.orbit.elements) {
       link = { ...base, basis: 'recorded', elements: node.orbit.elements, illustrative: null, reason: null };
+    } else if (node.orbit.numericalLimit) {
+      link = { ...base, basis: 'unknown', elements: null, illustrative: null, reason: node.orbit.reason ?? 'invalid recorded orbital rates' };
     } else {
       const illustrative = node.inferred ? null : illustrativeOrbitFor(tree, id);
       if (illustrative) {
@@ -100,6 +102,7 @@ function ancestry(tree: BodyTree, id: number): number[] | null {
   const seen = new Set<number>();
   for (let next: number | null = id; next !== null; next = tree.nodes.get(next)?.parentId ?? null) {
     if (seen.has(next)) return null;
+    if (tree.nodes.get(next)?.parentConflict) return null;
     seen.add(next);
     chain.push(next);
   }
@@ -187,9 +190,12 @@ export class LightingGeometry {
     const none = { vector: null, estimatedLinkIds: [] as number[] };
     const a = this.physical.get(fromId) ?? null, b = this.physical.get(toId) ?? null;
     // Both absolute: exactly the arithmetic of the original solver.
-    if (a && b) return { basis: 'recorded', vector: { x: b.x - a.x, y: b.y - a.y, z: b.z - a.z }, estimatedLinkIds: [], block: null, reason: null };
+    if (a && b) {
+      const vector = { x: b.x - a.x, y: b.y - a.y, z: b.z - a.z };
+      if (finitePosition(vector)) return { basis: 'recorded', vector, estimatedLinkIds: [], block: null, reason: null };
+    }
     const up = ancestry(this.tree, fromId), down = ancestry(this.tree, toId);
-    if (!up || !down) return { ...none, basis: 'unresolved', block: 'cycle', reason: 'the recorded Parents chain loops' };
+    if (!up || !down) return { ...none, basis: 'unresolved', block: 'cycle', reason: 'the recorded Parents chain loops or has conflicting links' };
     const at = new Map(up.map((id, index) => [id, index] as const));
     let fromTop = -1, toTop = -1;
     for (let j = 0; j < down.length; j++) {
@@ -215,10 +221,15 @@ export class LightingGeometry {
     if (estimated.length && !this.estimates) {
       return { ...none, basis: 'unresolved', block: 'estimates-off', reason: estimated[0].reason };
     }
+    if (!Number.isFinite(this.utcMs))
+      return { ...none, basis: 'unresolved', block: 'unknown-link', reason: 'invalid simulation time' };
     const from = sum(up, fromTop), to = sum(down, toTop);
+    const vector = { x: to.x - from.x, y: to.y - from.y, z: to.z - from.z };
+    if (!finitePosition(vector))
+      return { ...none, basis: 'unresolved', block: 'unknown-link', reason: 'invalid orbital displacement' };
     return {
       basis: estimated.length ? 'estimated' : 'recorded',
-      vector: { x: to.x - from.x, y: to.y - from.y, z: to.z - from.z },
+      vector,
       estimatedLinkIds: estimated.map(link => link.id).sort((x, y) => x - y),
       block: null, reason: estimated.length ? estimated.map(link => link.reason).join('; ') : null
     };

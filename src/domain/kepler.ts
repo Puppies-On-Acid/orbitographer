@@ -4,6 +4,33 @@ import { numberField } from './types.ts';
 const TAU = 2 * Math.PI;
 const TO_RAD = Math.PI / 180;
 
+// Leave headroom for cubed orbital lengths and squared velocities in encounter
+// bounds. This numerical envelope is far outside any galactic orbit or period.
+export function safeOrbitalMagnitude(value: number): boolean {
+  return value >= 1e-100 && value <= 1e100;
+}
+
+export function finitePosition(v: Vector3): boolean {
+  return Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z);
+}
+
+function nearParabolicAnomaly(m: number, e: number): number {
+  if (m === 0) return 0;
+  let lo = 0, hi = Math.min(1, m / (1 - e));
+  for (let i = 0; i < 100; i++) {
+    const x = (lo + hi) * 0.5;
+    const x2 = x * x;
+    // x - sin(x) loses nearly every bit near zero anomaly.
+    const tail = x < 0.05
+      ? x * x2 * (1 / 6 - x2 * (1 / 120 - x2 * (1 / 5040 - x2 / 362880)))
+      : x - Math.sin(x);
+    if ((1 - e) * x + e * tail > m) hi = x;
+    else lo = x;
+    if (hi - lo <= 2 * Number.EPSILON * hi) break;
+  }
+  return (lo + hi) * 0.5;
+}
+
 export function wrapRadians(value: number): number {
   return ((value % TAU) + TAU) % TAU;
 }
@@ -13,6 +40,14 @@ export function solveKepler(meanAnomaly: number, eccentricity: number): number {
   if (!Number.isFinite(meanAnomaly) || !Number.isFinite(eccentricity) ||
       eccentricity < 0 || eccentricity >= 1) {
     throw new RangeError('Invalid elliptical elements');
+  }
+  if (eccentricity > 0.9999) {
+    const remainder = meanAnomaly % TAU;
+    const principal = remainder > Math.PI ? remainder - TAU : remainder < -Math.PI ? remainder + TAU : remainder;
+    if (Math.abs(principal) < 0.01) {
+      const anomaly = nearParabolicAnomaly(Math.abs(principal), eccentricity);
+      return principal < 0 ? TAU - anomaly : anomaly;
+    }
   }
   const m = wrapRadians(meanAnomaly);
   let lo = 0;
@@ -38,7 +73,7 @@ export function readOrbit(scan: RawScan): OrbitalState {
   const inclinationDeg = numberField(scan, 'OrbitalInclination');
   const periapsisDeg = numberField(scan, 'Periapsis');
   const ascendingNodeDeg = numberField(scan, 'AscendingNode');
-  if (semiMajorAxis === null || semiMajorAxis <= 0 || eccentricity === null ||
+  if (semiMajorAxis === null || !safeOrbitalMagnitude(semiMajorAxis) || eccentricity === null ||
       eccentricity < 0 || eccentricity >= 1 || inclinationDeg === null ||
       periapsisDeg === null || ascendingNodeDeg === null) {
     return { quality: 'unknown', geometry: null, elements: null, reason: 'Missing or invalid orbital geometry' };
@@ -51,11 +86,17 @@ export function readOrbit(scan: RawScan): OrbitalState {
   // A later sparse Scan may update the cached event timestamp without
   // supplying a new MeanAnomaly. Pair the phase with its own observation
   // timestamp when the importer has recorded one.
-  const anomalyStamp = scan.MeanAnomalyTimestamp ?? scan.timestamp;
+  const anomalyStamp = Object.hasOwn(scan, 'MeanAnomalyTimestamp') ? scan.MeanAnomalyTimestamp : scan.timestamp;
   const timestamp = typeof anomalyStamp === 'string' ? Date.parse(anomalyStamp) : Number.NaN;
-  if (periodSec === null || periodSec <= 0 || meanAnomalyDeg === null ||
+  if (periodSec === null || !safeOrbitalMagnitude(periodSec) || meanAnomalyDeg === null ||
       !Number.isFinite(timestamp)) {
     return { quality: 'geometryOnly', geometry, elements: null, reason: 'Orbital path known; instantaneous phase unavailable' };
+  }
+  const meanMotion = TAU / periodSec;
+  const maximumAcceleration = meanMotion * meanMotion * semiMajorAxis / (1 - eccentricity) ** 2;
+  // Keep headroom for adding many legs and integrating encounter bounds in time.
+  if (!(maximumAcceleration <= 1e280)) {
+    return { quality: 'geometryOnly', geometry, elements: null, numericalLimit: true, reason: 'Orbital rates exceed finite numerical limits' };
   }
   return {
     quality: 'full', geometry,
@@ -81,7 +122,10 @@ function rotate(radius: number, angle: number, geometry: OrbitalGeometry): Vecto
 
 export function offsetAtE(geometry: OrbitalGeometry, eccentricAnomaly: number): Vector3 {
   const e = geometry.eccentricity;
-  const radius = geometry.semiMajorAxis * (1 - e * Math.cos(eccentricAnomaly));
+  const radialFactor = e > 0.9999
+    ? (1 - e) + 2 * e * Math.sin(eccentricAnomaly / 2) ** 2
+    : 1 - e * Math.cos(eccentricAnomaly);
+  const radius = geometry.semiMajorAxis * radialFactor;
   const trueAnomaly = 2 * Math.atan2(
     Math.sqrt(1 + e) * Math.sin(eccentricAnomaly / 2),
     Math.sqrt(1 - e) * Math.cos(eccentricAnomaly / 2)
@@ -96,9 +140,8 @@ export function offsetAtE(geometry: OrbitalGeometry, eccentricAnomaly: number): 
  */
 export function offsetAtTime(elements: OrbitalElements, utcMs: number): Vector3 {
   const dtSec = (utcMs - elements.epochMs) / 1000;
-  const meanAnomaly = wrapRadians(
-    elements.meanAnomalyDeg * TO_RAD + (TAU * (dtSec % elements.periodSec)) / elements.periodSec
-  );
+  const phase = elements.meanAnomalyDeg * TO_RAD + (TAU * (dtSec % elements.periodSec)) / elements.periodSec;
+  const meanAnomaly = elements.eccentricity > 0.9999 ? phase : wrapRadians(phase);
   return offsetAtE(elements, solveKepler(meanAnomaly, elements.eccentricity));
 }
 
