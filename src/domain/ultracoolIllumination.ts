@@ -1,4 +1,4 @@
-import { STEFAN_BOLTZMANN, blackbodyVisibleResponse } from './stellarRadiometry.ts';
+import { STEFAN_BOLTZMANN, blackbodyVisibleResponse, displayVisibleY } from './stellarRadiometry.ts';
 import type { TargetIllumination } from './stellarRadiometry.ts';
 
 /**
@@ -131,7 +131,15 @@ export interface UltracoolBalance {
 }
 
 export function ultracoolBalance(illumination: TargetIllumination, reflectance: UltracoolReflectance, temperatureK: number | null): UltracoolBalance {
-  const incident = illumination.totalVisibleXyzWm2[1];
+  return reflectionBalance(illumination.totalVisibleXyzWm2[1], reflectance, temperatureK);
+}
+
+/** Display reflection can include labelled Exploration estimates. */
+export function ultracoolDisplayBalance(illumination: TargetIllumination, reflectance: UltracoolReflectance, temperatureK: number | null): UltracoolBalance {
+  return reflectionBalance(displayVisibleY(illumination), reflectance, temperatureK);
+}
+
+function reflectionBalance(incident: number, reflectance: UltracoolReflectance, temperatureK: number | null): UltracoolBalance {
   const incidentVisibleY = Number.isFinite(incident) && incident > 0 ? incident : 0;
   const reflectedVisibleY = reflectance.albedoY * incidentVisibleY;
   const intrinsicVisibleY = intrinsicVisibleExitance(temperatureK);

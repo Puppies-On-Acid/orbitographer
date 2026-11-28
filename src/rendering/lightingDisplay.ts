@@ -1,8 +1,8 @@
-import { positionsAt } from '../domain/hierarchy.ts';
+import { lightingGeometryAt, lightingSpanSec } from '../domain/illuminationGeometry.ts';
 import {
-  SOLAR_REFERENCE, STEFAN_BOLTZMANN, blackbodyVisibleResponse, computeSystemIllumination, illuminatedBodyIds
+  SOLAR_REFERENCE, STEFAN_BOLTZMANN, blackbodyVisibleResponse, computeSystemIllumination, displayVisibleY, illuminatedBodyIds
 } from '../domain/stellarRadiometry.ts';
-import type { IlluminationStatus, TargetIllumination } from '../domain/stellarRadiometry.ts';
+import type { IlluminationBasis, IlluminationStatus, TargetIllumination } from '../domain/stellarRadiometry.ts';
 import type { BodyTree, Vector3 } from '../domain/types.ts';
 import { eclipseGeometry, rotateEclipseGeometry } from '../domain/eclipses.ts';
 import type { EclipseBody, EclipseGeometry } from '../domain/eclipses.ts';
@@ -133,23 +133,27 @@ export interface SystemExposure {
 /** Fixed, arbitrary sampling origin (same as the spin meridian reference). */
 const EXPOSURE_ORIGIN_MS = Date.UTC(2014, 11, 16);
 const exposureCache = new WeakMap<BodyTree, SystemExposure>();
+const estimatedExposureCache = new WeakMap<BodyTree, SystemExposure>();
 
-export function systemLightingExposure(tree: BodyTree): SystemExposure {
-  const cached = exposureCache.get(tree);
-  if (cached) return cached;
-  let span = 0;
-  for (const node of tree.nodes.values()) {
-    const period = node.orbit.elements?.periodSec;
-    if (period !== undefined && Number.isFinite(period) && period > span) span = period;
-  }
+/** Time-independent log-mean/brightest per-body medians over fixed samples. */
+function exposureFrom(tree: BodyTree, estimates: boolean): SystemExposure {
+  const span = estimates ? lightingSpanSec(tree, true) : (() => {
+    let longest = 0;
+    for (const node of tree.nodes.values()) {
+      const period = node.orbit.elements?.periodSec;
+      if (period !== undefined && Number.isFinite(period) && period > longest) longest = period;
+    }
+    return longest;
+  })();
   const count = span > 0 ? LIGHTING_DISPLAY.exposureSamples : 1;
   const ids = illuminatedBodyIds(tree);
   const perBody = new Map<number, number[]>();
   for (let k = 0; k < count; k++) {
     const utc = EXPOSURE_ORIGIN_MS + span * 1000 * (k + 0.5) / count;
-    const physical = positionsAt(tree, utc, 'linear', 1);
+    const geometry = lightingGeometryAt(tree, utc, { estimates });
     for (const id of ids) {
-      const y = computeSystemIllumination(tree, utc, id, physical).totalVisibleXyzWm2[1];
+      const illumination = computeSystemIllumination(tree, utc, id, geometry);
+      const y = estimates ? displayVisibleY(illumination) : illumination.totalVisibleXyzWm2[1];
       if (y > 0 && Number.isFinite(y)) {
         const list = perBody.get(id) ?? [];
         list.push(y);
@@ -165,13 +169,32 @@ export function systemLightingExposure(tree: BodyTree): SystemExposure {
     logSum += Math.log(median);
     brightest = Math.max(brightest, median);
   }
-  const result: SystemExposure = {
+  return {
     referenceVisibleWm2: perBody.size ? Math.exp(logSum / perBody.size) : null,
     adaptationVisibleWm2: perBody.size ? brightest : null,
     sampledBodies: perBody.size, samples: count
   };
-  exposureCache.set(tree, result);
-  return result;
+}
+
+/**
+ * Display exposure of a system. `estimates` (Issue #88, Exploration only)
+ * lets bodies lit ONLY by labelled estimates take part, but never alters a
+ * system that already has recorded lighting: the recorded-geometry exposure
+ * is computed first and used whenever any body has it, so estimates cannot
+ * shift the reference, observer adaptation or brightness of recorded worlds
+ * between Exploration and Physical. A system with no recorded lighting falls
+ * back to an exposure from the estimates themselves (otherwise key = 0).
+ */
+export function systemLightingExposure(tree: BodyTree, estimates = false): SystemExposure {
+  const cached = exposureCache.get(tree);
+  const recorded = cached ?? exposureFrom(tree, false);
+  if (!cached) exposureCache.set(tree, recorded);
+  if (!estimates || recorded.referenceVisibleWm2 !== null) return recorded;
+  const estimatedCached = estimatedExposureCache.get(tree);
+  if (estimatedCached) return estimatedCached;
+  const estimated = exposureFrom(tree, true);
+  estimatedExposureCache.set(tree, estimated);
+  return estimated;
 }
 
 /** Display key D (Three.js irradiance) for a target's total visible Y.
@@ -196,6 +219,12 @@ export interface DisplayLightSet {
   /** Optional display assistance; not a star, physical flux or atmosphere source. */
   visibility?: { strength: number; weights: readonly number[] };
   status: IlluminationStatus;
+  /** Issue #88: what the lights are made of. `estimated` and `mixed` sets
+   * carry labelled illustrative geometry (Exploration only); the physical
+   * `status` above ignores it. */
+  basis?: IlluminationBasis;
+  /** Sources lit from illustrative geometry (ascending BodyID). */
+  estimatedSourceIds?: number[];
   lights: DisplayLight[];
   /** Neutral display-only ambient irradiance. */
   floor: number;
@@ -230,16 +259,17 @@ export function displayLightSet(
    * the single display key, so every source keeps its physical ratio. */
   extraVisibleY = 0
 ): DisplayLightSet {
-  const live = illumination.contributions.filter(c => c.status === 'contributing' && c.directionToSource
+  const live = illumination.contributions.filter(c => (c.status === 'contributing' || c.status === 'estimated') && c.directionToSource
     && c.visibleXyzWm2[1] > 0);
-  const totalY = illumination.totalVisibleXyzWm2[1] + Math.max(0, extraVisibleY);
+  const totalY = displayVisibleY(illumination) + Math.max(0, extraVisibleY);
   const observerGain = observerAdaptation(exposure.adaptationVisibleWm2);
   const key = displayKey(totalY, exposure.referenceVisibleWm2, observerGain);
   // In the linear range displayKey returns exactly Y * bound; use the bound
   // itself (no key/Y rounding) so every target in that range shares one gain.
   const bound = MAX_VISIBLE_DISPLAY_GAIN * observerGain;
   const gain = key > 0 ? (key >= totalY * bound ? bound : key / totalY) : 0;
-  const base = { status: illumination.status, floor: LIGHTING_DISPLAY.floorIrradiance, key, gain,
+  const estimatedSourceIds = live.filter(c => c.status === 'estimated').map(c => c.sourceId).sort((a, b) => a - b);
+  const base = { status: illumination.status, basis: illumination.basis, estimatedSourceIds, floor: LIGHTING_DISPLAY.floorIrradiance, key, gain,
     observerGain };
   if (!live.length || gain === 0) return { ...base, lights: [], merged: { sources: 0, visibleFraction: 0, directionalError: 0 } };
   const slots = Math.max(1, Math.floor(maxSources));

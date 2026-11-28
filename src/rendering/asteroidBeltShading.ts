@@ -1,4 +1,4 @@
-import { systemSources } from '../domain/stellarRadiometry.ts';
+import { displayVisibleY, systemSources } from '../domain/stellarRadiometry.ts';
 import type { IlluminationStatus, TargetIllumination } from '../domain/stellarRadiometry.ts';
 import type { BodyTree, Vector3 } from '../domain/types.ts';
 import { LIGHTING_DISPLAY, MAX_VISIBLE_DISPLAY_GAIN, displayKey, displayLightSet, observerAdaptation, whiteBalanced } from './lightingDisplay.ts';
@@ -111,7 +111,8 @@ export function beltLightInputs(tree: BodyTree, illumination: TargetIllumination
     host = { rgb: whiteBalanced([v.linearRgbPerWatt[0] * flux, v.linearRgbPerWatt[1] * flux, v.linearRgbPerWatt[2] * flux]),
       y: v.xyzPerWatt[1] * flux, referenceRadiusM };
   }
-  const othersY = Math.max(0, illumination.totalVisibleXyzWm2[1]);
+  // Display Y: includes labelled Exploration estimates when the caller built them (Issue #88).
+  const othersY = Math.max(0, displayVisibleY(illumination));
   // The host star itself is a resolved source; other stars keep their status.
   const status: IlluminationStatus = !host ? illumination.status
     : illumination.status === 'known' || illumination.contributions.length === 0 ? 'known' : 'partial';

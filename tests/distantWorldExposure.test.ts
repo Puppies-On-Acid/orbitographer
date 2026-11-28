@@ -260,10 +260,11 @@ test('exposure is scale-mode, camera and selection independent; shared by orrery
   assert.deepEqual(a, b);
   assert.equal(observerAdaptation.length, 1, 'a function of the adaptation level only');
   const orrery = readFileSync(new URL('../src/rendering/OrreryScene.tsx', import.meta.url), 'utf8');
-  assert.match(orrery, /const physical = positionsAt\(tree, clock, 'linear', 1\);/);
-  assert.match(orrery, /const lightingExposure = systemLightingExposure\(tree\);/);
+  // Issue #88: one metre-based geometry per frame; the exposure takes the same Exploration-only estimate flag.
+  assert.match(orrery, /const geometry = lightingGeometryAt\(tree, clock, \{ estimates \}\);\s*const physical = geometry\.physical;/);
+  assert.match(orrery, /const lightingExposure = systemLightingExposure\(tree, estimates\);/);
   const inspector = readFileSync(new URL('../src/rendering/BodyPreview3D.tsx', import.meta.url), 'utf8');
-  assert.match(inspector, /systemLightingExposure\(lightingTree\)/);
+  assert.match(inspector, /systemLightingExposure\(lightingTree, estimates\)/);
   // Stars, coronas and other self-emission keep the shared tone-mapping exposure.
   assert.equal(LIGHTING_DISPLAY.toneMappingExposure, 1.22);
   assert.doesNotMatch(orrery, /toneMappingExposure\s*=\s*[^;]*observer/i);

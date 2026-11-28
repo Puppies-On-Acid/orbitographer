@@ -1,12 +1,13 @@
 import { computeSystemIllumination } from '../domain/stellarRadiometry.ts';
 import { acesFilmic } from '../domain/photosphereShading.ts';
 import type { TargetIllumination } from '../domain/stellarRadiometry.ts';
-import { ultracoolBalance, ultracoolReflectance } from '../domain/ultracoolIllumination.ts';
+import { ultracoolBalance, ultracoolDisplayBalance, ultracoolReflectance } from '../domain/ultracoolIllumination.ts';
 import type { UltracoolBalance, UltracoolFamily, UltracoolReflectance } from '../domain/ultracoolIllumination.ts';
 import { LIGHTING_DISPLAY, VISIBLE_CALIBRATION_WM2, displayLightSet } from './lightingDisplay.ts';
 import { BROWN_BACKGROUND_SCALE } from './stellarMaterial.ts';
 import { brownDisplayEmission } from '../domain/stellarAppearance.ts';
 import type { DisplayLightSet, SystemExposure } from './lightingDisplay.ts';
+import type { LightingGeometry } from '../domain/illuminationGeometry.ts';
 import type { BodyTree, Vector3 } from '../domain/types.ts';
 
 /**
@@ -31,6 +32,7 @@ export interface UltracoolLighting {
   illumination: TargetIllumination;
   reflectance: UltracoolReflectance;
   balance: UltracoolBalance;
+  displayBalance: UltracoolBalance;
   /** Display light set with colours multiplied by `weight`. */
   set: DisplayLightSet;
   /** Scalar applied to every source: min(reflected share, glow cap). */
@@ -50,13 +52,16 @@ export function ultracoolExposure(exposure: SystemExposure): { exposure: SystemE
 }
 
 /** Lighting of one ultracool dwarf from every OTHER star at one UTC.
- * `physical` must be the physical metre solution for the same UTC. */
+ * `physical` is the physical metre solution for the same UTC, or (Issue #88)
+ * a `LightingGeometry` for it: relative frames and, when built with
+ * `estimates`, labelled Exploration estimates. */
 export function ultracoolLighting(tree: BodyTree, utcMs: number, bodyId: number, family: UltracoolFamily,
   temperatureK: number | null, systemExposure: SystemExposure,
-  physical?: ReadonlyMap<number, Vector3 | null>): UltracoolLighting {
+  physical?: ReadonlyMap<number, Vector3 | null> | LightingGeometry): UltracoolLighting {
   const illumination = computeSystemIllumination(tree, utcMs, bodyId, physical);
   const reflectance = ultracoolReflectance(family, temperatureK);
   const balance = ultracoolBalance(illumination, reflectance, temperatureK);
+  const displayBalance = illumination.estimated ? ultracoolDisplayBalance(illumination, reflectance, temperatureK) : balance;
   const { exposure, basis } = ultracoolExposure(systemExposure);
   const planetary = displayLightSet(illumination, exposure);
   // Glow cap: the drawn reflection may not exceed (physical reflected /
@@ -72,13 +77,13 @@ export function ultracoolLighting(tree: BodyTree, utcMs: number, bodyId: number,
   const glow = ultracoolGlowRadiance(family, temperatureK);
   const glowCap = balance.intrinsicVisibleY !== null && balance.intrinsicVisibleY > 0 && planetary.gain > 0
     ? glow * Math.PI / (LIGHTING_DISPLAY.toneMappingExposure * balance.intrinsicVisibleY * planetary.gain) : null;
-  const weight = Math.min(balance.reflectedShare, glowCap ?? Infinity);
+  const weight = Math.min(displayBalance.reflectedShare, glowCap ?? Infinity);
   // One scalar per body: directions, colours and per-source ratios survive.
   const set: DisplayLightSet = weight === 1 ? planetary : {
     ...planetary,
     lights: weight > 0 ? planetary.lights.map(light => ({ ...light, color: [light.color[0] * weight, light.color[1] * weight, light.color[2] * weight] as [number, number, number] })) : []
   };
-  return { illumination, reflectance, balance, set, weight, glowCap, exposureBasis: basis };
+  return { illumination, reflectance, balance, displayBalance, set, weight, glowCap, exposureBasis: basis };
 }
 
 /** Mean drawn visible-mode luminance of an L/T/Y self-emission (linear, before
@@ -96,6 +101,7 @@ export function ultracoolSummary(id: number, lit: UltracoolLighting) {
     id, status: lit.illumination.status, contributing: lit.illumination.contributing, unavailable: lit.illumination.unavailable,
     incidentVisibleY: lit.balance.incidentVisibleY, reflectedVisibleY: lit.balance.reflectedVisibleY,
     intrinsicVisibleY: lit.balance.intrinsicVisibleY, share: lit.balance.reflectedShare, glowCap: lit.glowCap, weight: lit.weight,
+    basis: lit.illumination.basis, estimated: lit.illumination.estimated, displayBalance: lit.displayBalance,
     albedo: lit.reflectance.albedo, albedoBasis: lit.reflectance.basis, exposureBasis: lit.exposureBasis,
     key: lit.set.key, gain: lit.set.gain, observerGain: lit.set.observerGain,
     lights: lit.set.lights.map(l => ({ sources: l.sourceIds, direction: [l.direction.x, l.direction.y, l.direction.z], color: l.color }))

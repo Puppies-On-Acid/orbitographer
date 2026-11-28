@@ -46,8 +46,9 @@ import { ultracoolLighting, ultracoolSummary } from './ultracoolLighting.ts';
 import type { UltracoolFamily } from '../domain/ultracoolIllumination.ts';
 import { stellarTextureKey } from '../domain/stellarAppearance.ts';
 import { computeSystemIllumination } from '../domain/stellarRadiometry.ts';
+import { lightingGeometryAt } from '../domain/illuminationGeometry.ts';
 import { LIGHTING_DISPLAY, displayLightSet, orientDisplayLightSet, systemLightingExposure, withEclipses } from './lightingDisplay.ts';
-import { eclipseBodies, eclipseEvents } from '../domain/eclipses.ts';
+import { eclipseBodies, eclipseBodiesFor, eclipseEvents } from '../domain/eclipses.ts';
 import { systemOrientation } from '../domain/systemOrientation.ts';
 import {
   CAMERA_BACK, CAMERA_UP, DEFAULT_CAMERA_OFFSET, defaultCameraOrientation,
@@ -95,7 +96,6 @@ import { layoutSceneLabels } from '../domain/sceneLabels.ts';
 import { sphereOccludesBody } from '../domain/sceneOcclusion.ts';
 import { chooseSceneDepthMode } from './depthPolicy.ts';
 import type { SceneLabelBounds, SceneLabelCandidate } from '../domain/sceneLabels.ts';
-import { positionsAt } from '../domain/hierarchy.ts';
 import { numberField } from '../domain/types.ts';
 import type { BodyNode, BodyTree, OrbitalGeometry, Vector3 } from '../domain/types.ts';
 
@@ -111,6 +111,9 @@ const NO_SKY_LAYERS: readonly SkyBakeLayer[] = Object.freeze([]);
 type SceneProps = {
   workspaceView?: WorkspaceView;
   schematicLayout?: SchematicLayout;
+  /** Issue #88: allow the labelled illustrative lighting estimate in Exploration
+   * (false under Recorded Data Only). Default true; Physical never uses it. */
+  estimatedLighting?: boolean;
   tree: BodyTree;
   selectedId: number | null;
   warp: number;
@@ -257,10 +260,11 @@ function projectedOrbitVertices(
 /** Compact DEV diagnostic: physical values per source plus the display gain. */
 function lightingSummary(illumination: ReturnType<typeof computeSystemIllumination>, set: DisplayLightSet) {
   return {
-    id: illumination.targetId, status: illumination.status, bolometricWm2: illumination.totalBolometricWm2,
+    id: illumination.targetId, status: illumination.status, basis: illumination.basis, estimated: illumination.estimated,
+    bolometricWm2: illumination.totalBolometricWm2, displayBolometricWm2: illumination.displayBolometricWm2,
     visibleY: illumination.totalVisibleXyzWm2[1], key: set.key, gain: set.gain, observerGain: set.observerGain,
     visibility: set.visibility?.strength ?? 0, merged: set.merged.sources,
-    sources: illumination.contributions.map(c => ({ id: c.sourceId, status: c.status, bolometricWm2: c.bolometricWm2,
+    sources: illumination.contributions.map(c => ({ id: c.sourceId, status: c.status, basis: c.basis, bolometricWm2: c.bolometricWm2,
       distanceM: c.distanceM, direction: c.directionToSource }))
   };
 }
@@ -380,7 +384,7 @@ function releaseOrrerySurface(surface: OrrerySurface) {
 }
 
 export function OrreryScene({
-  tree, workspaceView = 'orrery', schematicLayout, selectedId, warp, distanceMode, bodySizeMode, showOrbitLines, showBodyLabels,
+  tree, workspaceView = 'orrery', schematicLayout, estimatedLighting = true, selectedId, warp, distanceMode, bodySizeMode, showOrbitLines, showBodyLabels,
   surfaceMode, precisionPair, focusToken, cameraIntent = 'focus', resetTimeToken, fitSystemToken = 0,
   cameraRotation = 'unrestricted', resetOrientationToken = 0, seekRequest, onSelect, onTime, onEnvironmentFit,
   galacticContext = null, skyLayers = NO_SKY_LAYERS, skyLayersFor, reviewAtmosphere = true,
@@ -390,6 +394,7 @@ export function OrreryScene({
   const planetDisplayMode = usePlanetDisplayMode();
   const atmosphericDetail = useAtmosphericDetail();
   const planetDisplayRef = useRef(planetDisplayMode);
+  const estimatedLightingRef = useRef(estimatedLighting);
   const youngEnvironment = useYoungStarEnvironment();
   const evolvedEnvironment = useEvolvedStarEnvironment();
   const compactEffects = useCompactStarEffects();
@@ -472,8 +477,9 @@ export function OrreryScene({
   useEffect(() => { warpRef.current = warp; }, [warp]);
   useEffect(() => {
     planetDisplayRef.current = planetDisplayMode;
+    estimatedLightingRef.current = estimatedLighting;
     sceneActions.current?.redraw();
-  }, [planetDisplayMode]);
+  }, [planetDisplayMode, estimatedLighting]);
   useEffect(() => { sceneActions.current?.redraw(); }, [atmosphericDetail]);
   useEffect(() => {
     workspaceViewRef.current = workspaceView;
@@ -774,7 +780,6 @@ export function OrreryScene({
     const starRingViews = new Map<number, RingSystemView>();
     const ringModels = new Map<number, RingModel>();
     const ringSystems: RingSystemView[] = [];
-    const lightingExposure = systemLightingExposure(tree);
     const stellarUpdates = new Map<number, StellarMaterialUpdate>();
     // M5 Package D: L/T/Y dwarfs that receive companion starlight.
     const ultracoolBodies = new Map<number, { family: UltracoolFamily; temperatureK: number | null; update: StellarMaterialUpdate }>();
@@ -887,11 +892,19 @@ export function OrreryScene({
         systemFrame.add(group);
         continue;
       }
+      // Issue #88: an unresolved WORLD with a recorded Radius takes the same lit
+      // material path as a resolved one (atmosphere, clouds, rings, eclipse
+      // bounds). Its starlight is the exact relative-frame geometry or, in
+      // Exploration only, the labelled estimate; otherwise it stays physically
+      // dark (plus the Exploration visibility cue). Stars and radius-less
+      // bodies keep the unlit schematic material.
+      const litSchematic = schematic && node.kind === 'Planet'
+        && typeof node.scan.Radius === 'number' && Number.isFinite(node.scan.Radius) && node.scan.Radius > 0;
       const spinFrame = sceneSpinFrame(node.scan);
       spinFrames.set(node.id, spinFrame);
       const appearance = classifyAppearance(node);
       const surface = surfaceRecipe(node, appearance, tree.address, surfaceMode, brownEnhanced, youngEnvironment, evolvedEnvironment, compactEffects, terrestrialLibrary,
-        { craters: plan.craters, clouds: plan.clouds && atmosphereOn && !schematic, tree });
+        { craters: plan.craters, clouds: plan.clouds && atmosphereOn && (!schematic || litSchematic), tree });
       let surfaceMap: THREE.Texture | null;
       if (surface.stellar) {
         const key = stellarTextureKey(surface.stellar);
@@ -947,7 +960,7 @@ export function OrreryScene({
             // (Low: the class tint of its lightweight SVG).
             color: surface.low?.tint ?? appearance.color, map: surfaceMap
           })
-        : schematic ? new THREE.MeshBasicMaterial({
+        : schematic && !litSchematic ? new THREE.MeshBasicMaterial({
             color: surface.low?.tint ?? (surfaceMap ? 0xffffff : appearance.color), map: surfaceMap
           }) : new THREE.MeshStandardMaterial({
             color: surface.low ? surface.low.tint : surfaceMap ? 0xffffff : appearance.color,
@@ -1070,7 +1083,7 @@ export function OrreryScene({
         group.add(ringView.group);
         item.rings.push(ringView);
         ringSystems.push(ringView);
-        if (star || schematic) starRingViews.set(node.id, ringView);
+        if (star || (schematic && !litSchematic)) starRingViews.set(node.id, ringView);
       }
       // M3 Priority 8: asteroid belts are GPU point fields, never a solid
       // ring surface. Recorded radii bound them exactly in every scale mode;
@@ -1568,11 +1581,17 @@ export function OrreryScene({
         if (spin && !item.symbolic) setSceneSpin(item.body.quaternion, spin, tree.nodes.get(id)!.scan, clock);
       }
       if (physicalLights.size || starRingViews.size || beltHosts.size || ultracoolBodies.size) {
-        // PHYSICAL metre positions at the simulated UTC: independent of
+        // PHYSICAL metre geometry at the simulated UTC: independent of
         // LOG/REAL distances, EXAG radii, layout easing and the camera.
-        const physical = positionsAt(tree, clock, 'linear', 1);
+        // Issue #88: exact relative frames, plus labelled illustrative
+        // estimates ONLY in Exploration and never under Recorded Data Only.
+        // `physical` stays the strict absolute solution (eclipses, forecasts).
+        const estimates = planetDisplayRef.current === 'exploration' && estimatedLightingRef.current;
+        const geometry = lightingGeometryAt(tree, clock, { estimates });
+        const physical = geometry.physical;
+        const lightingExposure = systemLightingExposure(tree, estimates);
         for (const [id, view] of starRingViews) {
-          const illumination = computeSystemIllumination(tree, clock, id, physical);
+          const illumination = computeSystemIllumination(tree, clock, id, geometry);
           const lit = starRingLights(tree, illumination, view.model, lightingExposure);
           const ringMode = schematicLayout?.entries.has(id) ? 'exploration' : planetDisplayRef.current;
           // M5: world light directions rotate with the system frame (n.L preserved).
@@ -1582,7 +1601,7 @@ export function OrreryScene({
         // host star is evaluated per particle at its physical radius.
         const exploration = planetDisplayRef.current === 'exploration';
         for (const [id, views] of beltHosts) {
-          const illumination = computeSystemIllumination(tree, clock, id, physical);
+          const illumination = computeSystemIllumination(tree, clock, id, geometry);
           for (const view of views) {
             const inputs = beltLightInputs(tree, illumination, id, lightingExposure,
               Math.sqrt(view.belt.innerM * view.belt.outerM));
@@ -1597,7 +1616,7 @@ export function OrreryScene({
         // light), same physical positions/UTC and world rotation as planets.
         const ultracoolReport: unknown[] = [];
         for (const [id, dwarf] of ultracoolBodies) {
-          const lit = ultracoolLighting(tree, clock, id, dwarf.family, dwarf.temperatureK, lightingExposure, physical);
+          const lit = ultracoolLighting(tree, clock, id, dwarf.family, dwarf.temperatureK, lightingExposure, geometry);
           dwarf.update.updateLights(sceneLightSet(lit.set));
           if (lightingDiagnostics) ultracoolReport.push(ultracoolSummary(id, lit));
         }
@@ -1609,9 +1628,11 @@ export function OrreryScene({
         // Low: no eclipse solve (the shader term stays uniform-gated at zero occluders).
         const occluders = !plan.eclipses || (import.meta.env.DEV && renderer.domElement.dataset.eclipseReview === 'off') ? null : eclipseBodies(tree, physical);
         for (const [id, update] of physicalLights) {
-          const illumination = computeSystemIllumination(tree, clock, id, physical);
+          const illumination = computeSystemIllumination(tree, clock, id, geometry);
+          // A receiver outside the absolute frame uses the occluders of its own
+          // EXACT frame; estimated geometry never casts a shadow.
           const set = withEclipses(planetaryDisplay(displayLightSet(illumination, lightingExposure), planetDisplayRef.current),
-            id, occluders, eclipseBounds.get(id) ?? 1);
+            id, occluders && !physical.get(id) ? eclipseBodiesFor(tree, geometry, id) : occluders, eclipseBounds.get(id) ?? 1);
           update(sceneLightSet(set));
           if (lightingDiagnostics) summary.push(lightingSummary(illumination, set));
           if (lightingDiagnostics && set.eclipse) eclipseReport.push({ id, occluders: set.eclipse.occluders.map(o => o.id),

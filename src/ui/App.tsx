@@ -738,8 +738,8 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
         {schematicLayout && <div className="schematic-note" data-schematic-view={recordedDataOnly ? 'recorded' : 'illustrated'}>
           <strong>{recordedDataOnly ? 'Recorded Data Only' : 'Schematic orbits'}</strong>
           <span>{recordedDataOnly
-            ? 'Incomplete positions are hidden. All journal details remain available.'
-            : 'Dashed paths and diamond markers show approximate geometry. Lighting, eclipses and forecasts use recorded geometry.'}</span>
+            ? 'Incomplete positions are hidden. Starlight, eclipses and forecasts use recorded geometry only. All journal details remain available.'
+            : 'Dashed paths and diamond markers show approximate geometry. Eclipses and forecasts use recorded geometry. Exploration view lights these worlds with a labelled estimate; Physical view does not.'}</span>
         </div>}
         {/* M5 Package B (ORR-079): no visible list heading above the filters; the
             filter group and the list keep their accessible names. */}
@@ -855,7 +855,7 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
               interactionsShown={!isSystemMap && stellarInteractions && surfaceMode !== 'minimal' && interactionScreen.illustrated.length > 0} />
           </div>
         </div>
-        <OrreryScene tree={tree} workspaceView={workspaceView} schematicLayout={visibleSchematic} selectedId={selectedId} warp={warp}
+        <OrreryScene tree={tree} workspaceView={workspaceView} schematicLayout={visibleSchematic} estimatedLighting={!recordedDataOnly} selectedId={selectedId} warp={warp}
           distanceMode={distanceMode} bodySizeMode={bodySizeMode}
           showOrbitLines={showOrbitLines} showBodyLabels={showActiveBodyLabels}
           surfaceMode={surfaceMode} precisionPair={monitoredPair}
@@ -911,7 +911,7 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
         <div className="inspector-title-row"><span className="eyebrow">BODY INSPECTOR</span><span className="inspector-index">◎</span></div>
         {selected && appearance ? <>
           <div className="body-hero">
-            <BodyPreview3D body={selected} lightingTree={tree} systemAddress={tree.address}
+            <BodyPreview3D body={selected} lightingTree={tree} estimatedLighting={!recordedDataOnly} systemAddress={tree.address}
               surfaceMode={surfaceMode} simTime={simTime} warp={warp}
               orreryEnvironmentFit={environmentFits[selected.id]}
               onFocusBody={() => selectBody(selected.id)} />
@@ -966,7 +966,7 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
               <span>◇</span><span>{schematicProvenance(selectedSchematic)}</span>
             </div>}
             <BodyModelDetails body={selected} tree={tree} surfaceMode={surfaceMode} simTime={simTime}
-              orreryEnvironmentFit={environmentFits[selected.id]}/>
+              orreryEnvironmentFit={environmentFits[selected.id]} estimatedLighting={!recordedDataOnly}/>
             <details className="inspector-group encounter-panel">
               <summary>ENCOUNTER FORECAST<span className="inspector-count">SYSTEM-WIDE</span></summary>
               <div className="encounter-content">

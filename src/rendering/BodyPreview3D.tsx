@@ -28,8 +28,8 @@ import { configureGasMaterial, createGasTexture } from './gasMaterial.ts';
 import { configureStellarMaterial, createStellarTexture, createStellarEffects } from './stellarMaterial.ts';
 import { computeSystemIllumination } from '../domain/stellarRadiometry.ts';
 import { LIGHTING_DISPLAY, displayLightSet, meanLightDirection, systemLightingExposure, withEclipses } from './lightingDisplay.ts';
-import { eclipseBodies, eclipseEvents } from '../domain/eclipses.ts';
-import { positionsAt } from '../domain/hierarchy.ts';
+import { eclipseBodies, eclipseBodiesFor, eclipseEvents } from '../domain/eclipses.ts';
+import { lightingGeometryAt } from '../domain/illuminationGeometry.ts';
 import { useAtmosphericDetail } from './atmosphericDetailView.ts';
 import { usePlanetDisplayMode } from './planetDisplayView.ts';
 import { planetaryDisplay } from './planetVisibility.ts';
@@ -49,6 +49,9 @@ import { useBodyModelNotes, type BodyModelNote, type BodyModelNoteId } from './b
 type Props = {
   body: BodyNode;
   lightingTree?: BodyTree;
+  /** Issue #88: allow the labelled illustrative lighting estimate in Exploration
+   * (false under Recorded Data Only). Default true; Physical never uses it. */
+  estimatedLighting?: boolean;
   reviewAngle?: number;
   /** DEV review only: force the terrestrial library off/on (legacy before/after). */
   terrestrialLibraryOverride?: boolean;
@@ -92,7 +95,7 @@ const INSPECTOR_PHASE_OFFSET = 50 * Math.PI / 180;
 /** Missing sources remain unlit, identical to the orrery. No studio/solar
  * fallback: a selection cue can identify a physically dark body. */
 const UNLIT_INSPECTION: DisplayLightSet = {
-  status: 'unknown', floor: LIGHTING_DISPLAY.floorIrradiance, key: 0, gain: 0, observerGain: 1,
+  status: 'unknown', basis: 'none', estimatedSourceIds: [], floor: LIGHTING_DISPLAY.floorIrradiance, key: 0, gain: 0, observerGain: 1,
   lights: [],
   merged: { sources: 0, visibleFraction: 0, directionalError: 0 }
 };
@@ -115,11 +118,12 @@ function releasePreviewSurface(surface: { renderer: THREE.WebGLRenderer; retired
  * never advances the application's clock or changes any orbital geometry.
  * The spin's meridian phase and the tilt-axis azimuth are illustrative.
  */
-export function BodyPreview3D({ body, lightingTree, reviewAngle, terrestrialLibraryOverride, reviewAtmosphere = true, reviewOcclusion = false, reviewCloseup = false, reviewElevation, reviewLensSource = false, reviewRingView, reviewRings = true, orreryEnvironmentFit, systemAddress, surfaceMode, simTime, warp, onFocusBody, inlineModelNotes = false }: Props) {
+export function BodyPreview3D({ body, lightingTree, estimatedLighting = true, reviewAngle, terrestrialLibraryOverride, reviewAtmosphere = true, reviewOcclusion = false, reviewCloseup = false, reviewElevation, reviewLensSource = false, reviewRingView, reviewRings = true, orreryEnvironmentFit, systemAddress, surfaceMode, simTime, warp, onFocusBody, inlineModelNotes = false }: Props) {
   const brownEnhanced = useBrownDwarfView();
   const planetDisplayMode = usePlanetDisplayMode();
   const atmosphericDetail = useAtmosphericDetail();
   const planetDisplayRef = useRef(planetDisplayMode);
+  const estimatedLightingRef = useRef(estimatedLighting);
   const installedLibrary = useTerrestrialLibrary();
   const terrestrialLibrary = terrestrialLibraryOverride ?? installedLibrary;
   const youngEnvironment = useYoungStarEnvironment();
@@ -143,8 +147,9 @@ export function BodyPreview3D({ body, lightingTree, reviewAngle, terrestrialLibr
 
   useEffect(() => {
     planetDisplayRef.current = planetDisplayMode;
+    estimatedLightingRef.current = estimatedLighting;
     updateRef.current?.();
-  }, [planetDisplayMode]);
+  }, [planetDisplayMode, estimatedLighting]);
   useEffect(() => { updateRef.current?.(); }, [atmosphericDetail]);
 
   useEffect(() => {
@@ -243,7 +248,7 @@ export function BodyPreview3D({ body, lightingTree, reviewAngle, terrestrialLibr
       : writeSurfaceLight;
     // Physical (orrery) frame -> inspector frame; spin and tilt cancel.
     const inspectorRotation = inspectorFromScene(sceneSpinFrame(body.scan));
-    const exposure = lightingTree ? systemLightingExposure(lightingTree) : null;
+    const exposureOf = (estimates: boolean) => lightingTree ? systemLightingExposure(lightingTree, estimates) : null;
     const updateStellar = surface.stellar ? configureStellarMaterial(material, surface.stellar) : null;
     const model = new THREE.Mesh(geometry, material);
     axis.add(model);
@@ -404,22 +409,28 @@ export function BodyPreview3D({ body, lightingTree, reviewAngle, terrestrialLibr
         if ((dirty || (time.warp > 0 && (pose.periodSec !== null || surface.stellar || planet))) &&
             now - latestRender >= 1000 / 24) {
           let lightSet: DisplayLightSet | null = null;
+          // Issue #88: the same exact relative frames and (Exploration only,
+          // never Recorded Data Only) labelled estimates as the orrery, at
+          // the same UTC. `geometry.physical` is the strict absolute solution.
+          const estimates = planetDisplayRef.current === 'exploration' && estimatedLightingRef.current;
+          const exposure = exposureOf(estimates);
+          const geometry = lightingTree ? lightingGeometryAt(lightingTree, time.utcMs + elapsed * time.warp, { estimates }) : null;
           if (ringView && !planet) {
             // Ring around a star: the host's own grazing light plus the others.
-            const illumination = lightingTree && exposure ? computeSystemIllumination(lightingTree, time.utcMs + elapsed * time.warp, body.id) : null;
+            const illumination = lightingTree && exposure && geometry ? computeSystemIllumination(lightingTree, time.utcMs + elapsed * time.warp, body.id, geometry) : null;
             const lit = illumination && exposure && lightingTree ? starRingLights(lightingTree, illumination, ringView.model, exposure) : null;
             ringView.updateLights(lit ? planetaryDisplay(lit.set, planetDisplayRef.current) : null, inspectorRotation, lit?.hostLight ?? null);
           }
           if (updatePhysicalLight) {
             // One physical solve shared by illumination and eclipses (same UTC as the orrery).
             const utc = time.utcMs + elapsed * time.warp;
-            const physical = lightingTree && exposure ? positionsAt(lightingTree, utc, 'linear', 1) : null;
-            const illumination = lightingTree && exposure && physical ? computeSystemIllumination(lightingTree, utc, body.id, physical) : null;
+            const physical = geometry?.physical ?? null;
+            const illumination = lightingTree && exposure && geometry ? computeSystemIllumination(lightingTree, utc, body.id, geometry) : null;
             lightSet = illumination && exposure ? displayLightSet(illumination, exposure) : null;
             if (lightSet?.lights.length) {
               const eclipsed = withEclipses(planetaryDisplay(lightSet, planetDisplayRef.current), body.id,
-                plan.eclipses && lightingTree && physical && !(import.meta.env.DEV && renderer.domElement.dataset.eclipseReview === 'off')
-                  ? eclipseBodies(lightingTree, physical) : null, eclipseBound);
+                plan.eclipses && lightingTree && physical && geometry && !(import.meta.env.DEV && renderer.domElement.dataset.eclipseReview === 'off')
+                  ? (physical.get(body.id) ? eclipseBodies(lightingTree, physical) : eclipseBodiesFor(lightingTree, geometry, body.id)) : null, eclipseBound);
               updatePhysicalLight(eclipsed, inspectorRotation);
               if (import.meta.env.DEV) renderer.domElement.dataset.eclipses = JSON.stringify({ utcMs: utc, id: body.id,
                 occluders: eclipsed.eclipse?.occluders.map(o => o.id) ?? [], events: eclipseEvents(eclipsed.eclipse ?? null) });
@@ -434,7 +445,7 @@ export function BodyPreview3D({ body, lightingTree, reviewAngle, terrestrialLibr
           // exactly as for planets). No studio lamp: unknown light stays dark.
           const ultracool = surface.stellar?.brownDwarf && lightingTree && exposure
             ? ultracoolLighting(lightingTree, time.utcMs + elapsed * time.warp, body.id, surface.stellar.family as UltracoolFamily,
-              surface.stellar.facts.temperatureK, exposure) : null;
+              surface.stellar.facts.temperatureK, exposure, geometry ?? undefined) : null;
           if (surface.stellar?.brownDwarf) {
             updateStellar?.updateLights(ultracool?.set ?? null, inspectorRotation);
             if (import.meta.env.DEV) renderer.domElement.dataset.ultracoolLighting = JSON.stringify(ultracool ? ultracoolSummary(body.id, ultracool) : null);
@@ -634,13 +645,14 @@ export function BodyPreview3D({ body, lightingTree, reviewAngle, terrestrialLibr
   // model. Full text lives in the inspector's MODEL & DATA NOTES group; only
   // short status chips (warnings first) appear in one row under the model.
   const notes = useBodyModelNotes({ body, lightingTree, systemAddress, surfaceMode, simTime, orreryEnvironmentFit,
-    rings: reviewRings, terrestrialLibraryOverride });
+    rings: reviewRings, terrestrialLibraryOverride, estimatedLighting });
   const lighting = notes.find(n => n.id === 'lighting');
   const chips = [...notes.filter(n => n.warning), ...notes.filter(n => !n.warning)].filter(n => n.chip !== null);
   const illumination = lighting?.illumination ?? null;
   return <div className="body-preview-frame" data-physical-lighting={illumination ? JSON.stringify({
-    utcMs: simTime, status: illumination.status, bolometricWm2: illumination.totalBolometricWm2,
-    sources: illumination.contributions.map(c => ({ id: c.sourceId, status: c.status, bolometricWm2: c.bolometricWm2, distanceM: c.distanceM, direction: c.directionToSource }))
+    utcMs: simTime, status: illumination.status, basis: illumination.basis, estimated: illumination.estimated,
+    bolometricWm2: illumination.totalBolometricWm2, displayBolometricWm2: illumination.displayBolometricWm2,
+    sources: illumination.contributions.map(c => ({ id: c.sourceId, status: c.status, basis: c.basis, bolometricWm2: c.bolometricWm2, distanceM: c.distanceM, direction: c.directionToSource }))
   }) : undefined}>
     {/* DEV review pages keep the former inline lines (their QA drivers read them). */}
     {inlineModelNotes && notes.map(n => <small key={n.id} className={LEGACY_NOTE_CLASS[n.id]} title={n.id === 'stellar' || n.id === 'brown-dwarf' || n.id === 'gas-subtype' ? undefined : n.detail}

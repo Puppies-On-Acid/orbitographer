@@ -184,14 +184,21 @@ test('physical lighting depends only on system + UTC, never on LOG/REAL, EXAG/RE
   // M5 Package D: L/T/Y companion starlight shares the same block.
   const block = scene.slice(scene.indexOf('if (physicalLights.size || starRingViews.size || beltHosts.size || ultracoolBodies.size)'), scene.indexOf('const trackedBefore')).replace(/\/\/.*$/gm, '');
   assert.ok(block.length > 100, 'physical lighting block found');
-  assert.match(block, /const illumination = computeSystemIllumination\(tree, clock, id, physical\);\s*const lit = starRingLights\(tree, illumination, view\.model, lightingExposure\)/);
+  // Issue #88: the block builds ONE physical LightingGeometry (exact relative frames; labelled
+  // estimates only from the Exploration/Recorded-Data-Only flags, never from a display mode).
+  assert.match(block, /const illumination = computeSystemIllumination\(tree, clock, id, geometry\);\s*const lit = starRingLights\(tree, illumination, view\.model, lightingExposure\)/);
   assert.doesNotMatch(block, /displayPositionsAt\(/);
-  assert.match(block, /positionsAt\(tree, clock, 'linear', 1\)/);
+  assert.match(block, /lightingGeometryAt\(tree, clock, \{ estimates \}\)/);
+  assert.match(block, /const physical = geometry\.physical/);
   assert.match(block, /beltLightInputs\(tree, illumination, id, lightingExposure,/);
-  assert.match(block, /ultracoolLighting\(tree, clock, id, dwarf\.family, dwarf\.temperatureK, lightingExposure, physical\)/);
+  assert.match(block, /ultracoolLighting\(tree, clock, id, dwarf\.family, dwarf\.temperatureK, lightingExposure, geometry\)/);
   assert.doesNotMatch(block, /modeRef|sizeRef|camera|scaleContext|linearMetresPerUnit/);
   const preview = readFileSync(new URL('../src/rendering/BodyPreview3D.tsx', import.meta.url), 'utf8');
-  assert.match(preview, /computeSystemIllumination\(lightingTree, time\.utcMs \+ elapsed \* time\.warp, body\.id\)/);
+  assert.match(preview, /lightingGeometryAt\(lightingTree, time\.utcMs \+ elapsed \* time\.warp, \{ estimates \}\)/);
+  assert.match(preview, /computeSystemIllumination\(lightingTree, time\.utcMs \+ elapsed \* time\.warp, body\.id, geometry\)/);
+  // The geometry module itself solves absolute positions in physical metres (never display units).
+  const geometrySource = readFileSync(new URL('../src/domain/illuminationGeometry.ts', import.meta.url), 'utf8');
+  assert.match(geometrySource, /positionsAt\(tree, utcMs, 'linear', 1\)/);
 });
 
 // ---- 7. Missing, invalid, extreme and partial data ----------------------

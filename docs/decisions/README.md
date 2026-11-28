@@ -9,6 +9,7 @@ These decisions explain the scientific and engineering rules that shape Orbitogr
 - **Physical/display separation:** irradiance, eclipses, ring shadows and encounter estimates use physical metres; LOG and EXAG transform presentation only.
 - **Deterministic rendering:** generate stable illustrative details using exact source identities and recipe versions.
 - **Multi-star lighting:** sum independent sources and preserve per-star eclipses. Keep Physical and Exploration display settings distinct from physical irradiance.
+- **Incomplete systems:** use exact relative frames where complete orbits link a star and a world. Exploration view may add a clearly labelled estimate from recorded orbit sizes; it never enters physical totals, eclipses or forecasts.
 - **Galactic environment:** preserve the complete validated EDAstro-derived 5,875-entry runtime catalogue and credit EDAstro, CMDR Orvidius and CMDR Marx.
 - **Processed application materials:** include 30 derived planetary maps and 29 processed detail tiles with their manifests. Never include original Quixel source scans or ZIP archives.
 - **Windows-first:** Tauri 2/Rust/React/TypeScript/Three.js, local SQLite and native Windows testing before release.

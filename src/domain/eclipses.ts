@@ -1,5 +1,6 @@
 import { isBlackHoleStarType } from './materialCatalog.ts';
 import { numberField, textField } from './types.ts';
+import type { LightingGeometry } from './illuminationGeometry.ts';
 import type { BodyTree, Vector3 } from './types.ts';
 
 /**
@@ -84,6 +85,19 @@ export function eclipseBodies(tree: BodyTree, physical: ReadonlyMap<number, Vect
     out.push({ id: node.id, kind: node.kind, position, radiusM: radius });
   }
   return out.sort((a, b) => a.id - b.id);
+}
+
+/**
+ * Issue #88: occluder bodies for one receiver. An anchored receiver uses the
+ * absolute solution exactly as before; a receiver in an unanchored frame uses
+ * the positions of its EXACT frame (complete orbits only, frame root at the
+ * origin), so shadows stay exact where the geometry is recorded. Bodies tied
+ * to the receiver only through illustrative (estimated) links are never
+ * included: an eclipse is never fabricated from a seeded phase.
+ * Positions are physical metres; only receiver-relative differences are used.
+ */
+export function eclipseBodiesFor(tree: BodyTree, geometry: LightingGeometry, receiverId: number): EclipseBody[] {
+  return eclipseBodies(tree, geometry.recordedFramePositions(receiverId));
 }
 
 /** A vector from the receiver centre (receiver radii, physical frame) and a radius (receiver radii). */
