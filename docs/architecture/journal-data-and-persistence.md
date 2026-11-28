@@ -35,3 +35,18 @@ Orbitographer's catalogue lives on the local computer. Importing journals does n
 Exercise file rotation, truncation, partial final lines, missing ancestors, conflicting hierarchy, sparse Scan merges, 64-bit addresses above Number.MAX_SAFE_INTEGER and idempotent replay. Separate pure scientific tests from Windows filesystem and native startup checks.
 
 See [system architecture](system-architecture.md) and [product requirements](../product/requirements.md).
+
+## Journal continuity and catalogue recovery
+
+A recorded SystemAddress is kept as exact unsigned 64-bit text. An invalid explicit address is skipped. A missing address can be resolved only from confirmed travel context in the same journal session. File replacements are re-read after continuity checks without automatically deleting earlier cached evidence. A file that changes during indexing can be retried. The reader skips malformed and oversized records and continues to other files.
+
+For a suspected historical catalogue inconsistency, close the app and keep a consistent SQLite backup of the original catalogue, including committed WAL contents, plus the original connection configuration and journals. Create a fresh catalogue in an isolated Windows profile against copies of your retained journals. Compare representative systems and coverage before deciding whether to use the rebuild. Journals that are no longer available cannot be reconstructed. Keep the original catalogue so its surviving history remains available. To restore it, close the app and restore the original configuration with the matching catalogue. Avoid combining database and WAL files from different snapshots.
+
+Historical journals may be available in a different order from their observations.
+When a scan omits the system address, its name must agree with the established
+journal context if a name is supplied. Dated measurements and discovery
+observations retain their own ordering. Older scans can fill missing measurements
+without replacing newer ones. Legacy aggregate timestamps are a conservative
+cutoff for existing measurements with unknown field dates, and a measurement
+without a usable date is preserved. An unknown orbital phase epoch remains
+unknown after a later sparse scan.

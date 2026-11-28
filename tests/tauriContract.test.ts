@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import type { SystemSnapshot } from '../src/domain/types.ts';
 
 /**
  * M5 Package F: the Rust <-> TypeScript (Tauri) command contract.
@@ -84,4 +85,20 @@ test('64-bit SystemAddress crosses the boundary as a decimal string, never a JS 
   assert.match(catalogRs, /combined\.insert\("SystemAddress"\.into\(\), Value::String\(address\.into\(\)\)\)/);
   assert.match(types, /address: string; \/\/ decimal string; never coerce a 64-bit system address to JS number/);
   assert.match(service, /invoke<SystemSnapshot>\('get_system', \{ address \}\)/);
+});
+
+
+test('the Rust-serialized IPC fixture retains exact address, measurement types and absent coordinates', () => {
+  const snapshot: SystemSnapshot = JSON.parse(read('./fixtures/catalog-ipc.json'));
+  assert.equal(typeof snapshot.address, 'string');
+  assert.equal(BigInt(snapshot.address), 2n ** 64n - 1n);
+  assert.equal(snapshot.galacticPosition, null);
+  assert.equal(snapshot.firstScanAt, null);
+  assert.equal(snapshot.lastVisitedAt, null);
+  assert.equal(snapshot.bodies.length, 1);
+  const [body] = snapshot.bodies;
+  assert.equal(body.kind, 'Planet');
+  assert.equal(body.id, 42);
+  assert.equal(body.scan.SystemAddress, snapshot.address);
+  assert.equal(body.scan.Radius, 2000);
 });

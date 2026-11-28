@@ -55,6 +55,9 @@ export interface ImportReport {
   /** Valid StarPos observations / rejected malformed StarPos in this import. */
   coordinateUpdates?: number;
   invalidCoordinates?: number;
+  skippedJournalRecords?: number;
+  deferredJournalFiles?: number;
+  restartedJournalFiles?: number;
   /** Present only when the one-time historical coordinate backfill ran. */
   coordinateBackfill?: CoordinateBackfillReport;
 }
@@ -95,12 +98,16 @@ export interface OrbitalElements extends OrbitalGeometry {
   epochMs: number;
 }
 export interface OrbitalState {
+  /** Recorded geometry is drawable, but its rates exceed finite solver bounds. */
+  numericalLimit?: true;
   quality: OrbitalQuality;
   geometry: OrbitalGeometry | null;
   elements: OrbitalElements | null;
   reason?: string;
 }
 export interface BodyNode extends BodyRecord {
+  /** Irreconcilable parent evidence. This detached node cannot anchor physics. */
+  parentConflict?: boolean;
   parentId: number | null;
   children: number[];
   orbit: OrbitalState;

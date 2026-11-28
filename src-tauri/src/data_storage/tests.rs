@@ -55,6 +55,14 @@ fn import(storage: &DataStorage) -> ImportReport {
 use crate::catalog::ImportReport;
 
 #[test]
+fn bundled_sqlite_runtime_meets_the_security_baseline() {
+    let connection = rusqlite::Connection::open_in_memory().unwrap();
+    let version: String = connection.query_row("SELECT sqlite_version()", [], |row| row.get(0)).unwrap();
+    println!("Linked bundled SQLite: {version}");
+    assert!(rusqlite::version_number() >= 3_054_000, "SQLite 3.54.0 or later required; linked {version}");
+}
+
+#[test]
 fn first_run_gates_catalog_and_leaves_journals_alone_until_confirmation() {
     let f = Fixture::new();
     f.journal();
@@ -98,7 +106,7 @@ fn legacy_upgrade_preserves_cursor_history_records_and_saved_folder() {
     assert!(f.setup_file().exists());
     for table in ["systems", "bodies", "cursors", "system_history", "record_metrics", "record_system_metrics"] {
         let sql = format!("SELECT COUNT(*) FROM {table}");
-        assert!(expected.query_row(&sql, [], |row| row.get::<_, u64>(0)).unwrap() > 0, "{table}");
+        assert!(expected.query_row(&sql, [], |row| row.get::<_, i64>(0)).unwrap() > 0, "{table}");
     }
     assert_eq!(catalog::get_setting(&path, "current_address").unwrap().as_deref(), Some(ADDRESS));
 }

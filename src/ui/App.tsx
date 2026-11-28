@@ -44,6 +44,7 @@ import { eliteTimeInput, formatEliteUtc, parseEliteTimeInput } from '../domain/e
 import { bodyClassLabel, buildBodyReport } from '../domain/bodyKnowledge.ts';
 import { isAsteroidBeltCluster } from '../domain/orbitingBands.ts';
 import { shouldFollowJournalSystem } from '../domain/systemFollow.ts';
+import { SystemNavigation } from '../domain/systemNavigation.ts';
 import type { BodyNode, SystemSnapshot } from '../domain/types.ts';
 import type { WorkspaceView } from '../domain/systemMap.ts';
 import { OrreryScene } from '../rendering/OrreryScene.tsx';
@@ -100,7 +101,7 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
   const [system, setSystem] = useState<SystemSnapshot>(DEMO_SYSTEM);
   const [totalSystemCount, setTotalSystemCount] = useState<number | null>(null);
   const [catalogRevision, setCatalogRevision] = useState(0);
-  const [activeAddress, setActiveAddress] = useState(DEMO_SYSTEM.address);
+  const activeAddress = system.address;
   const [selectedId, setSelectedId] = useState<number | null>(TARGET_DEMO_BODY);
   // Sidebar single-click inspects; double-click / F / preview click focuses.
   const [cameraRequest, setCameraRequest] = useState(INITIAL_CAMERA_REQUEST);
@@ -161,7 +162,15 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
   const connectionBusy = useRef(false);
   const [loading, setLoading] = useState(false);
   const [locatingCurrent, setLocatingCurrent] = useState(false);
-  const activeRef = useRef(activeAddress);
+  const [navigation] = useState(() => new SystemNavigation<SystemSnapshot>());
+  const snapshotRef = useRef(DEMO_SYSTEM);
+  const connectionRevisionRef = useRef(0);
+  const locatingRef = useRef(false);
+  useEffect(() => () => {
+    navigation.invalidate();
+    connectionRevisionRef.current++;
+    refreshInFlightRef.current = null;
+  }, [navigation]);
   const refreshInFlightRef = useRef<Promise<boolean> | null>(null);
   const pickedRef = useRef(false);
   const dismissedErrorRef = useRef<string | null>(null);
@@ -456,106 +465,90 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
     setSimTime(Date.now());
   }, []);
 
-  const switchSystem = useCallback(async (
-    address: string, followJournal = false
-  ): Promise<boolean> => {
-    if (address === activeRef.current) {
-      // Even if we're already viewing the location, the user can rejoin
-      // automatic following after manually browsing the catalog.
-      pickedRef.current = !followJournal;
-      return true;
-    }
-    const previousAddress = activeRef.current;
-    const previousManualMode = pickedRef.current;
-    pickedRef.current = !followJournal;
-    activeRef.current = address;
-    setActiveAddress(address);
-    const demo = demoByAddress(address);
-    if (demo) {
-      setSystem(demo);
-      setSelectedId(demo.bodies.find(b => b.kind === 'Planet')?.id ??
-        demo.bodies.find(b => b.kind === 'Star')?.id ?? null);
-      resetForNewSystem();
-      setError(null);
-      return true;
-    }
+  const switchSystem = useCallback(async (address: string, followJournal = false) => {
+    if (connectionBusy.current) return null;
+    const ticket = navigation.request(address, () => {
+      const displayed = snapshotRef.current;
+      return displayed.address === address ? displayed : demoByAddress(address) ?? getSystem(address);
+    });
     try {
-      const loaded = await getSystem(address);
-      if (activeRef.current !== address) return false;
-      setSystem(loaded);
-      const candidate = loaded.bodies.find(b => b.kind === 'Planet')
-        ?? loaded.bodies.find(b => b.kind === 'Star') ?? loaded.bodies[0];
-      setSelectedId(candidate?.id ?? null);
-      resetForNewSystem();
-      setError(null);
-      return true;
-    } catch (cause) {
-      if (activeRef.current === address) {
-        // A missing or corrupt catalog entry must not strand the picker on
-        // an address that the renderer has never actually loaded.
-        activeRef.current = previousAddress;
-        setActiveAddress(previousAddress);
-        pickedRef.current = previousManualMode;
+      const loaded = await ticket.result;
+      if (!navigation.isCurrent(ticket.revision)) return null;
+      pickedRef.current = !followJournal;
+      if (loaded.address !== snapshotRef.current.address) {
+        snapshotRef.current = loaded;
+        setSystem(loaded);
+        const candidate = loaded.bodies.find(body => body.kind === 'Planet')
+          ?? loaded.bodies.find(body => body.kind === 'Star') ?? loaded.bodies[0];
+        setSelectedId(candidate?.id ?? null);
+        resetForNewSystem();
       }
-      reportError('Could not load system: ' + String(cause));
-      return false;
+      setError(null);
+      return { snapshot: loaded, revision: ticket.revision };
+    } catch (cause) {
+      if (navigation.isCurrent(ticket.revision)) reportError('Could not load system: ' + String(cause));
+      return null;
+    } finally {
+      navigation.settle(ticket.revision);
     }
-  }, [reportError, resetForNewSystem]);
+  }, [navigation, reportError, resetForNewSystem]);
 
   // A manual refresh, the six-second timer, and the Current System button
   // must share the same import rather than racing the SQLite cursor updates.
   const refresh = useCallback((): Promise<boolean> => {
     if (!desktop || connectionBusy.current) return Promise.resolve(false);
     if (refreshInFlightRef.current) return refreshInFlightRef.current;
+    const connectionRevision = connectionRevisionRef.current;
+    const navigationRevision = navigation.revision;
+    const currentConnection = () => connectionRevision === connectionRevisionRef.current;
+    const currentSelection = () => navigation.isCurrent(navigationRevision) && !navigation.busy && !locatingRef.current;
     const task = (async (): Promise<boolean> => {
       setLoading(true);
       try {
         const report = await refreshCatalog();
-        if (report) setTotalSystemCount(report.systemCount);
-        if (report && report.processedEvents > 0) {
-          setCatalogRevision(revision => revision + 1);
-          setNotice(report.processedEvents.toLocaleString() + ' new journal events · ' +
-            report.systemCount.toLocaleString() + ' systems indexed');
+        if (!currentConnection()) return false;
+        if (!report?.deferredJournalFiles) { dismissedErrorRef.current = null; setError(null); }
+        if (report) {
+          setTotalSystemCount(report.systemCount);
+          const skipped = report.skippedJournalRecords ?? 0;
+          const restarted = report.restartedJournalFiles ?? 0;
+          const deferred = report.deferredJournalFiles ?? 0;
+          if (report.processedEvents > 0 || restarted > 0) {
+            setCatalogRevision(revision => revision + 1);
+            setNotice(report.processedEvents.toLocaleString() + ' new journal events · ' +
+              report.systemCount.toLocaleString() + ' systems indexed' +
+              (restarted ? ' · changed journal files re-read' : '') +
+              (skipped ? ' · ' + skipped + ' invalid or unresolved records skipped' : ''));
+          } else if (skipped) {
+            setNotice(skipped + ' invalid or unresolved journal records skipped.');
+          }
+          if (deferred) reportError(deferred + ' journal file(s) could not be read and will be retried.');
         }
+        if (!currentSelection()) return true;
         const current = await getCurrentSystemAddress();
-        let target = activeRef.current;
-        const previousAddress = target;
-        let automaticallySwitched = false;
+        if (!currentConnection() || !currentSelection()) return false;
+        const target = snapshotRef.current.address;
         if (shouldFollowJournalSystem(pickedRef.current, current, target)) {
-          target = current!;
-          activeRef.current = target;
-          setActiveAddress(target);
-          automaticallySwitched = true;
+          return (await switchSystem(current!, true)) !== null;
         }
-        // The active system may not appear in the current search page.
+        // The current system may be outside the loaded picker pages.
         if (!demoByAddress(target)) {
-          let next: SystemSnapshot;
-          try {
-            next = await getSystem(target);
-          } catch (cause) {
-            if (automaticallySwitched && activeRef.current === target) {
-              // Do not display the new address over the previous system when
-              // a just-imported catalog entry cannot be loaded.
-              activeRef.current = previousAddress;
-              setActiveAddress(previousAddress);
+          const next = await getSystem(target);
+          if (currentConnection() && currentSelection()) {
+            if (JSON.stringify(snapshotRef.current) !== JSON.stringify(next)) {
+              snapshotRef.current = next;
+              setSystem(next);
+              setSelectedId(previous => next.bodies.some(body => body.id === previous)
+                ? previous : (next.bodies.find(body => body.kind === 'Planet') ?? next.bodies[0])?.id ?? null);
             }
-            throw cause;
-          }
-          if (activeRef.current === target) {
-            setSystem(previous => JSON.stringify(previous) === JSON.stringify(next) ? previous : next);
-            setSelectedId(previous => next.bodies.some(b => b.id === previous)
-              ? previous : (next.bodies.find(b => b.kind === 'Planet') ?? next.bodies[0])?.id ?? null);
-            if (automaticallySwitched) resetForNewSystem();
           }
         }
-        dismissedErrorRef.current = null;
-        setError(null);
         return true;
       } catch (cause) {
-        reportError(String(cause));
+        if (currentConnection() && navigation.isCurrent(navigationRevision)) reportError(String(cause));
         return false;
       } finally {
-        setLoading(false);
+        if (currentConnection()) setLoading(false);
       }
     })();
     refreshInFlightRef.current = task;
@@ -563,30 +556,33 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
       if (refreshInFlightRef.current === task) refreshInFlightRef.current = null;
     });
     return task;
-  }, [desktop, reportError, resetForNewSystem]);
+  }, [desktop, navigation, reportError, switchSystem]);
 
   const goToCurrentSystem = useCallback(async () => {
-    if (!desktop || locatingCurrent) return;
+    if (!desktop || locatingRef.current || connectionBusy.current) return;
+    locatingRef.current = true;
     setLocatingCurrent(true);
+    navigation.invalidate();
+    const revision = navigation.revision;
     try {
-      // A Location/FSDJump event may have arrived since the last 6-second
-      // poll. Refresh first (joining an import already in flight, which may
-      // have started before that event), then resolve the exact decimal ID.
-      if (!(await refresh())) return;
+      if (!(await refresh()) || !navigation.isCurrent(revision)) return;
       const current = await getCurrentSystemAddress();
+      if (!navigation.isCurrent(revision)) return;
       if (!current) {
         setNotice('No journal location is known. Check the journal folder in Settings.');
         return;
       }
-      if (await switchSystem(current, true)) {
+      const loaded = await switchSystem(current, true);
+      if (loaded && navigation.isCurrent(loaded.revision)) {
         setNotice('Following the latest system recorded in your game journal.');
       }
     } catch (cause) {
-      reportError('Could not locate the current system: ' + String(cause));
+      if (navigation.isCurrent(revision)) reportError('Could not locate the current system: ' + String(cause));
     } finally {
+      locatingRef.current = false;
       setLocatingCurrent(false);
     }
-  }, [desktop, locatingCurrent, refresh, reportError, switchSystem]);
+  }, [desktop, navigation, refresh, reportError, switchSystem]);
 
   useEffect(() => {
     if (!desktop) return;
@@ -598,7 +594,8 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
   // Record-list clicks intentionally differ from sidebar single-click:
   // inspect AND fly; cross-system entries load their own exact address first.
   const navigateToRecord = async (address: string, id: number | null) => {
-    if (!(await switchSystem(address))) return;
+    const loaded = await switchSystem(address);
+    if (!loaded || !navigation.isCurrent(loaded.revision)) return;
     if (id === null) {
       // System-level records have no host body. Show the whole-system
       // overview instead of pretending to know a body's orbital position.
@@ -606,8 +603,7 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
       setFitSystemToken(token => token + 1);
       return;
     }
-    const destination = address === system.address ? system : await getSystem(address);
-    if (activeRef.current !== address) return;
+    const destination = loaded.snapshot;
     const body = destination.bodies.find(item => item.id === id);
     setRecordsOpen(false);
     if (!body) {
@@ -645,8 +641,7 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
   function connectionSaved(next: DataConnection) {
     setConnection(next);
     setSettingsOpen(false);
-    if (refreshInFlightRef.current) void refreshInFlightRef.current.then(() => refresh());
-    else void refresh();
+    void refresh();
   }
 
   return <div className="shell">
@@ -1248,6 +1243,14 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
     </div>}
 
     {settingsOpen && <DataConnectionDialog connection={connection} onSaved={connectionSaved}
-      onClose={() => setSettingsOpen(false)} onBusyChange={busy => { connectionBusy.current = busy; }} />}
+      onClose={() => setSettingsOpen(false)} onBusyChange={busy => {
+        connectionBusy.current = busy;
+        if (busy) {
+          navigation.invalidate();
+          connectionRevisionRef.current++;
+          refreshInFlightRef.current = null;
+          setLoading(false);
+        }
+      }} />}
   </div>;
 }

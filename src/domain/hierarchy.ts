@@ -1,4 +1,4 @@
-import { offsetAtTime, readOrbit } from './kepler.ts';
+import { finitePosition, offsetAtTime, readOrbit } from './kepler.ts';
 import { displayOffset, type DistanceMode } from './displayScale.ts';
 import { mapParentOffset, type SystemDisplayScaleContext } from './visualScaleV2.ts';
 import type { BodyKind, BodyNode, BodyTree, SystemSnapshot, Vector3 } from './types.ts';
@@ -26,19 +26,27 @@ export function buildHierarchy(system: SystemSnapshot): BodyTree {
       ...record, parentId: null, children: [], orbit: readOrbit(record.scan), inferred: false
     });
   }
-  const parentLinks = new Map<number, number>();
-  const parentsById = new Map<number, BodyKind>();
+  const direct = new Map<number, Set<number>>();
+  const indirect = new Map<number, Set<number>>();
+  const kinds = new Map<number, Set<BodyKind>>();
+  function add<K, V>(map: Map<K, Set<V>>, key: K, value: V) {
+    let values = map.get(key);
+    if (!values) { values = new Set(); map.set(key, values); }
+    values.add(value);
+  }
   for (const record of system.bodies) {
     const ancestors = normalizedParents(record.scan.Parents);
     let child = record.id;
-    for (const ancestor of ancestors) {
-      if (child !== ancestor.id && !parentLinks.has(child)) parentLinks.set(child, ancestor.id);
-      if (!parentsById.has(ancestor.id)) parentsById.set(ancestor.id, ancestor.kind);
+    for (const [index, ancestor] of ancestors.entries()) {
+      if (index === 0 || child !== ancestor.id)
+        add(index === 0 ? direct : indirect, child, ancestor.id);
+      add(kinds, ancestor.id, ancestor.kind);
       child = ancestor.id;
     }
   }
-  for (const [id, kind] of parentsById) {
+  for (const [id, evidence] of kinds) {
     if (!nodes.has(id)) {
+      const kind = evidence.size === 1 ? [...evidence][0] : 'Unknown';
       nodes.set(id, {
         id, name: kind === 'Barycentre' ? 'Barycentre ' + id : 'Unscanned body ' + id,
         kind, scan: {}, parentId: null, children: [],
@@ -47,8 +55,11 @@ export function buildHierarchy(system: SystemSnapshot): BodyTree {
     }
   }
   for (const node of nodes.values()) {
-    const candidate = parentLinks.get(node.id);
-    node.parentId = candidate !== undefined && candidate !== node.id ? candidate : null;
+    // A body's own recorded Parents takes precedence over indirect paths.
+    // Multiple equally authoritative parents and direct self-links stay unresolved.
+    const evidence = direct.get(node.id) ?? indirect.get(node.id);
+    if (evidence?.size === 1 && !evidence.has(node.id)) node.parentId = [...evidence][0];
+    else if (evidence?.size) node.parentConflict = true;
   }
   // Preserve unresolved roots instead of pretending their unknown orbit places them at system origin.
   for (const node of nodes.values()) {
@@ -79,8 +90,8 @@ export function buildHierarchy(system: SystemSnapshot): BodyTree {
  */
 export function systemAnchorId(tree: BodyTree): number | null {
   const rootZero = tree.nodes.get(0);
-  const freeStars = [...tree.nodes.values()].filter(node => node.kind === 'Star' && node.parentId === null);
-  return rootZero && rootZero.parentId === null && (rootZero.kind === 'Star' || rootZero.kind === 'Barycentre')
+  const freeStars = [...tree.nodes.values()].filter(node => node.kind === 'Star' && node.parentId === null && !node.parentConflict);
+  return rootZero && !rootZero.parentConflict && rootZero.parentId === null && (rootZero.kind === 'Star' || rootZero.kind === 'Barycentre')
     ? 0 : freeStars.length === 1 ? freeStars[0].id : null;
 }
 
@@ -90,13 +101,14 @@ export function positionsAt(
   scaleContext?: SystemDisplayScaleContext
 ): Map<number, Vector3 | null> {
   const cache = new Map<number, Vector3 | null>();
+  if (!Number.isFinite(utcMs)) return new Map([...tree.nodes.keys()].map(id => [id, null]));
   const stack = new Set<number>();
   const anchorId = systemAnchorId(tree);
   function solve(id: number): Vector3 | null {
     if (cache.has(id)) return cache.get(id) ?? null;
     if (stack.has(id)) { cache.set(id, null); return null; }
     const node = tree.nodes.get(id);
-    if (!node) return null;
+    if (!node || node.parentConflict) { cache.set(id, null); return null; }
     stack.add(id);
     let value: Vector3 | null = null;
     if (node.parentId === null) {
@@ -105,10 +117,13 @@ export function positionsAt(
       const parent = solve(node.parentId);
       if (parent && node.orbit.elements) {
         const offset = offsetAtTime(node.orbit.elements, utcMs);
-        const delta = mode === 'logarithmic' && scaleContext
+        const delta = !finitePosition(offset) ? null : mode === 'logarithmic' && scaleContext
           ? mapParentOffset(node.parentId, offset, scaleContext)
           : displayOffset(offset, mode, linearMetresPerUnit);
-        value = { x: parent.x + delta.x, y: parent.y + delta.y, z: parent.z + delta.z };
+        if (delta) {
+          const position = { x: parent.x + delta.x, y: parent.y + delta.y, z: parent.z + delta.z };
+          if (finitePosition(position)) value = position;
+        }
       }
     }
     stack.delete(id);

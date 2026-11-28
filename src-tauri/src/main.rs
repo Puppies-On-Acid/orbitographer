@@ -209,6 +209,43 @@ async fn refresh_catalog(state: tauri::State<'_, AppState>) -> Result<ImportRepo
     .map_err(|err| err.to_string())?
 }
 
+/// Only the packaged app origin or the configured debug development server
+/// may navigate the privileged main WebView. External URLs have no IPC there.
+fn allowed_navigation(url: &tauri::Url, development: bool) -> bool {
+    if !url.username().is_empty() || url.password().is_some() {
+        return false;
+    }
+    match (url.scheme(), url.host_str(), url.port_or_known_default()) {
+        ("http", Some("127.0.0.1"), Some(1420)) => development,
+        ("http", Some("tauri.localhost"), Some(80)) => cfg!(windows),
+        ("tauri", Some("localhost"), None) => !cfg!(windows),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn main_webview_navigation_allows_only_the_exact_application_origin() {
+    let allows = |url: &str, dev| allowed_navigation(&tauri::Url::parse(url).unwrap(), dev);
+    let app_origin = if cfg!(windows) { "http://tauri.localhost" } else { "tauri://localhost" };
+    assert!(allows(&format!("{app_origin}/index.html?scene=demo#top"), false));
+    assert!(allows("http://127.0.0.1:1420/", true));
+    assert!(!allows("http://127.0.0.1:1420/", false));
+    for url in [
+        "https://example.invalid/",
+        "http://tauri.localhost.example.invalid/",
+        "http://tauri.localhost:1420/",
+        "http://user@tauri.localhost/",
+        "file:///C:/example.html",
+        "data:text/html,example",
+        "about:blank",
+        "http://localhost:1420/",
+    ] {
+        assert!(!allows(url, true), "{url}");
+        assert!(!allows(url, false), "{url}");
+    }
+}
+
 fn main() {
     tauri::Builder::default()
         .setup(|app| {
@@ -218,6 +255,17 @@ fn main() {
                 storage: Arc::new(storage),
                 background: background_tasks::BackgroundTasks::new(app.handle().clone()),
             });
+            let window = app
+                .config()
+                .app
+                .windows
+                .iter()
+                .find(|window| window.label == "main")
+                .ok_or_else(|| std::io::Error::other("Main window configuration missing"))?;
+            tauri::WebviewWindowBuilder::from_config(app, window)?
+                .on_navigation(|url| allowed_navigation(url, tauri::is_dev()))
+                .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+                .build()?;
             Ok(())
         })
         .on_window_event(|window, event| {
