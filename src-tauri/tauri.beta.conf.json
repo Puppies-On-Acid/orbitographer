@@ -17,7 +17,7 @@
     "copyright": "Unofficial Elite Dangerous companion; not affiliated with Frontier Developments.",
     "category": "Utility",
     "shortDescription": "Orbitographer Beta: unofficial Elite Dangerous exploration orrery",
-    "longDescription": "Unsigned test installer for Orbitographer Beta. Uses a separate application identity and data folder. Not a public release.",
+    "longDescription": "Unsigned Beta build of Orbitographer, an unofficial Elite Dangerous exploration companion. Installs for the current Windows user with its own application identity and data folders.",
     "resources": {
       "../.local/m7-beta/THIRD-PARTY-NOTICES.txt": "THIRD-PARTY-NOTICES.txt"
     },

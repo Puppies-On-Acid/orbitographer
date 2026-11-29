@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { verifyNsis, activeNsisLines } from '../scripts/m7/audit-beta-installer.mjs';
+import { verifyNsis, activeNsisLines, serializeBetaIndexHtml } from '../scripts/m7/audit-beta-installer.mjs';
 
 const base = JSON.parse(readFileSync(new URL('../src-tauri/tauri.conf.json', import.meta.url), 'utf8'));
 const overlay = JSON.parse(readFileSync(new URL('../src-tauri/tauri.beta.conf.json', import.meta.url), 'utf8'));
+const version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version as string;
 
 test('Beta NSIS uses a per-user install isolated from development and legacy installs', () => {
   assert.equal(base.identifier, 'dev.orbitographer.beta');
@@ -23,6 +24,17 @@ test('Beta NSIS uses a per-user install isolated from development and legacy ins
     'THIRD-PARTY-NOTICES.txt');
   assert.notEqual(base.identifier, 'dev.orbitographer.app');
   assert.notEqual(base.identifier, 'dev.orbitographer.alpha');
+});
+
+test('Beta installer metadata identifies an unsigned Beta build of the canonical version', () => {
+  assert.equal(base.version, '../package.json');
+  assert.equal(overlay.version, undefined, 'the overlay must not pin its own version');
+  assert.match(overlay.bundle.longDescription, /^Unsigned Beta build of Orbitographer\b/);
+  assert.doesNotMatch(JSON.stringify(overlay.bundle), /test installer|not a public release/i);
+  assert.match(overlay.bundle.copyright, /not affiliated with Frontier Developments/);
+  assert.equal(overlay.bundle.windows.nsis.installMode, 'currentUser');
+  assert.equal(overlay.bundle.createUpdaterArtifacts, undefined, 'no automatic updater at this stage');
+  assert.equal(overlay.plugins, undefined);
 });
 
 function fixture(text: string, callback: (filename: string) => void) {
@@ -51,6 +63,16 @@ const script = [
   'Delete "$INSTDIR\\uninstall.exe"',
   'SectionEnd'
 ].join('\n');
+
+test('Beta NSIS verifier checks the displayed version against package.json', () => {
+  fixture('!define VERSION "' + version + '"\n' + script, filename => {
+    assert.equal(verifyNsis(filename, version).version, version);
+  });
+  fixture('!define VERSION "0.5.6"\n' + script, filename => {
+    assert.throws(() => verifyNsis(filename, version), /differs from package\.json/);
+  });
+  fixture(script, filename => assert.throws(() => verifyNsis(filename, version)));
+});
 
 test('Beta NSIS verifier accepts only the intended current-user identity', () => fixture(script, filename => {
   const result = verifyNsis(filename);
@@ -134,4 +156,31 @@ test('Beta installer compares scalar Rust version and MSVC host, not a PowerShel
   assert.match(script, /\$rustHost\s*=\s*\(\[regex\]::Match\(\$rust,/);
   assert.doesNotMatch(script, /\$rust\s+-notmatch/);
   assert.match(script, /x86_64-pc-windows-msvc/);
+});
+
+test('Beta entry page accepts the pinned CSP serialization and retains meaningful HTML bytes', () => {
+  const source = [
+    '<!doctype html>', '<html lang="en">', '  <head>',
+    '    <meta charset="UTF-8" />',
+    '    <script type="module" crossorigin src="/assets/index-abcd.js"></script>',
+    '    <link rel="stylesheet" crossorigin href="/assets/index-abcd.css">',
+    '  </head>', '  <body>', '    <div id="root"></div>', '  </body>', '</html>', ''
+  ].join('\n');
+  const serialized = [
+    '<!DOCTYPE html><html lang="en"><head>',
+    '    <meta charset="UTF-8">',
+    '    <script type="module" crossorigin="" src="/assets/index-abcd.js"></script>',
+    '    <link rel="stylesheet" crossorigin="" href="/assets/index-abcd.css">',
+    '  </head>', '  <body>', '    <div id="root"></div>', '  ', '', '</body></html>'
+  ].join('\n');
+  assert.equal(serializeBetaIndexHtml(source), serialized);
+  assert.equal(serializeBetaIndexHtml(source.replaceAll('\n', '\r\n')), serialized);
+  for (const changed of [
+    source.replace('/assets/index-abcd.js', '/assets/other.js'),
+    source.replace('/assets/index-abcd.css', '/assets/other.css'),
+    source.replace('crossorigin src', 'crossorigin="use-credentials" src'),
+    source.replace('<div id="root">', '<div id="other">')
+  ]) {
+    assert.notEqual(serializeBetaIndexHtml(changed), serialized);
+  }
 });

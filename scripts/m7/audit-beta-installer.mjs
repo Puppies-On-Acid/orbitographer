@@ -111,8 +111,23 @@ function cargoBuildMatch(compiled, packaged) {
   }
   return { identical: false, changedBytes: changed };
 }
+// Tauri's CSP build parses and reserializes the Vite entry page, even
+// when all scripts are external. Account for the observed serialization
+// only. URLs, attributes, text and other assets still require exact bytes.
+export function serializeBetaIndexHtml(html) {
+  return html.replaceAll('\r\n', '\n')
+    .replace(/^<!doctype html>\n<html lang="en">\n  <head>/, '<!DOCTYPE html><html lang="en"><head>')
+    .replace(/^(    <meta\b[^<>\n]*) \/>$/gm, '$1>')
+    .replace(/^(    <(?:script type="module"|link rel="stylesheet")) crossorigin(?= (?:src|href)="\/assets\/)/gm, '$1 crossorigin=""')
+    .replace(/\n  <\/body>\n<\/html>\n$/, '\n  \n\n</body></html>');
+}
 function verifyEmbedded(targetDir, exe, decodedFolder) {
   const dist = filesUnder(path.join(root, 'dist'));
+  const index = dist.find(file => file.relative === 'index.html');
+  if (!index) fail('audited dist is missing its entry page');
+  const indexBytes = read(index.path);
+  const indexHash = digest(indexBytes);
+  const serializedIndexHash = digest(Buffer.from(serializeBetaIndexHtml(indexBytes.toString('utf8'))));
   const compiled = read(exe);
   const buildRoot = path.join(targetDir, 'release','build');
   const blobDirs = existsSync(buildRoot) ? readdirSync(buildRoot)
@@ -130,11 +145,14 @@ function verifyEmbedded(targetDir, exe, decodedFolder) {
     let error = null;
     for (const file of readdirSync(directory)) {
       const packed = read(path.join(directory,file));
-      const decoded = decode(packed).find(v=>pending.get(digest(v))?.length);
+      const decoded = decode(packed).map(bytes => {
+        const hash = digest(bytes);
+        return { bytes, hash: hash === serializedIndexHash && !pending.get(hash)?.length ? indexHash : hash };
+      }).find(item => pending.get(item.hash)?.length);
       if (!decoded) { error = 'blob not present in audited dist: '+file; break; }
       if (compiled.indexOf(packed)<0) { error = 'blob not found in packaged executable: '+file; break; }
-      const match = pending.get(digest(decoded)).shift();
-      mapped.push({relative:match.relative,bytes:decoded});
+      const match = pending.get(decoded.hash).shift();
+      mapped.push({relative:match.relative,bytes:decoded.bytes});
     }
     const leftovers = [...pending.values()].flat();
     if (!error && leftovers.length) error = 'unembedded dist assets: '+leftovers.length;
@@ -177,9 +195,14 @@ export function activeNsisLines(source, mode) {
   }
   return lines;
 }
-export function verifyNsis(file) {
+export function verifyNsis(file, expectedVersion = null) {
   const source = read(file).toString('utf8');
   const define = name => new RegExp('^!define\\s+'+name+'\\s+"([^"]*)"','m').exec(source)?.[1] || null;
+  // Windows shows this as the installed version (Installed apps, DisplayVersion).
+  const version = define('VERSION');
+  if (expectedVersion !== null && version !== expectedVersion) {
+    fail('NSIS version '+version+' differs from package.json '+expectedVersion);
+  }
   const mode=define('INSTALLMODE'), product=define('PRODUCTNAME'),
     binary=define('MAINBINARYNAME'), identifier=define('BUNDLEID');
   if (mode!=='currentUser' || product!==BETA.product ||
@@ -215,11 +238,16 @@ export function verifyNsis(file) {
   if (registrations.length !== 1 || !registrations[0].includes('uninstall.exe')) {
     fail('NSIS uninstall registry entry must point to the generated uninstaller');
   }
-  return {mode,identity:{product,binary,identifier},fileCommands:files.length,executionLevel:levels[0],
+  return {mode,version,identity:{product,binary,identifier},fileCommands:files.length,executionLevel:levels[0],
     uninstaller:{generatedOnInstall:true,sectionPresent:true,removesUninstaller:true,registryEntry:true}};
 }
 export function auditBetaInstaller({installer,targetDir,work,notices}) {
   if (!existsSync(installer)) fail('installer does not exist');
+  // One canonical version: package.json drives the filename, NSIS and the UI.
+  const version = JSON.parse(read(path.join(root,'package.json')).toString('utf8')).version;
+  if (path.basename(installer) !== BETA.product+'_'+version+'_x64-setup.exe') {
+    fail('installer filename does not match package.json version '+version);
+  }
   if (!existsSync(notices)) fail('generated third-party notices missing');
   const extracted=extract(installer,work);
   const loose=extracted.filter(x=>!x.relative.startsWith('$PLUGINSDIR/'));
@@ -246,9 +274,9 @@ export function auditBetaInstaller({installer,targetDir,work,notices}) {
   const compiled=read(path.join(targetDir,'release',BETA.binary));
   const cargo=cargoBuildMatch(compiled,exe);
   const embedded=verifyEmbedded(targetDir,path.join(work,BETA.binary),path.join(work,'_decoded_review'));
-  const nsis=verifyNsis(path.join(targetDir,'release','nsis','x64','installer.nsi'));
+  const nsis=verifyNsis(path.join(targetDir,'release','nsis','x64','installer.nsi'),version);
   const report={
-    status:'AUDITED_NOT_RELEASED',installer:path.basename(installer),
+    status:'AUDITED_NOT_RELEASED',version,installer:path.basename(installer),
     installerBytes:read(installer).length,installerSha256:digest(read(installer)),
     exeSha256:digest(exe),noticesSha256:digest(bundledNotices),
     identity:BETA,entries:extracted.map(x=>x.relative).sort(),

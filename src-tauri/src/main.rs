@@ -173,7 +173,7 @@ async fn refresh_catalog(state: tauri::State<'_, AppState>) -> Result<ImportRepo
             let mut started = false;
             let result = catalog::import_journals_with_progress(&active.database, journal, &mut |progress| {
                 if !started {
-                    activity.start(background_tasks::JOURNAL_ID, "Journal catalog indexing");
+                    activity.start(background_tasks::JOURNAL_ID, background_tasks::JOURNAL_LABEL);
                     started = true;
                 }
                 activity.progress(
@@ -186,21 +186,35 @@ async fn refresh_catalog(state: tauri::State<'_, AppState>) -> Result<ImportRepo
                 );
             });
             match &result {
-                Ok(report) if started => {
-                    let message = format!(
-                        "Catalog ready · {} systems indexed · {} new events",
-                        report.system_count, report.processed_events
+                Ok(report) => {
+                    let deferred = report.deferred_journal_files;
+                    let message = if started && deferred > 0 {
+                        format!(
+                            "Catalog partially updated · {} systems indexed · {} new events · {} journal file(s) \
+                             deferred and will be retried",
+                            report.system_count, report.processed_events, deferred
+                        )
+                    } else if started {
+                        format!(
+                            "Catalog ready · {} systems indexed · {} new events",
+                            report.system_count, report.processed_events
+                        )
+                    } else {
+                        format!(
+                            "Journal indexing recovered · catalog up to date · {} systems indexed",
+                            report.system_count
+                        )
+                    };
+                    let complete = deferred == 0;
+                    activity.settle_journal(
+                        started,
+                        background_tasks::JournalRefresh::Succeeded { message: &message, complete },
                     );
-                    activity.finish(background_tasks::JOURNAL_ID, Ok(message.as_str()));
                 }
                 Err(err) => {
-                    if !started {
-                        activity.start(background_tasks::JOURNAL_ID, "Journal catalog indexing");
-                    }
                     let message = err.to_string();
-                    activity.finish(background_tasks::JOURNAL_ID, Err(message.as_str()));
+                    activity.settle_journal(started, background_tasks::JournalRefresh::Failed(&message));
                 }
-                _ => {} // Unchanged journal polling never makes a visible task.
             }
             result
         })
