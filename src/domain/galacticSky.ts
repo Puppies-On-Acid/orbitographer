@@ -435,9 +435,25 @@ export function diffuseFloor(observer: EliteGalacticVector): number {
   const percentile = m.floorPercentile + (m.floorPercentileDense - m.floorPercentile) * dense;
   for (const [v, w] of samples) { acc += w; if (acc >= percentile * totalWeight) { value = v; break; } }
   const floor = m.floorFraction * value;
+  primeDiffuseFloor(observer, floor);
+  return floor;
+}
+
+const floorKey = (observer: EliteGalacticVector) => `${observer.x},${observer.y},${observer.z}`;
+/** True when `diffuseFloor(observer)` would return a cached value (no CPU work). */
+export function diffuseFloorCached(observer: EliteGalacticVector): boolean {
+  return floorCache.has(floorKey(observer));
+}
+/**
+ * Package B-R: store a floor computed elsewhere (the sky-input Web Worker runs
+ * this same pure function on the same engine, so the value is identical).
+ * Same 16-entry bound as a local computation.
+ */
+export function primeDiffuseFloor(observer: EliteGalacticVector, floor: number): void {
+  const key = floorKey(observer);
+  floorCache.delete(key);
   floorCache.set(key, floor);
   if (floorCache.size > 16) floorCache.delete(floorCache.keys().next().value as string);
-  return floor;
 }
 
 // ---------------------------------------------------------------------------
@@ -608,9 +624,39 @@ export function skyStars(request: GalacticSkyRequest): SkyStars {
     depth[n] = bright ? 0.15 : 1;
   }
   const stars = { directions, colors, sizes, depth, count: total };
-  starCache.set(request.key, stars);
-  if (starCache.size > 4) starCache.delete(starCache.keys().next().value as string);
+  primeSkyStars(request.key, stars);
   return stars;
+}
+
+/** True when `skyStars` has this request key cached (no CPU work). */
+export function skyStarsCached(key: string): boolean {
+  return starCache.has(key);
+}
+/**
+ * Package B-R: store a star population computed elsewhere (the sky-input Web
+ * Worker runs `skyStars` itself, so the arrays are bit-identical). Same
+ * 4-entry bound as a local computation.
+ */
+export function primeSkyStars(key: string, stars: SkyStars): void {
+  starCache.delete(key);
+  starCache.set(key, stars);
+  if (starCache.size > 4) starCache.delete(starCache.keys().next().value as string);
+}
+
+/** Everything a Galactic sky needs from the CPU before its GPU bake. */
+export interface SkyInputs { readonly key: string; readonly stars: SkyStars; readonly floor: number | null }
+/**
+ * Package B-R: the CPU-only Galactic sky inputs for one request (star
+ * population and, for positional skies, the diffuse floor). Pure: the Web
+ * Worker and the main-thread fallback call this one function, so both produce
+ * exactly what `skyStars`/`diffuseFloor` produce for the bake.
+ */
+export function computeSkyInputs(request: GalacticSkyRequest): SkyInputs {
+  return { key: request.key, stars: skyStars(request), floor: request.observer ? diffuseFloor(request.observer) : null };
+}
+/** True when both inputs of `request` are cached (the bake does no CPU sky work). */
+export function skyInputsCached(request: GalacticSkyRequest): boolean {
+  return skyStarsCached(request.key) && (!request.observer || diffuseFloorCached(request.observer));
 }
 
 // ---------------------------------------------------------------------------

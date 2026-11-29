@@ -103,8 +103,9 @@ test('scene construction defers the Galactic sky to separate tasks; both viewers
   const orrery = read('../src/rendering/OrreryScene.tsx'), preview = read('../src/rendering/BodyPreview3D.tsx');
   // No synchronous sky bake inside the scene-construction task.
   assert.doesNotMatch(orrery, /builtSkyAddressRef\.current = tree\.address;\s*sceneSky\.apply\(/);
-  // CPU model, then bake + async preparation, each in its own task; cancelled on cleanup.
-  assert.match(orrery, /sceneSky\.warm\(skyViewRef\.current\);\s*skyTimer = window\.setTimeout\(\(\) => \{\s*if \(disposed\) return;\s*applySky\(\);/);
+  // Package B-R: CPU inputs (sky-input worker) and bake programs (async) are
+  // prepared first; the bake and scene preparation follow in a later task.
+  assert.match(orrery, /skyTimer = window\.setTimeout\(\(\) => \{\s*if \(disposed\) return;\s*void sceneSky\.commitWhenReady\(\(\) => skyViewRef\.current, skyCancelled\)\.then\(\(\) => \{\s*if \(disposed\) return;\s*applySky\(\);/);
   assert.match(orrery, /clearTimeout\(skyTimer\)/);
   assert.match(orrery, /uploadTexturesWithinBudget\(renderer, scene\)/);
   assert.match(preview, /ready && renderVisibility\.visible\(\) && uploadTexturesWithinBudget\(renderer, scene\)/);

@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import type { TerrestrialRecipe } from '../domain/terrestrialRecipe.ts';
 import type { AerosolAppearance, CloudDeck } from '../domain/atmosphericClouds.ts';
-import { requestCloudBake, requestTerrestrialBake } from './terrestrialTextureCache.ts';
-import { BAKE_PRIORITY } from './bakeScheduler.ts';
-import type { BakePriority } from './bakeScheduler.ts';
+import { releaseTerrestrialBake, requestCloudBake, requestTerrestrialBake, retainTerrestrialBake } from './terrestrialTextureCache.ts';
+import { BAKE_PRIORITY, bakeRequestOptions } from './bakeScheduler.ts';
+import type { BakePolicy, BakePriority } from './bakeScheduler.ts';
 import type { DisplayLightSet } from './lightingDisplay.ts';
 import type { AtmosphereOptics } from '../domain/atmosphereOptics.ts';
 import { configurePhysicalLighting } from './physicalLightMaterial.ts';
@@ -70,25 +70,29 @@ function fill(texture: THREE.DataTexture, data: Uint8Array, width: number, heigh
  * pending `onSettled` callbacks.
  */
 export function createTerrestrialTextures(recipe: TerrestrialRecipe, maxAnisotropy: number,
-  priority: BakePriority = BAKE_PRIORITY.scene): TerrestrialTextures {
+  priority: BakePriority | BakePolicy = BAKE_PRIORITY.scene): TerrestrialTextures {
   const tone: [number, number, number, number] = recipe.planetClass === 'water' ? [24, 52, 84, 255]
     : recipe.planetClass === 'earth' ? [52, 74, 92, 255] : recipe.planetClass === 'ammonia' ? [120, 98, 70, 255] : [128, 120, 110, 255];
   const map = placeholder(tone, THREE.SRGBColorSpace, maxAnisotropy);
   const normalMap = placeholder([128, 128, 255, 255], THREE.NoColorSpace, maxAnisotropy);
   const roughnessMap = placeholder([217, 217, 217, 255], THREE.NoColorSpace, maxAnisotropy);
-  let state: TerrestrialState = 'generating', milliseconds = 0, disposed = false;
+  let state: TerrestrialState = 'generating', milliseconds = 0, disposed = false, retained = false;
+  const liveKey = recipe.surfaceKey ?? recipe.key;
   const callbacks: Array<(state: TerrestrialState) => void> = [];
   const settle = (next: TerrestrialState) => {
     state = next;
     for (const callback of callbacks.splice(0)) callback(next);
   };
   const request = new AbortController();
-  void requestTerrestrialBake(recipe, { priority, signal: request.signal }).then(result => {
+  void requestTerrestrialBake(recipe, bakeRequestOptions(priority, request.signal)).then(result => {
     if (disposed) return;
     const bake = result.bake;
     fill(map, bake.albedo, bake.width, bake.height);
     fill(normalMap, bake.normal, bake.width, bake.height);
     fill(roughnessMap, bake.roughness, bake.width, bake.height);
+    // Package B-R: shown now, so later requests for this key share the arrays.
+    retainTerrestrialBake(liveKey, result);
+    retained = true;
     milliseconds = result.milliseconds;
     settle('ready');
   }).catch(error => {
@@ -105,6 +109,7 @@ export function createTerrestrialTextures(recipe: TerrestrialRecipe, maxAnisotro
       disposed = true;
       request.abort();
       callbacks.length = 0;
+      if (retained) { retained = false; releaseTerrestrialBake(liveKey); }
       map.dispose(); normalMap.dispose(); roughnessMap.dispose();
     }
   };
@@ -140,7 +145,7 @@ export interface TerrestrialShells {
  * atmosphere shell (atmosphereMaterial.ts) draws the one and only rim.
  */
 export function createTerrestrialShells(deck: CloudDeck | null, optics: AtmosphereOptics | null, ringShadow: RingShadowSource | null,
-  aerosol: AerosolAppearance | null, maxAnisotropy: number, redraw: () => void, priority: BakePriority = BAKE_PRIORITY.scene,
+  aerosol: AerosolAppearance | null, maxAnisotropy: number, redraw: () => void, priority: BakePriority | BakePolicy = BAKE_PRIORITY.scene,
   deferSmallDeck = false): TerrestrialShells | null {
   if (!deck) return null;
   const cloudTexture = placeholder([255, 255, 255, 0], THREE.SRGBColorSpace, maxAnisotropy);
@@ -150,7 +155,7 @@ export function createTerrestrialShells(deck: CloudDeck | null, optics: Atmosphe
     if (started) return;
     started = true;
     generating = true;
-    void requestCloudBake(deck, { priority, signal: request.signal }).then(result => {
+    void requestCloudBake(deck, bakeRequestOptions(priority, request.signal)).then(result => {
       if (request.signal.aborted) return;
       fill(cloudTexture, result.data, result.width, result.height);
       milliseconds = result.milliseconds;

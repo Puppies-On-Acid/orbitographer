@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { einsteinImpact, LENS_SHADER_CONSTANTS, lensExtent } from '../domain/blackHoleLens.ts';
 import { SCENE_BACKGROUND, SCENE_STAR_COLOR, SCENE_STAR_OPACITY } from './backgroundStars.ts';
+import { prepareSceneAsync } from './scenePreparation.ts';
 
 export const BLACK_HOLE_LENS_VERSION = 'black-hole-lens-1';
 
@@ -18,17 +19,35 @@ export interface LensSky {
   encoding?: 'linear-points' | 'display';
 }
 
-export function createLensSky(renderer: THREE.WebGLRenderer, positions: Float32Array,
-  weights: Float32Array | null, size: number, options: { nebula?: boolean } = {}): LensSky {
-  const target = new THREE.WebGLCubeRenderTarget(size, {
-    type: THREE.UnsignedByteType, generateMipmaps: true, depthBuffer: false,
-    minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter
-  });
-  target.texture.colorSpace = THREE.NoColorSpace;
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geometry.setAttribute('starWeight', new THREE.BufferAttribute(weights ?? new Float32Array(positions.length / 3).fill(1), 1));
-  const material = new THREE.ShaderMaterial({
+/**
+ * Package B-R (BRA-B-001): the lens-cube programs are retained per renderer
+ * and compiled asynchronously BEFORE the cube render (the inspector built this
+ * cube during scene construction, linking both programs synchronously on
+ * first use). The same material objects draw the cube, so the prepared
+ * program is the drawn one; a render target is bound while compiling, as for
+ * the cube draw. At most two programs per renderer.
+ */
+interface LensSkyKit {
+  readonly bindTarget: THREE.WebGLRenderTarget;
+  stars: THREE.ShaderMaterial | null;
+  nebula: THREE.ShaderMaterial | null;
+  nebulaGeometry: THREE.SphereGeometry | null;
+  readonly ready: Set<string>;
+  readonly pending: Map<string, Promise<void>>;
+  disposed: boolean;
+}
+const lensKits = new WeakMap<THREE.WebGLRenderer, LensSkyKit>();
+function lensKitFor(renderer: THREE.WebGLRenderer): LensSkyKit {
+  let kit = lensKits.get(renderer);
+  if (!kit || kit.disposed) {
+    kit = { bindTarget: new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false }), stars: null, nebula: null, nebulaGeometry: null,
+      ready: new Set(), pending: new Map(), disposed: false };
+    lensKits.set(renderer, kit);
+  }
+  return kit;
+}
+function lensStarMaterial(kit: LensSkyKit): THREE.ShaderMaterial {
+  kit.stars ??= new THREE.ShaderMaterial({
     uniforms: { starColor: { value: new THREE.Color(SCENE_STAR_COLOR) }, starAlpha: { value: SCENE_STAR_OPACITY } },
     vertexShader: `attribute float starWeight; varying float vStarWeight;
       void main() { vStarWeight = starWeight; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
@@ -38,14 +57,100 @@ export function createLensSky(renderer: THREE.WebGLRenderer, positions: Float32A
     blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
     depthTest: false, depthWrite: false, toneMapped: false
   });
+  return kit.stars;
+}
+const lensKeys = (options: { nebula?: boolean }) => options.nebula ? ['stars', 'nebula'] : ['stars'];
+/** True when the lens-cube programs for `options` finished (or failed) asynchronous preparation. */
+export function lensSkyProgramsReady(renderer: THREE.WebGLRenderer, options: { nebula?: boolean } = {}): boolean {
+  const kit = lensKits.get(renderer);
+  return !!kit && !kit.disposed && lensKeys(options).every(key => kit.ready.has(key));
+}
+/** Compile the lens-cube programs without blocking (never rejects; shared per variant). */
+export function prepareLensSkyPrograms(renderer: THREE.WebGLRenderer, options: { nebula?: boolean } = {},
+  cancelled: () => boolean = () => false): Promise<void> {
+  const kit = lensKitFor(renderer);
+  const waits: Promise<void>[] = [];
+  for (const key of lensKeys(options)) {
+    if (kit.ready.has(key)) continue;
+    let pending = kit.pending.get(key);
+    if (!pending) {
+      const scene = new THREE.Scene();
+      const probe = new THREE.BufferGeometry();
+      if (key === 'stars') {
+        probe.setAttribute('position', new THREE.BufferAttribute(new Float32Array(3), 3));
+        probe.setAttribute('starWeight', new THREE.BufferAttribute(new Float32Array(1), 1));
+        scene.add(new THREE.Points(probe, lensStarMaterial(kit)));
+      } else {
+        const { geometry, material } = lensNebula(kit);
+        scene.add(new THREE.Mesh(geometry, material));
+      }
+      for (const child of scene.children) child.frustumCulled = false;
+      const stop = () => kit.disposed || renderer.getContext().isContextLost();
+      const previous = renderer.getRenderTarget();
+      let started: Promise<void>;
+      renderer.setRenderTarget(kit.bindTarget);
+      try { started = prepareSceneAsync(renderer, scene, new THREE.PerspectiveCamera(), stop); }
+      catch (error) { started = Promise.reject(error); }
+      finally { renderer.setRenderTarget(previous); }
+      pending = started.then(() => { if (!stop()) kit.ready.add(key); }, () => { if (!kit.disposed) kit.ready.add(key); })
+        .finally(() => { kit.pending.delete(key); probe.dispose(); });
+      kit.pending.set(key, pending);
+    }
+    waits.push(pending);
+  }
+  if (!waits.length) return Promise.resolve();
+  return new Promise(resolve => {
+    let done = false;
+    const finish = () => { if (!done) { done = true; resolve(); } };
+    void Promise.all(waits).then(finish, finish);
+    const poll = () => { if (done) return; if (cancelled()) finish(); else setTimeout(poll, 25); };
+    setTimeout(poll, 25);
+  });
+}
+/** Release a renderer's lens-cube kit (safe to call twice). */
+export function releaseLensSkyKit(renderer: THREE.WebGLRenderer) {
+  const kit = lensKits.get(renderer);
+  if (!kit) return;
+  kit.disposed = true;
+  lensKits.delete(renderer);
+  kit.stars?.dispose(); kit.nebula?.dispose(); kit.nebulaGeometry?.dispose(); kit.bindTarget.dispose();
+}
+
+export function createLensSky(renderer: THREE.WebGLRenderer, positions: Float32Array,
+  weights: Float32Array | null, size: number, options: { nebula?: boolean } = {}): LensSky {
+  const target = new THREE.WebGLCubeRenderTarget(size, {
+    type: THREE.UnsignedByteType, generateMipmaps: true, depthBuffer: false,
+    minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter
+  });
+  target.texture.colorSpace = THREE.NoColorSpace;
+  const kit = lensKitFor(renderer);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute('starWeight', new THREE.BufferAttribute(weights ?? new Float32Array(positions.length / 3).fill(1), 1));
+  const material = lensStarMaterial(kit);
   const scene = new THREE.Scene();
   const points = new THREE.Points(geometry, material);
   points.renderOrder = 1;
   scene.add(points);
   // Inspector studio sky only: a faint ORIGINAL procedural band (not an
   // observed Milky Way) whose continuous structure makes lens warping legible.
-  const nebulaGeometry = options.nebula ? new THREE.SphereGeometry(1500, 64, 32) : null;
-  const nebulaMaterial = options.nebula ? new THREE.ShaderMaterial({
+  const band = options.nebula ? lensNebula(kit) : null;
+  if (band) scene.add(new THREE.Mesh(band.geometry, band.material));
+  const camera = new THREE.CubeCamera(1, 3000, target);
+  const clear = new THREE.Color(), alpha = renderer.getClearAlpha();
+  renderer.getClearColor(clear);
+  renderer.setClearColor(0x000000, 0);
+  camera.update(renderer, scene);
+  renderer.setClearColor(clear, alpha);
+  // The kit keeps its materials and band geometry (their programs stay compiled).
+  geometry.dispose();
+  return { texture: target.texture, bytes: Math.round(size * size * 6 * 4 * 4 / 3), dispose: () => target.dispose() };
+}
+
+/** The inspector's original procedural band (kit-retained; shader unchanged). */
+function lensNebula(kit: LensSkyKit): { geometry: THREE.SphereGeometry; material: THREE.ShaderMaterial } {
+  kit.nebulaGeometry ??= new THREE.SphereGeometry(1500, 64, 32);
+  kit.nebula ??= new THREE.ShaderMaterial({
     vertexShader: `varying vec3 vSkyDir; void main() { vSkyDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
     fragmentShader: `varying vec3 vSkyDir;
       float skyHash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
@@ -65,16 +170,8 @@ export function createLensSky(renderer: THREE.WebGLRenderer, positions: Float32A
       }`,
     side: THREE.BackSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
     depthTest: false, depthWrite: false, toneMapped: false
-  }) : null;
-  if (nebulaGeometry && nebulaMaterial) scene.add(new THREE.Mesh(nebulaGeometry, nebulaMaterial));
-  const camera = new THREE.CubeCamera(1, 3000, target);
-  const clear = new THREE.Color(), alpha = renderer.getClearAlpha();
-  renderer.getClearColor(clear);
-  renderer.setClearColor(0x000000, 0);
-  camera.update(renderer, scene);
-  renderer.setClearColor(clear, alpha);
-  geometry.dispose(); material.dispose(); nebulaGeometry?.dispose(); nebulaMaterial?.dispose();
-  return { texture: target.texture, bytes: Math.round(size * size * 6 * 4 * 4 / 3), dispose: () => target.dispose() };
+  });
+  return { geometry: kit.nebulaGeometry, material: kit.nebula };
 }
 
 const { WEAK_FIRST, WEAK_SECOND, STRONG_OFFSET } = LENS_SHADER_CONSTANTS;

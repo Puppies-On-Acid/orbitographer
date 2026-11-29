@@ -23,6 +23,10 @@ import { SCENE_BACKGROUND } from './backgroundStars.ts';
 import { createBlackHoleLens } from './blackHoleLens.ts';
 import type { BlackHoleLens, LensSky } from './blackHoleLens.ts';
 import { createSceneSky } from './sceneSky.ts';
+import { BAKE_PRIORITY, BAKE_RANK } from './bakeScheduler.ts';
+import type { BakePolicy } from './bakeScheduler.ts';
+import { releaseGalacticSkyKit } from './galacticSky.ts';
+import { releaseLensSkyKit } from './blackHoleLens.ts';
 import { nextRenderDue } from './renderPacing.ts';
 import type { SkyBakeLayer } from './galacticSky.ts';
 import { useSkyView, type SkyView } from './skyView.ts';
@@ -33,8 +37,9 @@ import type { EnvironmentFit } from '../domain/youngStarEnvironment.ts';
 import * as THREE from 'three';
 import { createRenderDiagnostics } from './renderDiagnostics.ts';
 import { releaseWebGLRenderer, resetSceneDiagnostics } from './webglLifecycle.ts';
-import { uploadTexturesWithinBudget } from './uploadBudget.ts';
-import { prepareSceneAsync } from './scenePreparation.ts';
+import { loadDecodedTexture, uploadsDrained, uploadTexturesWithinBudget } from './uploadBudget.ts';
+import { compileSubmissionsDrained, createRetirement, prepareSceneAsync } from './scenePreparation.ts';
+import type { Retirement } from './scenePreparation.ts';
 import { observeRenderVisibility } from './renderVisibility.ts';
 import { installOrbitGestures } from './orbitGestures.ts';
 import { createOrientationGizmo } from './orientationGizmo.ts';
@@ -367,20 +372,45 @@ interface OrrerySurface {
   renderer: THREE.WebGLRenderer;
   /** webglGeneration it was created for (a context loss replaces it). */
   generation: number;
-  /** Disposers of previous scenes, run once the current scene is prepared. */
-  retired: Array<() => void>;
+  /** Package B-R (BR-F01): previous scenes' disposers, kept (at most two) until the
+   * current scene is prepared and then released without deleting programs mid-link. */
+  retirement: Retirement;
 }
 function releaseRetired(surface: OrrerySurface | null, renderer: THREE.WebGLRenderer) {
   if (!surface || surface.renderer !== renderer) return;
-  for (const retire of surface.retired.splice(0)) retire();
+  surface.retirement.releaseRetained();
+}
+/**
+ * Package B-R: ALIASED_POINT_SIZE_RANGE is a constant of the context, but
+ * `getParameter` is a synchronous round trip to the GPU process. Queried on
+ * every scene construction, it waited 580-700 ms behind a busy GPU-process
+ * main thread (e.g. the inspector's compile submission during the dense
+ * route's switch to High; baseline and remediation alike). Ask once per
+ * renderer, when its context is created.
+ */
+const pointSizeLimits = new WeakMap<THREE.WebGLRenderer, number>();
+function maxPointSizeOf(renderer: THREE.WebGLRenderer): number {
+  let limit = pointSizeLimits.get(renderer);
+  if (limit === undefined) {
+    const gl = renderer.getContext();
+    limit = Math.max(1, (gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE) as Float32Array | null)?.[1] ?? 64);
+    pointSizeLimits.set(renderer, limit);
+  }
+  return limit;
 }
 function releaseOrrerySurface(surface: OrrerySurface) {
-  for (const retire of surface.retired.splice(0)) retire();
-  const canvas = surface.renderer.domElement;
-  // Explicitly free the WebGL context slot; disposing Three resources alone
-  // can strand contexts across repeated rebuilds.
-  releaseWebGLRenderer(surface.renderer);
-  canvas.remove();
+  const { renderer } = surface;
+  renderer.domElement.remove();
+  // Package B-R (BR-F01): every pending retirement runs exactly once, then the
+  // renderer-owned sky/lens bake programs and the context slot go (disposing
+  // Three resources alone can strand contexts across rebuilds). With a live
+  // context this waits (bounded) for programs still linking; after context
+  // loss it runs at once.
+  surface.retirement.teardown(() => {
+    releaseGalacticSkyKit(renderer);
+    releaseLensSkyKit(renderer);
+    releaseWebGLRenderer(renderer);
+  });
 }
 
 export function OrreryScene({
@@ -581,7 +611,8 @@ export function OrreryScene({
       element.textContent = '3D rendering unavailable. Enable hardware acceleration / WebGL in your browser or WebView2.';
       return;
     }
-      surfaceRef.current = { renderer, generation: webglGeneration, retired: [] };
+      surfaceRef.current = { renderer, generation: webglGeneration, retirement: createRetirement(renderer) };
+      maxPointSizeOf(renderer); // once, with the new context (GPU process idle)
     }
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.setClearColor(SCENE_BACKGROUND);
@@ -721,7 +752,6 @@ export function OrreryScene({
       Math.min(3.5 * radius, 1.4 * (scaleContext.families.get(hostId)?.innerScene ?? 8))
     );
     let trackedId: number | null = previousScene?.trackedId ?? null;
-    const loader = new THREE.TextureLoader();
     const textures = new Map<string, THREE.Texture>();
     let dirty = true;
     // Set when a material's shader variant changes after preparation (e.g. a
@@ -740,8 +770,8 @@ export function OrreryScene({
       if (path === null) return null;
       const cached = textures.get(path);
       if (cached) return cached;
-      const loaded = loader.load(path, () => { dirty = true; },
-        undefined, () => { dirty = true; });
+      // Package B-R: decoded off the main thread before it is marked for upload.
+      const loaded = loadDecodedTexture(path, () => { dirty = true; }, () => { dirty = true; });
       // Normal and roughness are linear data, never sRGB albedo.
       loaded.colorSpace = dataMap ? THREE.NoColorSpace : THREE.SRGBColorSpace;
       loaded.wrapS = THREE.RepeatWrapping;
@@ -760,11 +790,18 @@ export function OrreryScene({
     const atmosphereShells: AtmosphereShell[] = [];
     const atmosphereDecks = new Map<AtmosphereShell, TerrestrialShells['mesh']>();
     const pendingAtmospheres: AtmosphereShell[] = [];
-    const terrainFor = (recipe: TerrestrialRecipe) => {
+    // Package B-R (BRA-B-002): this scene's bake requests. The selected body
+    // ranks first within the scene priority; when this scene is replaced its
+    // still-queued jobs drop to background (`bakeDemotion`, fired in cleanup)
+    // instead of keeping scene priority until the scene is finally released.
+    const bakeDemotion = new AbortController();
+    const bakePolicy = (id: number): BakePolicy => ({ priority: BAKE_PRIORITY.scene,
+      rank: id === selectedRef.current ? BAKE_RANK.selected : BAKE_RANK.normal, demote: bakeDemotion.signal });
+    const terrainFor = (recipe: TerrestrialRecipe, id: number) => {
       const key = recipe.surfaceKey ?? recipe.key;
       let terrain = terrains.get(key);
       if (!terrain) {
-        terrain = createTerrestrialTextures(recipe, renderer.capabilities.getMaxAnisotropy());
+        terrain = createTerrestrialTextures(recipe, renderer.capabilities.getMaxAnisotropy(), bakePolicy(id));
         terrain.onSettled(() => { dirty = true; });
         terrains.set(key, terrain);
       }
@@ -818,8 +855,7 @@ export function OrreryScene({
     }
     const beltBounds = createBeltBoundsGeometry();
     freeGeometry.push(beltBounds);
-    const gl = renderer.getContext();
-    const maxPointSize = Math.max(1, (gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE) as Float32Array | null)?.[1] ?? 64);
+    const maxPointSize = maxPointSizeOf(renderer);
     const beltHosts = new Map<number, BeltView[]>();
     // EXAG host radius in scene units, for the (non-star) legacy belt curve.
     const beltHostRadius = new Map<number, number>();
@@ -908,17 +944,17 @@ export function OrreryScene({
       let surfaceMap: THREE.Texture | null;
       if (surface.stellar) {
         const key = stellarTextureKey(surface.stellar);
-        surfaceMap = textures.get(key) ?? createStellarTexture(surface.stellar, () => { dirty = true; }, renderer.capabilities.getMaxAnisotropy());
+        surfaceMap = textures.get(key) ?? createStellarTexture(surface.stellar, () => { dirty = true; }, renderer.capabilities.getMaxAnisotropy(), bakePolicy(node.id));
         textures.set(key, surfaceMap);
       } else if (surface.gas) {
         const key = gasTextureKey(surface.gas);
-        surfaceMap = textures.get(key) ?? createGasTexture(surface.gas, () => { dirty = true; }, renderer.capabilities.getMaxAnisotropy());
+        surfaceMap = textures.get(key) ?? createGasTexture(surface.gas, () => { dirty = true; }, renderer.capabilities.getMaxAnisotropy(), bakePolicy(node.id));
         textures.set(key, surfaceMap);
       } else surfaceMap = getTexture(surface.texturePath);
       let normalMap = getTexture(surface.normalTexturePath, true);
       let roughnessMap = getTexture(surface.roughnessTexturePath, true);
       const terrestrial = needsTerrestrialBake(surface.terrestrial) ? surface.terrestrial : null;
-      const terrain = terrestrial ? terrainFor(terrestrial) : null;
+      const terrain = terrestrial ? terrainFor(terrestrial, node.id) : null;
       if (terrain && terrestrial?.mode === 'compose') {
         surfaceMap = terrain.map; normalMap = terrain.normalMap; roughnessMap = terrain.roughnessMap;
       }
@@ -979,7 +1015,7 @@ export function OrreryScene({
         const writeSurface = surface.gas ? configureGasMaterial(material, ringShadow, atmosphereOn ? surface.gas.optics : null)
           : optics ? configureAtmosphericLighting(material, optics, 'surface', 1, ringShadow, surface.aerosol) : configurePhysicalLighting(material, ringShadow);
         const shells = createTerrestrialShells(surface.cloudDeck, optics, ringShadow, surface.aerosol,
-          renderer.capabilities.getMaxAnisotropy(), () => { dirty = true; }, undefined, true);
+          renderer.capabilities.getMaxAnisotropy(), () => { dirty = true; }, bakePolicy(node.id), true);
         if (shells) {
           terrainShells.push(shells);
           if (surface.cloudDeck?.bake.kind === 'chemistry') resolvedClouds.set(node.id, shells);
@@ -1111,7 +1147,9 @@ export function OrreryScene({
     const sceneSky = createSceneSky(renderer, scene, galacticRef.current, {
       lensWanted: lensCandidates.length > 0, layers: ownLayers,
       // Phase D: nebula layers that waited for their programs to compile have just been baked in.
-      onAsyncRebuild: () => { refreshLenses(); reportSky(); dirty = true; }
+      onAsyncRebuild: () => { refreshLenses(); reportSky(); needsPrepare = true; dirty = true; },
+      // Package B-R: pending uploads drained and no compile submission still in the GPU process.
+      gpuReady: () => uploadsDrained(renderer) && compileSubmissionsDrained()
     });
     builtSkyAddressRef.current = tree.address;
     // Package E performance correction: the sky is NOT applied here. A
@@ -2153,17 +2191,11 @@ export function OrreryScene({
       setBodyLabels,
       setPrecisionPair,
       redraw: () => { dirty = true; },
-      setSky: view => {
-        if (sceneSky.apply(view)) refreshLenses();
-        reportSky();
-        dirty = true;
-      },
+      setSky: () => { commitSky(); },
       setSkyLayers: layers => {
-        // A layer key change rebuilt the background AND invalidated the lens
-        // cube; point every lens at the matching new cube.
-        if (sceneSky.setLayers(layers)) refreshLenses();
-        reportSky();
-        dirty = true;
+        // Stored now, baked by the next prepared commit (BRA-B-001).
+        sceneSky.setLayers(layers, false);
+        commitSky();
       },
       setWorkspaceView,
       setReviewView: view => {
@@ -2554,13 +2586,30 @@ export function OrreryScene({
     // without preparation and its first visible draw links the programs
     // (Package F probe: minimise -> switch -> restore prepared while minimised
     // and showed no task > 50 ms; see the Package F audit, follow-up F-11).
-    let ready = false;
+    let ready = false, uploadsPending = false;
     let skyApplied = false;
     const applySky = () => {
       if (disposed || skyApplied) return;
       skyApplied = true;
       sceneSky.apply(skyViewRef.current); // idempotent if a view/layer action already applied it
       refreshLenses(); reportSky(); dirty = true;
+    };
+    // Package B-R (BRA-B-001): every later sky change (view or Phase C
+    // layers) is prepared first (worker inputs, asynchronous bake/lens
+    // programs) and committed together with its lens refresh in one task; the
+    // previous sky stays on screen meanwhile and a newer request supersedes
+    // an older one. New objects (sky group, Classic points, lens meshes) are
+    // then compiled by the usual asynchronous re-preparation before drawing.
+    let skyGeneration = 0;
+    const commitSky = () => {
+      if (!skyApplied) return; // the initial chain commits the latest view and layers itself
+      const generation = ++skyGeneration;
+      const stale = () => disposed || generation !== skyGeneration || renderer.getContext().isContextLost();
+      void sceneSky.commitWhenReady(() => skyViewRef.current, stale).then(rebuilt => {
+        if (stale()) return;
+        if (rebuilt) { refreshLenses(); needsPrepare = true; }
+        reportSky(); dirty = true;
+      });
     };
     const markReady = (failed?: unknown) => {
       if (disposed) return;
@@ -2572,19 +2621,24 @@ export function OrreryScene({
     };
     const preparationStarted = performance.now();
     if (import.meta.env.DEV) { renderer.domElement.dataset.scenePreparedMs = ''; renderer.domElement.dataset.bakesPending = ''; renderer.domElement.dataset.sceneAddress = tree.address; }
-    // Three short tasks instead of one long one: this construction task, then
-    // the CPU sky model (sceneSky.warm), then the GPU bake (applySky) and
-    // asynchronous program preparation.
+    // Package B-R (BRA-B-001): this scene-construction task ends here. The
+    // Galactic sky's CPU inputs are computed in the sky-input worker and its
+    // bake/lens programs compile asynchronously; only then, in a later task,
+    // the cube bake, lens cube and this scene's asynchronous program
+    // preparation run (`commitWhenReady` re-checks readiness in that task).
+    // The first draw waits for all of it: the previous frame stays on screen
+    // with the preparing badge, so a new system is never shown with another
+    // system's sky coordinates.
+    const skyCancelled = () => disposed || renderer.getContext().isContextLost();
     let skyTimer = window.setTimeout(() => {
       if (disposed) return;
-      sceneSky.warm(skyViewRef.current);
-      skyTimer = window.setTimeout(() => {
+      void sceneSky.commitWhenReady(() => skyViewRef.current, skyCancelled).then(() => {
         if (disposed) return;
         applySky();
         if (renderVisibility.visible()) {
           prepare().then(markReady, markReady);
         } else markReady();
-      }, 0);
+      });
     }, 0);
 
     function frame(now: number) {
@@ -2612,10 +2666,14 @@ export function OrreryScene({
       }
       // Package E performance correction: pending texture uploads are spread
       // over frames (uploadBudget.ts); the draw waits until none remain.
-      const drawDue = ready && renderVisibility.visible() && dirty && now >= renderDue;
-      const uploadsDone = drawDue ? uploadTexturesWithinBudget(renderer, scene) : true;
-      updateStatus(now, !uploadsDone);
-      if (drawDue && uploadsDone) {
+      // Package B-R: each batch goes only after the previous one drained in
+      // the GPU process, so while uploads are pending they also progress on
+      // animation frames between 30 fps draws (idle frames scan nothing).
+      const wantsDraw = ready && renderVisibility.visible() && dirty;
+      const drawDue = wantsDraw && now >= renderDue;
+      if (wantsDraw && (drawDue || uploadsPending)) uploadsPending = !uploadTexturesWithinBudget(renderer, scene);
+      updateStatus(now, uploadsPending);
+      if (drawDue && !uploadsPending) {
         // Clear before drawing so any invalidation during this frame survives.
         dirty = false;
         // Both animations use wall-clock frame delta, not simulation warp.
@@ -2640,6 +2698,7 @@ export function OrreryScene({
     rafId = requestAnimationFrame(frame);
     return () => {
       disposed = true;
+      bakeDemotion.abort(); // queued bakes of this replaced scene become background work
       clearTimeout(skyTimer);
       renderer.domElement.removeEventListener('webglcontextlost', onWebglContextLost);
       cancelAnimationFrame(rafId);
@@ -2673,6 +2732,11 @@ export function OrreryScene({
         } : null
       };
       sceneActions.current = null;
+      // Package B-R: a replaced scene starts no further sky work and publishes no
+      // canvas state (pending commits, prewarm, async rebuilds); its GPU objects
+      // are released by the retirement below.
+      skyGeneration++;
+      sceneSky.retire();
       // Retire (don't dispose) this scene's GPU resources: the next scene may
       // share its programs and textures' slots until its own compile is done.
       const retire = () => {
@@ -2705,11 +2769,10 @@ export function OrreryScene({
       profiler?.dispose();
       const surface = surfaceRef.current;
       if (surface && surface.renderer === renderer) {
-        // Bounded: at most two retired scenes are kept (the oldest is released
-        // at once); all of them are released when the next scene is ready
-        // (markReady -> releaseRetired).
-        surface.retired.push(retire);
-        if (surface.retired.length > 2) surface.retired.shift()!();
+        // Bounded: at most two retired scenes are kept; older ones and, when the
+        // next scene is ready (markReady -> releaseRetired), all of them are
+        // released without deleting programs mid-link (BR-F01).
+        surface.retirement.retire(retire);
       } else retire();
     };
   }, [tree, schematicLayout, webglGeneration, surfaceMode, brownEnhanced, youngEnvironment, evolvedEnvironment, compactEffects, terrestrialLibrary, reviewAtmosphere, reviewRings, reviewBelts,

@@ -2,9 +2,10 @@ import * as THREE from 'three';
 import {
   GALACTIC_DISPLAY_CONVENTION, GALACTIC_SKY_MODEL_VERSION, SKY_DERIVED, SKY_MODEL, SKY_QUALITY,
   diffuseFloor, observerGalactocentric, skyEnvironmentKey, skyStars,
-  type GalacticSkyRequest, type SkyEnvironmentLayerDescriptor
+  type GalacticSkyRequest, type SkyEnvironmentLayerDescriptor, type SkyQuality
 } from '../domain/galacticSky.ts';
 import type { LensSky } from './blackHoleLens.ts';
+import { prepareSceneAsync } from './scenePreparation.ts';
 
 /**
  * M3 Priority 9 Phase B renderer for the location-aware Milky Way.
@@ -294,7 +295,7 @@ const starFragmentShader = `layout(location = 0) out highp vec4 outColor;
     outColor = vec4(pow(vColor * exp(-2.6 * r2), vec3(1.0 / 2.2)), 1.0);
   }`;
 
-function skyMaterial(cube: THREE.CubeTexture): THREE.ShaderMaterial {
+function skyMaterial(cube: THREE.CubeTexture | null): THREE.ShaderMaterial {
   const material = new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3, uniforms: { skyCube: { value: cube } },
     vertexShader: skyVertexShader, fragmentShader: skyFragmentShader,
@@ -303,7 +304,7 @@ function skyMaterial(cube: THREE.CubeTexture): THREE.ShaderMaterial {
   material.customProgramCacheKey = () => GALACTIC_SKY_RENDER_VERSION + ':sky';
   return material;
 }
-function starMaterial(cube: THREE.CubeTexture, sizeScale: number): THREE.ShaderMaterial {
+function starMaterial(cube: THREE.CubeTexture | null, sizeScale: number): THREE.ShaderMaterial {
   const material = new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3, uniforms: { skyCube: { value: cube }, sizeScale: { value: sizeScale }, starGain: { value: 1 },
       viewportSize: { value: new THREE.Vector2(1, 1) } },
@@ -327,41 +328,216 @@ function starPoints(geometry: THREE.BufferGeometry, material: THREE.ShaderMateri
   return points;
 }
 
+// ---------------------------------------------------------------------------
+// Package B-R (BRA-B-001): prepared, retained bake programs.
+//
+// The audit traced 386.6 ms (Standard) and 173.7 ms (High) of main-thread
+// waiting in `GetProgramiv` inside the Galactic sky cube draw: the bake
+// created a NEW ShaderMaterial for every bake and disposed it right after, so
+// each bake linked its program synchronously on first use (Three's
+// `getUniforms`), outside the asynchronous preparation that ordinary scene
+// materials and the nebula prewarm get (ADR-0037, ADR-0032).
+//
+// Now each renderer keeps ONE small kit: the galaxy bake material per quality
+// (2 programs at most), the layer copy material and the two lens-cube
+// materials. Their programs are compiled with `prepareSceneAsync`
+// (KHR_parallel_shader_compile; never Three r181 `compileAsync`) with a render
+// target bound, exactly as the cube draw evaluates them, and the SAME
+// material objects are then used by the draw, so the prepared program is the
+// one drawn (Three's program cache key includes only "a render target is
+// bound" for these materials). Retaining the materials keeps the programs
+// alive across bakes (the old code re-linked on every location change).
+// Bounded: at most five programs per renderer, created on first need only.
+// Without the extension Three reports programs ready immediately and the
+// first bake links synchronously (the previous behaviour, measured
+// separately as the fallback).
+// ---------------------------------------------------------------------------
+
+/** Which bake programs a sky needs: null quality = non-positional (no galaxy pass). */
+export interface GalacticSkyProgramNeeds { readonly quality: SkyQuality | null; readonly layers: boolean; readonly lens: boolean }
+
+interface SkyBakeKit {
+  readonly renderer: THREE.WebGLRenderer;
+  /** 1x1 target bound while compiling: program parameters see "render target bound", like the cube draw. */
+  readonly bindTarget: THREE.WebGLRenderTarget;
+  readonly sphere: THREE.SphereGeometry;
+  readonly bake: Map<number, THREE.ShaderMaterial>;
+  copy: THREE.ShaderMaterial | null;
+  lensSky: THREE.ShaderMaterial | null;
+  lensStar: THREE.ShaderMaterial | null;
+  readonly ready: Set<string>;
+  readonly pending: Map<string, Promise<void>>;
+  disposed: boolean;
+}
+const kits = new WeakMap<THREE.WebGLRenderer, SkyBakeKit>();
+/** QA counters (no behaviour): kit preparations started/ready, and bakes that found a program not yet prepared. */
+export const skyProgramStats = { prepares: 0, prepared: 0, unpreparedBakes: 0, failed: 0 };
+if (import.meta.env?.DEV) (globalThis as { __skyPrograms?: typeof skyProgramStats }).__skyPrograms = skyProgramStats;
+
+function kitFor(renderer: THREE.WebGLRenderer): SkyBakeKit {
+  let kit = kits.get(renderer);
+  if (!kit || kit.disposed) {
+    kit = { renderer, bindTarget: new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false }), sphere: new THREE.SphereGeometry(5, 64, 32),
+      bake: new Map(), copy: null, lensSky: null, lensStar: null, ready: new Set(), pending: new Map(), disposed: false };
+    kits.set(renderer, kit);
+  }
+  return kit;
+}
+function bakeMaterial(kit: SkyBakeKit, octaves: number): THREE.ShaderMaterial {
+  let material = kit.bake.get(octaves);
+  if (!material) {
+    material = new THREE.ShaderMaterial({
+      glslVersion: THREE.GLSL3, uniforms: { observerG: { value: new THREE.Vector3() }, skyFloor: { value: 0 }, steps: { value: 1 } },
+      vertexShader: bakeVertexShader, fragmentShader: bakeFragmentShader(octaves),
+      side: THREE.BackSide, depthTest: false, depthWrite: false, toneMapped: false
+    });
+    kit.bake.set(octaves, material);
+  }
+  return material;
+}
+function copyMaterialFor(kit: SkyBakeKit): THREE.ShaderMaterial {
+  kit.copy ??= new THREE.ShaderMaterial({
+    glslVersion: THREE.GLSL3, uniforms: { baseCube: { value: null } },
+    vertexShader: bakeVertexShader,
+    fragmentShader: 'layout(location = 0) out highp vec4 outColor; uniform samplerCube baseCube; varying vec3 vDir;'
+      + ' void main() { outColor = texture(baseCube, normalize(vDir)); }',
+    side: THREE.BackSide, depthTest: false, depthWrite: false, blending: THREE.NoBlending, toneMapped: false
+  });
+  return kit.copy;
+}
+function lensMaterials(kit: SkyBakeKit): { sky: THREE.ShaderMaterial; star: THREE.ShaderMaterial } {
+  // Placeholder cube until a bake binds its own; the uniform value never affects the program.
+  kit.lensSky ??= skyMaterial(null);
+  kit.lensStar ??= starMaterial(null, 0.75);
+  return { sky: kit.lensSky, star: kit.lensStar };
+}
+function variantKeys(needs: GalacticSkyProgramNeeds): string[] {
+  const keys: string[] = [];
+  if (needs.quality) keys.push('bake:' + SKY_QUALITY[needs.quality].octaves);
+  if (needs.layers) keys.push('copy');
+  if (needs.lens) keys.push('lens');
+  return keys;
+}
+/** Objects drawing exactly the kit materials for one variant (prepared with a target bound). */
+function variantObjects(kit: SkyBakeKit, key: string): THREE.Object3D[] {
+  if (key === 'copy') return [new THREE.Mesh(kit.sphere, copyMaterialFor(kit))];
+  if (key === 'lens') {
+    const { sky, star } = lensMaterials(kit);
+    const points = new THREE.BufferGeometry();
+    points.setAttribute('position', new THREE.BufferAttribute(new Float32Array(3), 3));
+    points.setAttribute('starColor', new THREE.BufferAttribute(new Float32Array(3), 3));
+    points.setAttribute('starSize', new THREE.BufferAttribute(new Float32Array(1), 1));
+    points.setAttribute('starDepth', new THREE.BufferAttribute(new Float32Array(1), 1));
+    return [new THREE.Mesh(kit.sphere, sky), new THREE.Points(points, star)];
+  }
+  return [new THREE.Mesh(kit.sphere, bakeMaterial(kit, Number(key.slice(5))))];
+}
+
+/** True when every program `needs` names has finished (or failed) asynchronous preparation on this renderer. */
+export function galacticSkyProgramsReady(renderer: THREE.WebGLRenderer, needs: GalacticSkyProgramNeeds): boolean {
+  const kit = kits.get(renderer);
+  if (!kit || kit.disposed) return variantKeys(needs).length === 0;
+  return variantKeys(needs).every(key => kit.ready.has(key));
+}
+
+/**
+ * Compile the bake programs `needs` names without blocking the main thread.
+ * Resolves (never rejects) when they are ready, failed (the bake then links
+ * synchronously, as before), the kit was released, the context was lost, or
+ * `cancelled()` holds. Concurrent callers share one preparation per variant.
+ */
+export function prepareGalacticSkyPrograms(renderer: THREE.WebGLRenderer, needs: GalacticSkyProgramNeeds,
+  cancelled: () => boolean = () => false): Promise<void> {
+  const keys = variantKeys(needs);
+  if (!keys.length) return Promise.resolve();
+  const kit = kitFor(renderer);
+  const waits: Promise<void>[] = [];
+  for (const key of keys) {
+    if (kit.ready.has(key)) continue;
+    let pending = kit.pending.get(key);
+    if (!pending) {
+      skyProgramStats.prepares++;
+      const scene = new THREE.Scene();
+      const objects = variantObjects(kit, key);
+      for (const object of objects) { object.frustumCulled = false; scene.add(object); }
+      const previous = renderer.getRenderTarget();
+      const stop = () => kit.disposed || renderer.getContext().isContextLost();
+      let started: Promise<void>;
+      // Program parameters are evaluated synchronously against the bound target.
+      renderer.setRenderTarget(kit.bindTarget);
+      try {
+        started = prepareSceneAsync(renderer, scene, new THREE.PerspectiveCamera(), stop);
+      } catch (error) {
+        started = Promise.reject(error);
+      } finally {
+        renderer.setRenderTarget(previous);
+      }
+      pending = started.then(() => {
+        if (!stop()) { kit.ready.add(key); skyProgramStats.prepared++; }
+      }, () => { skyProgramStats.failed++; if (!kit.disposed) kit.ready.add(key); }).finally(() => {
+        kit.pending.delete(key);
+        // Only the throwaway point geometry is owned here; kit materials and the sphere stay.
+        for (const object of objects) if ((object as THREE.Points).isPoints) (object as THREE.Points).geometry.dispose();
+      });
+      kit.pending.set(key, pending);
+    }
+    waits.push(pending);
+  }
+  if (!waits.length) return Promise.resolve();
+  // Requesters stop waiting when THEY are cancelled; the shared compile continues for the next request.
+  return new Promise(resolve => {
+    let done = false;
+    const finish = () => { if (!done) { done = true; resolve(); } };
+    void Promise.all(waits).then(finish, finish);
+    const poll = () => { if (done) return; if (cancelled()) finish(); else setTimeout(poll, 25); };
+    setTimeout(poll, 25);
+  });
+}
+
+/** Release a renderer's bake kit (its programs go with the materials). Safe to call twice. */
+export function releaseGalacticSkyKit(renderer: THREE.WebGLRenderer) {
+  const kit = kits.get(renderer);
+  if (!kit) return;
+  kit.disposed = true;
+  kits.delete(renderer);
+  for (const material of kit.bake.values()) material.dispose();
+  kit.copy?.dispose(); kit.lensSky?.dispose(); kit.lensStar?.dispose();
+  kit.sphere.dispose(); kit.bindTarget.dispose();
+}
+
 /** Bake (or clear, for non-positional skies) the diffuse cube on the GPU. */
 function bakeCube(renderer: THREE.WebGLRenderer, request: GalacticSkyRequest, layers: readonly SkyBakeLayer[]) {
   const q = SKY_QUALITY[request.quality];
   const size = request.positional ? q.cubeSize : 16;
+  const kit = kitFor(renderer);
+  const needs: GalacticSkyProgramNeeds = { quality: request.positional && request.observer ? request.quality : null, layers: layers.length > 0, lens: false };
+  if (!galacticSkyProgramsReady(renderer, needs)) skyProgramStats.unpreparedBakes++;
   const target = new THREE.WebGLCubeRenderTarget(size, {
     type: THREE.UnsignedByteType, generateMipmaps: false, depthBuffer: false,
     minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter
   });
   target.texture.colorSpace = THREE.NoColorSpace;
   const scene = new THREE.Scene();
-  const disposables: { dispose(): void }[] = [];
   if (request.positional && request.observer) {
-    const geometry = new THREE.SphereGeometry(5, 64, 32);
-    const material = new THREE.ShaderMaterial({
-      glslVersion: THREE.GLSL3, uniforms: { observerG: { value: new THREE.Vector3() }, skyFloor: { value: 0 }, steps: { value: q.steps } },
-      vertexShader: bakeVertexShader, fragmentShader: bakeFragmentShader(q.octaves),
-      side: THREE.BackSide, depthTest: false, depthWrite: false, toneMapped: false
-    });
+    // The retained kit material (prepared program), with this location's uniforms.
+    const material = bakeMaterial(kit, q.octaves);
     const o = observerGalactocentric(request.observer);
     material.uniforms.observerG.value.set(o.x, o.y, o.z);
     material.uniforms.skyFloor.value = diffuseFloor(request.observer);
-    scene.add(new THREE.Mesh(geometry, material));
-    disposables.push(geometry, material);
+    material.uniforms.steps.value = q.steps;
+    scene.add(new THREE.Mesh(kit.sphere, material));
   }
   const clear = new THREE.Color(), alpha = renderer.getClearAlpha();
   renderer.getClearColor(clear);
   // Non-positional: black diffuse sky with full transmittance (A = 1).
   renderer.setClearColor(0x000000, 1);
-  const gl = renderer.getContext() as WebGL2RenderingContext;
   const started = performance.now();
   let layerMs = 0;
+  // Package B-R: no glFinish (a forced GPU completion on the main thread).
+  // `bakeMs`/`layerMs` are now CPU submission times; GL command order still
+  // guarantees the cube is complete before anything samples it.
   if (!layers.length) {
     new THREE.CubeCamera(0.1, 100, target).update(renderer, scene);
-    // Finish the GPU work so the reported bake time is the real cost.
-    gl.finish();
   } else {
     // Pass 1: galaxy only. Then one pass per composite layer (each reading the
     // previous result); the last pass also draws the overlay layers and writes
@@ -376,17 +552,10 @@ function bakeCube(renderer: THREE.WebGLRenderer, request: GalacticSkyRequest, la
     };
     let base = transientCube();
     new THREE.CubeCamera(0.1, 100, base).update(renderer, scene);
-    gl.finish();
     const layerStart = performance.now();
-    const copyGeometry = new THREE.SphereGeometry(5, 64, 32);
-    const copyMaterial = new THREE.ShaderMaterial({
-      glslVersion: THREE.GLSL3, uniforms: { baseCube: { value: base.texture } },
-      vertexShader: bakeVertexShader,
-      fragmentShader: 'layout(location = 0) out highp vec4 outColor; uniform samplerCube baseCube; varying vec3 vDir;'
-        + ' void main() { outColor = texture(baseCube, normalize(vDir)); }',
-      side: THREE.BackSide, depthTest: false, depthWrite: false, blending: THREE.NoBlending, toneMapped: false
-    });
-    const copy = new THREE.Mesh(copyGeometry, copyMaterial);
+    // The retained, prepared kit copy program (same shader as before).
+    const copyMaterial = copyMaterialFor(kit);
+    const copy = new THREE.Mesh(kit.sphere, copyMaterial);
     copy.renderOrder = -100;
     const composites = layers.filter(layer => layer.composite);
     const overlays = layers.filter(layer => !layer.composite);
@@ -402,19 +571,19 @@ function bakeCube(renderer: THREE.WebGLRenderer, request: GalacticSkyRequest, la
       const instances = passLayers.map(layer => layer.build({ renderer, base: base.texture, quality: request.quality, cubeSize: size }));
       for (const instance of instances) composite.add(instance.object);
       new THREE.CubeCamera(0.1, 100, out).update(renderer, composite);
-      gl.finish();
       // Layer GPU objects live for this pass only: the result is in the cube.
+      // (Deleting GL objects that queued commands still use is safe in GL.)
       for (const instance of instances) { composite.remove(instance.object); instance.dispose(); }
       composite.remove(copy);
       base.dispose();
       if (!last) base = out as THREE.WebGLCubeRenderTarget;
     });
     layerMs = performance.now() - layerStart;
-    copyGeometry.dispose(); copyMaterial.dispose();
+    // The kit keeps the material; drop its reference to this bake's (disposed) cube.
+    copyMaterial.uniforms.baseCube.value = null;
   }
   const bakeMs = performance.now() - started;
   renderer.setClearColor(clear, alpha);
-  disposables.forEach(item => item.dispose());
   return { target, size, bakeMs, layerMs };
 }
 
@@ -464,16 +633,23 @@ export function createGalacticSky(
       const scene = new THREE.Scene();
       // Same sphere and stars; star sizes in cube texels (a lens-cube texel
       // spans ~2.5 screen pixels at 1024, so keep points at 1-2 texels).
-      const lensSkyMaterial = skyMaterial(target.texture);
-      const lensStarMaterial = starMaterial(target.texture, 0.75);
-      scene.add(new THREE.Mesh(sphere, lensSkyMaterial), starPoints(starGeometry, lensStarMaterial));
+      // Package B-R: the renderer kit's retained, prepared lens programs
+      // (same shaders and sizeScale 0.75 as before), bound to THIS cube.
+      const kit = kitFor(renderer);
+      if (!galacticSkyProgramsReady(renderer, { quality: null, layers: false, lens: true })) skyProgramStats.unpreparedBakes++;
+      const lens = lensMaterials(kit);
+      lens.sky.uniforms.skyCube.value = target.texture;
+      lens.star.uniforms.skyCube.value = target.texture;
+      scene.add(new THREE.Mesh(sphere, lens.sky), starPoints(starGeometry, lens.star));
       const camera = new THREE.CubeCamera(0.1, 100, lensTarget);
       const clear = new THREE.Color(), alpha = renderer.getClearAlpha();
       renderer.getClearColor(clear);
       renderer.setClearColor(0x000000, 1);
       camera.update(renderer, scene);
       renderer.setClearColor(clear, alpha);
-      lensSkyMaterial.dispose(); lensStarMaterial.dispose();
+      // The kit keeps the materials; release this sky's cube reference.
+      lens.sky.uniforms.skyCube.value = null;
+      lens.star.uniforms.skyCube.value = null;
       return { texture: lensTarget.texture, bytes: Math.round(lensSize * lensSize * 6 * 4 * 4 / 3),
         encoding: 'display', dispose: () => lensTarget.dispose() };
     },

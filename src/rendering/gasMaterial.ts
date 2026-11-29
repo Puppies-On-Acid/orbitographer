@@ -7,8 +7,8 @@ import type { GasColumnOptics } from '../domain/gasGiantPhysics.ts';
 import {
   GAS_PREVIEW_HEIGHT, GAS_PREVIEW_WIDTH, gasTextureKey, hasGasBake, releaseGasBake, requestGasBake, requestGasPreview, retainGasBake
 } from './gasTextureCache.ts';
-import { BAKE_PRIORITY } from './bakeScheduler.ts';
-import type { BakePriority } from './bakeScheduler.ts';
+import { BAKE_PRIORITY, bakeRequestOptions } from './bakeScheduler.ts';
+import type { BakePolicy, BakePriority } from './bakeScheduler.ts';
 export { gasTextureKey } from './gasTextureCache.ts';
 import type { GasRecipe } from '../domain/gasAppearance.ts';
 import { PHYSICAL_LIGHT_PROGRAM, createPhysicalLightUniforms, patchPhysicalLightShader, writePhysicalLights } from './physicalLightMaterial.ts';
@@ -26,7 +26,7 @@ import type { RingShadowSource } from './ringShadow.ts';
  * (`gasState` stays 'generating' until the 2K map is in place).
  */
 export function createGasTexture(recipe: GasRecipe, ready: () => void, maxAnisotropy: number,
-  priority: BakePriority = BAKE_PRIORITY.scene): THREE.DataTexture {
+  priority: BakePriority | BakePolicy = BAKE_PRIORITY.scene): THREE.DataTexture {
   // Low-detail placeholder in the family's mid tone while the worker bakes
   // (never blocks input; reads as the right family instead of a grey disc).
   const tone = GAS_PROFILES[recipe.study].palette[1];
@@ -57,7 +57,7 @@ export function createGasTexture(recipe: GasRecipe, ready: () => void, maxAnisot
     texture.image = { data, width, height };
     texture.needsUpdate = true;
   };
-  const options = { priority, signal: request.signal };
+  const options = bakeRequestOptions(priority, request.signal);
   // First visit: this giant's own pattern at preview size, then 2K (see
   // requestGasPreview). Maps already shown elsewhere or cached skip it.
   const preview = hasGasBake(recipe) ? Promise.resolve() : requestGasPreview(recipe, options).then(bake => {

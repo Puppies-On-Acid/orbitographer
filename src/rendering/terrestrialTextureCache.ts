@@ -22,6 +22,27 @@ export const TERRESTRIAL_CACHE_BUDGET_BYTES = 256 * 1024 * 1024 - CLOUD_CACHE_BU
 export const terrestrialBakeBytes = (result: TerrestrialResult) =>
   result.bake.albedo.byteLength + result.bake.normal.byteLength + result.bake.roughness.byteLength;
 const cache = new ByteBudgetLru<string, TerrestrialResult>(TERRESTRIAL_CACHE_BUDGET_BYTES, terrestrialBakeBytes);
+// Package B-R (BRA-B-002): results currently shown by a live texture set (any
+// view, including a scene being retired), shared by key at no extra memory:
+// those textures already hold the same arrays. Mirrors the gas registry
+// (gasTextureCache.ts). Before, a key evicted from the byte-budgeted LRU was
+// re-baked even while identical arrays were on screen, e.g. when a journal
+// update rebuilt a large system's scene or the inspector selected a body
+// whose surface the orrery was already showing. Low still clears `cache`; a
+// live entry disappears as soon as its last texture set is disposed.
+const live = new Map<string, { result: TerrestrialResult; users: number }>();
+/** Register a live texture set's use of a result (pair with `releaseTerrestrialBake`). */
+export function retainTerrestrialBake(key: string, result: TerrestrialResult) {
+  const entry = live.get(key);
+  if (entry) entry.users++;
+  else live.set(key, { result, users: 1 });
+}
+export function releaseTerrestrialBake(key: string) {
+  const entry = live.get(key);
+  if (entry && --entry.users <= 0) live.delete(key);
+}
+/** Live result count (diagnostics/tests). */
+export const liveTerrestrialBakes = () => live.size;
 export type CloudResult = { width: number; height: number; data: Uint8Array; milliseconds: number };
 const cloudCache = new ByteBudgetLru<string, CloudResult>(CLOUD_CACHE_BUDGET_BYTES, result => result.data.byteLength);
 /** Drop cached bakes down to `bytes` (Low / Lightweight: 0, nothing to reuse soon).
@@ -41,7 +62,7 @@ export function requestCloudBake(deck: CloudDeck, options: BakeRequestOptions = 
   if (cached) return Promise.resolve(cached);
   const generation = cloudCache.generation;
   return scheduleBake<CloudResult>({
-    kind: 'terrestrial', key: 'cloud:' + deck.key, priority: options.priority ?? BAKE_PRIORITY.scene, spawn,
+    kind: 'terrestrial', key: 'cloud:' + deck.key, priority: options.priority ?? BAKE_PRIORITY.scene, rank: options.rank, spawn,
     run: worker => {
       const id = nextId++;
       return postAndAwait<CloudResult>(worker, { id, cloud: deck.bake }, 'Atmospheric cloud texture', 120000, data => {
@@ -50,7 +71,7 @@ export function requestCloudBake(deck: CloudDeck, options: BakeRequestOptions = 
         return { ...reply.cloud, milliseconds: reply.milliseconds ?? 0 };
       });
     }
-  }, options.signal).then(result => {
+  }, options.signal, options.demote).then(result => {
     cloudCache.setIfCurrent(generation, deck.key, result);
     return result;
   });
@@ -59,12 +80,14 @@ export function requestCloudBake(deck: CloudDeck, options: BakeRequestOptions = 
 /** Deduplicated, scheduled, cached bake request (identical keys bake once). */
 export function requestTerrestrialBake(recipe: TerrestrialRecipe, options: BakeRequestOptions = {}): Promise<TerrestrialResult> {
   const key = recipe.surfaceKey ?? recipe.key;
+  const shared = live.get(key);
+  if (shared) return Promise.resolve(shared.result);
   const cached = cache.get(key);
   if (cached) return Promise.resolve(cached);
   // Captured at request time: a later clear (High -> Low) makes this stale.
   const generation = cache.generation;
   return scheduleBake<TerrestrialResult>({
-    kind: 'terrestrial', key: 'terrestrial:' + key, priority: options.priority ?? BAKE_PRIORITY.scene, spawn,
+    kind: 'terrestrial', key: 'terrestrial:' + key, priority: options.priority ?? BAKE_PRIORITY.scene, rank: options.rank, spawn,
     run: worker => {
       const id = nextId++;
       return postAndAwait<TerrestrialResult>(worker, { id, recipe: { ...recipe, clouds: null }, tiles: recipeMaterialIds(recipe) }, 'Terrestrial texture', 120000, data => {
@@ -73,7 +96,7 @@ export function requestTerrestrialBake(recipe: TerrestrialRecipe, options: BakeR
         return { bake: reply.bake, milliseconds: reply.milliseconds ?? 0, tilesUsed: reply.tilesUsed ?? 0 };
       });
     }
-  }, options.signal).then(result => {
+  }, options.signal, options.demote).then(result => {
     cache.setIfCurrent(generation, key, result);
     return result;
   });
