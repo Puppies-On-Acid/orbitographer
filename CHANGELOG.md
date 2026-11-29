@@ -6,7 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and
 
 ## [Unreleased]
 
-This first entry consolidates development from the privately distributed Alpha through the first public Beta candidate; **Changed** and **Fixed** describe differences from the Alpha that earlier testers may notice.
+## [0.6.0] - 2026-11-29
+
+The first public Beta. This entry consolidates development from the privately distributed Alpha through this release; **Changed** and **Fixed** describe differences from the Alpha that earlier testers may notice.
 
 ### Added
 
@@ -199,6 +201,7 @@ This first entry consolidates development from the privately distributed Alpha t
 - Once the first tag exists, replace the **Unreleased** link below with a comparison against the latest published tag. Do not create historical release entries or dates without a corresponding release.
 - Keep [WHATS_NEW.md](WHATS_NEW.md) focused on what explorers will notice; this changelog is the more complete history of significant changes.
 
-The current source uses version `0.6.0` in its package metadata. No tagged beta release is implied by that number alone.
+Version `0.6.0` is the first public Beta release.
 
-[Unreleased]: https://github.com/Puppies-On-Acid/orbitographer/commits/main
+[Unreleased]: https://github.com/Puppies-On-Acid/orbitographer/compare/v0.6.0...main
+[0.6.0]: https://github.com/Puppies-On-Acid/orbitographer/releases/tag/v0.6.0

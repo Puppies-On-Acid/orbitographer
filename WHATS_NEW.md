@@ -6,9 +6,11 @@ Release headings follow [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-11-29
+
 ### Added
 
-Orbitographer 0.6.0 is the first public Beta: an unsigned installer for Windows x64. These highlights describe what it brings; the version details are finalized when the Beta is published.
+Orbitographer 0.6.0 is the first public Beta: an unsigned installer for Windows x64. Here is what it brings.
 
 - **Explore your own discoveries in 3D.** Orbitographer reads your local *Elite Dangerous* journals and turns the systems you have visited into an interactive orrery of stars, planets, moons, barycentres, rings and asteroid belts.
 - **Watch systems move.** Pause time, speed it up, play the selected body's orbit in 30 seconds, follow a body along its path, or jump to an exact date in the game calendar.
@@ -26,6 +28,5 @@ Orbitographer 0.6.0 is the first public Beta: an unsigned installer for Windows 
 - **Install on Windows.** Follow the [installation guide](docs/INSTALL.md) to verify and install the Beta. Because the build is unsigned, Windows may show a warning. There is no automatic updater: install a newer Beta over the old one to keep your settings and catalog.
 - **Tell us how it runs.** Use the [hardware and performance form](https://github.com/Puppies-On-Acid/orbitographer/issues/new?template=hardware_performance.yml), including when everything runs well.
 
-This section describes the Beta as prepared for release. It does not claim that an installer has already been published.
-
-[Unreleased]: https://github.com/Puppies-On-Acid/orbitographer/commits/main
+[Unreleased]: https://github.com/Puppies-On-Acid/orbitographer/compare/v0.6.0...main
+[0.6.0]: https://github.com/Puppies-On-Acid/orbitographer/releases/tag/v0.6.0
