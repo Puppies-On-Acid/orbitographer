@@ -4,6 +4,8 @@ use rusqlite::{params, params_from_iter, Connection, OpenFlags, OptionalExtensio
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
+#[cfg(test)]
+mod contention_tests;
 #[path = "catalog/journal_input.rs"]
 mod journal;
 use journal::{bounded_line, Checkpoint, FileStamp};
@@ -130,7 +132,7 @@ pub struct ImportReport {
     invalid_coordinates: usize,
     /// Skipped records and deferred/restarted sources, without private content.
     skipped_journal_records: usize,
-    deferred_journal_files: usize,
+    pub(crate) deferred_journal_files: usize,
     restarted_journal_files: usize,
     /// Present only when this import ran the one-time historical backfill.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -321,9 +323,15 @@ fn ensure_body_facets(conn: &mut Connection) -> rusqlite::Result<()> {
     upsert_setting(&tx, "body_facet_version", BODY_FACET_VERSION)?;
     tx.commit()
 }
+/// How long a catalog connection waits for another writer before SQLite
+/// reports the database as busy.
+const CATALOG_BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 fn open(path: &Path) -> rusqlite::Result<Connection> {
+    open_with_timeout(path, CATALOG_BUSY_TIMEOUT)
+}
+fn open_with_timeout(path: &Path, busy_timeout: std::time::Duration) -> rusqlite::Result<Connection> {
     let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-    conn.busy_timeout(std::time::Duration::from_secs(10))?;
+    conn.busy_timeout(busy_timeout)?;
     Ok(conn)
 }
 pub fn get_setting(path: &Path, key: &str) -> rusqlite::Result<Option<String>> {
@@ -1527,6 +1535,16 @@ pub fn import_journals_with_progress(
     dir: &Path,
     on_progress: &mut dyn FnMut(CatalogProgress),
 ) -> Result<ImportReport, CatalogError> {
+    import_journals_within(path, dir, CATALOG_BUSY_TIMEOUT, on_progress)
+}
+
+/// The import with an explicit busy timeout (tests use a short one).
+fn import_journals_within(
+    path: &Path,
+    dir: &Path,
+    busy_timeout: std::time::Duration,
+    on_progress: &mut dyn FnMut(CatalogProgress),
+) -> Result<ImportReport, CatalogError> {
     let reports = std::cell::Cell::new(0_u64);
     let mut report = |event: CatalogProgress| {
         reports.set(reports.get() + 1);
@@ -1548,8 +1566,26 @@ pub fn import_journals_with_progress(
         })
         .collect();
     filenames.sort();
-    let mut conn = open(path)?;
-    let tx = conn.transaction()?;
+    let mut conn = open_with_timeout(path, busy_timeout)?;
+    // Take the write lock when the transaction begins (Package C-R). SQLite
+    // never waits when a deferred read transaction is promoted to a writer:
+    // promotion fails at once with SQLITE_BUSY while another connection
+    // writes, or with SQLITE_BUSY_SNAPSHOT after a competing commit. BEGIN
+    // IMMEDIATE waits up to the busy timeout, and the snapshot it reads can
+    // no longer be invalidated. Readers are unaffected in WAL mode. A lock held
+    // beyond the timeout ends this attempt before anything is read or written;
+    // the next journal poll retries in a fresh transaction.
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|err| {
+        if err.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy) {
+            CatalogError::from(format!(
+                "The catalog database stayed locked by another connection for {:.1} s; journal indexing will retry \
+                 on the next check ({err}).",
+                busy_timeout.as_secs_f32()
+            ))
+        } else {
+            err.into()
+        }
+    })?;
     // An existing catalog has already advanced its cursors past these event
     // types. Re-read its journals once to populate observations historically.
     // The transaction ensures failed migrations do not advance the version.

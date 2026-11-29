@@ -1,0 +1,168 @@
+name: Beta hardware and performance feedback
+description: Tell us how Orbitographer runs on your Windows PC. Reports that it runs well are as useful as problem reports.
+title: "[Beta performance]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for testing the Orbitographer Beta. Reports from many kinds of
+        hardware help us set realistic requirements, so a report that everything ran
+        smoothly is just as welcome as a problem report. Approximate answers are fine;
+        write "unknown" for anything you cannot find.
+
+        **Privacy:** share only hardware details, settings and observations. Do not
+        attach or paste raw journal files, catalog databases, account or commander
+        names, serial numbers, credentials, private folder paths or installers. Use a
+        built-in demo system or synthetic journals for reproduction steps when you can.
+  - type: dropdown
+    id: outcome
+    attributes:
+      label: Overall result
+      options:
+        - Runs well
+        - Usable, with minor issues
+        - Significant problems
+        - Does not start or crashes
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Orbitographer version and build
+      description: The version shown in the bottom-right corner of the main window, plus the installer filename and its SHA-256 or the source commit if known.
+      placeholder: v0.6.0, Orbitographer Beta_0.6.0_x64-setup.exe
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows edition, version, build and architecture
+      description: Settings > System > About.
+      placeholder: Windows 11 Home 25H2, build 26200, x64
+    validations:
+      required: true
+  - type: input
+    id: webview
+    attributes:
+      label: Microsoft Edge WebView2 Runtime version
+      description: Settings > Apps > Installed apps, or unknown.
+  - type: input
+    id: cpu
+    attributes:
+      label: CPU model
+      placeholder: AMD Ryzen 5 5600X
+    validations:
+      required: true
+  - type: input
+    id: gpu
+    attributes:
+      label: GPU model and driver version
+      description: List every GPU if the PC has more than one (for example integrated and dedicated graphics).
+      placeholder: NVIDIA GeForce RTX 3060, driver 566.36
+    validations:
+      required: true
+  - type: input
+    id: ram
+    attributes:
+      label: System memory (RAM)
+      placeholder: 16 GB
+    validations:
+      required: true
+  - type: input
+    id: gpu-memory
+    attributes:
+      label: Dedicated and shared GPU memory
+      description: Task Manager > Performance > GPU, if known.
+      placeholder: 12 GB dedicated, 16 GB shared
+  - type: input
+    id: display
+    attributes:
+      label: Display resolution, scaling and refresh rate
+      description: Include each monitor used and whether Orbitographer was full screen or windowed.
+      placeholder: 2560x1440, 125% scaling, 144 Hz, Orbitographer windowed on a second monitor
+    validations:
+      required: true
+  - type: dropdown
+    id: texture-quality
+    attributes:
+      label: Orbitographer Texture Quality
+      description: View Settings > Texture Quality.
+      options:
+        - Low
+        - Standard
+        - High
+        - Unknown
+    validations:
+      required: true
+  - type: textarea
+    id: effects
+    attributes:
+      label: Orbitographer View Settings and enabled effects
+      description: List any rendering switches you changed from the defaults (for example atmospheres and clouds, craters, stellar plasma, nebulae, gravitational lensing or asteroid belts), and whether you used the 3D Orrery or the System Map.
+  - type: dropdown
+    id: elite
+    attributes:
+      label: Was Elite Dangerous running?
+      options:
+        - Orbitographer alone
+        - Elite Dangerous open but idle (for example in a menu or docked)
+        - Active Elite Dangerous gameplay
+        - Unknown or mixed conditions
+    validations:
+      required: true
+  - type: input
+    id: elite-resolution
+    attributes:
+      label: Elite Dangerous resolution and display mode
+      placeholder: 2560x1440, borderless fullscreen
+  - type: input
+    id: elite-graphics
+    attributes:
+      label: Elite Dangerous graphics preset or key settings
+      description: The preset, or the settings you changed (for example supersampling, terrain quality or shadows).
+      placeholder: High preset, supersampling 1.0
+  - type: input
+    id: elite-fps-cap
+    attributes:
+      label: Elite Dangerous frame rate cap or vertical sync
+      placeholder: 60 FPS cap, vertical sync off
+  - type: textarea
+    id: comparison
+    attributes:
+      label: Elite Dangerous performance with Orbitographer closed and open
+      description: If Elite was running, compare the game with Orbitographer closed and with it open. Approximate FPS, frame times or "no noticeable difference" are all useful. Say which tool measured them, if any.
+  - type: textarea
+    id: responsiveness
+    attributes:
+      label: Startup and system-switching responsiveness
+      description: How long did Orbitographer take to start, and to show a newly selected system? Did the window stay responsive while systems and textures were prepared?
+    validations:
+      required: true
+  - type: textarea
+    id: smoothness
+    attributes:
+      label: Frame pacing, hitching or freezing
+      description: Describe any stutter, short hitches or freezes, when they happened (for example on the first visit to a system or when changing settings), and roughly how long they lasted. Write "none noticed" if everything was smooth.
+    validations:
+      required: true
+  - type: textarea
+    id: memory
+    attributes:
+      label: Memory use (optional)
+      description: Orbitographer's memory, CPU or GPU use from Task Manager or another tool, if you checked. Say whether the numbers describe Orbitographer or the game, and when they were taken.
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: For any problem, the steps that lead to it. Use a built-in demo system or synthetic journals where possible, and describe systems instead of sharing personal journals.
+      placeholder: |
+        1. Start Orbitographer with Texture Quality High.
+        2. Open the demo system ...
+        3. ...
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy check
+      options:
+        - label: This report contains no raw journals, catalog databases, account or commander names, credentials, serial numbers or private folder paths.
+          required: true

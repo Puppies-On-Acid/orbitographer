@@ -60,6 +60,11 @@ test('real indexing work emits measured progress without six-second idle-poll sp
   assert.match(catalog,/starting_offset/);
   assert.match(catalog,/reports\.get\(\) > 0/);
   assert.match(catalog,/Saving journal catalog/);
-  assert.match(main,/Unchanged journal polling never makes a visible task/);
+  // Package C-R: the refresh outcome is settled in one pure, Rust-tested
+  // function; idle polls stay silent and a stale failure is resolved once.
+  const tracker=readFileSync(new URL('../src-tauri/src/background_tasks.rs',import.meta.url),'utf8');
+  assert.match(tracker,/unchanged journal polling never makes a visible task/i);
+  assert.match(tracker,/fn a_successful_idle_poll_resolves_a_previous_failure_once/);
+  assert.match(main,/activity\.settle_journal\(/);
   assert.match(main,/background\.snapshot\(\)/);
 });
