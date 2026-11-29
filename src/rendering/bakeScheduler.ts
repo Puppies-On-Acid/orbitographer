@@ -29,10 +29,28 @@
  * - Results are transferred (zero-copy typed-array buffers) by the workers.
  * - Quick jobs (pre-M6 gas previews, ~1/16 of a full bake) run before full
  *   jobs of the SAME priority; they never overtake a higher priority.
+ * - Package B-R (BRA-B-002): within a priority, jobs are ordered by `rank`
+ *   (0 = the selected body, shown in the inspector and focused in the orrery;
+ *   1 = everything else), then request order. A requester can also pass a
+ *   `demote` signal: when it fires (the orrery scene that asked was replaced
+ *   by a newer one), that requester only counts as background, so the
+ *   replacement scene's queued work no longer waits behind it until the old
+ *   scene is finally released. A job's priority and rank are the best of its
+ *   remaining requesters. The four-job limit and per-kind caps are unchanged.
  */
 export type BakeKind = 'stellar' | 'gas' | 'terrestrial';
 export type BakePriority = 0 | 1 | 2;
 export const BAKE_PRIORITY = Object.freeze({ scene: 0 as BakePriority, inspector: 1 as BakePriority, background: 2 as BakePriority });
+/** Package B-R ranks within a priority (lower runs first). */
+export const BAKE_RANK = Object.freeze({ selected: 0, normal: 1 });
+
+/** How a view asks for its bakes: priority, usefulness rank and an optional demotion signal. */
+export interface BakePolicy { priority: BakePriority; rank?: number; demote?: AbortSignal }
+/** Request options for one bake from a priority or a policy (the material helpers accept either). */
+export function bakeRequestOptions(policy: BakePriority | BakePolicy, signal: AbortSignal) {
+  return typeof policy === 'number' ? { priority: policy, signal }
+    : { priority: policy.priority, rank: policy.rank, demote: policy.demote, signal };
+}
 
 const IDLE_MS = 30000;
 const KIND_LIMIT: Readonly<Record<BakeKind, (concurrency: number) => number>> = {
@@ -66,12 +84,18 @@ export interface BakeJob<T> {
   spawn: () => Worker;
   /** Short preview job: ordered before full jobs of the same priority. */
   quick?: boolean;
+  /** Package B-R: usefulness within the priority (BAKE_RANK; default normal). */
+  rank?: number;
 }
+
+interface Requester { priority: BakePriority; rank: number; demoted: boolean; aborted: boolean }
 
 interface Entry {
   job: BakeJob<unknown>;
   seq: number;
   priority: BakePriority;
+  rank: number;
+  requesters: Requester[];
   waiters: number;
   promise: Promise<unknown>;
   resolve: (value: unknown) => void;
@@ -84,7 +108,7 @@ const byKey = new Map<string, Entry>();
 const running = new Map<BakeKind, number>();
 const idle = new Map<BakeKind, { worker: Worker; timer: ReturnType<typeof setTimeout> }[]>();
 let active = 0, seq = 0;
-const stats = { started: 0, completed: 0, cancelled: 0, failed: 0, maxActive: 0, spawned: 0 };
+const stats = { started: 0, completed: 0, cancelled: 0, failed: 0, maxActive: 0, spawned: 0, demoted: 0 };
 
 /** DEV/QA counters (no behaviour). */
 export function bakeSchedulerStats() {
@@ -114,7 +138,7 @@ function releaseWorker(kind: BakeKind, worker: Worker, healthy: boolean) {
 
 function pump() {
   const limit = effectiveBakeConcurrency();
-  queue.sort((a, b) => a.priority - b.priority || Number(!!b.job.quick) - Number(!!a.job.quick) || a.seq - b.seq);
+  queue.sort((a, b) => a.priority - b.priority || Number(!!b.job.quick) - Number(!!a.job.quick) || a.rank - b.rank || a.seq - b.seq);
   for (let i = 0; i < queue.length && active < limit;) {
     const entry = queue[i];
     const kind = entry.job.kind;
@@ -149,35 +173,62 @@ export class BakeCancelled extends Error {
   constructor() { super('Bake request cancelled'); this.name = 'BakeCancelled'; }
 }
 
+/** Best priority and rank over the requesters still interested (demoted ones count as background). */
+function refresh(entry: Entry) {
+  let priority: BakePriority = BAKE_PRIORITY.background, rank = Infinity;
+  for (const requester of entry.requesters) {
+    if (requester.aborted) continue;
+    const p = requester.demoted ? BAKE_PRIORITY.background : requester.priority;
+    if (p < priority) priority = p;
+    if (!requester.demoted && requester.rank < rank) rank = requester.rank;
+  }
+  entry.priority = priority;
+  entry.rank = rank === Infinity ? BAKE_RANK.normal : rank;
+}
+
 /**
  * Schedule (or join) a bake. `signal` aborts THIS requester's interest; the
  * queued job is dropped only when no requester remains. A requester that
  * aborts before the job starts is rejected with `BakeCancelled`. A duplicate
- * request with a higher priority promotes the job; priority is never lowered.
+ * request with a higher priority (or better rank) promotes the job; other
+ * requesters never lower it. `demote` (Package B-R) turns THIS requester into
+ * background interest without withdrawing it.
  */
-export function scheduleBake<T>(job: BakeJob<T>, signal?: AbortSignal): Promise<T> {
+export function scheduleBake<T>(job: BakeJob<T>, signal?: AbortSignal, demote?: AbortSignal): Promise<T> {
   let entry = byKey.get(job.key);
   if (!entry) {
     let resolve!: (value: unknown) => void, reject!: (error: Error) => void;
     const promise = new Promise<unknown>((res, rej) => { resolve = res; reject = rej; });
     // Keep an unobserved rejection (every requester aborted) from surfacing.
     promise.catch(() => {});
-    entry = { job: job as BakeJob<unknown>, seq: seq++, priority: job.priority, waiters: 0, promise, resolve, reject, started: false };
+    entry = { job: job as BakeJob<unknown>, seq: seq++, priority: job.priority, rank: job.rank ?? BAKE_RANK.normal, requesters: [],
+      waiters: 0, promise, resolve, reject, started: false };
     byKey.set(job.key, entry);
     queue.push(entry);
-  } else if (job.priority < entry.priority) entry.priority = job.priority;
+  }
   entry.waiters++;
   const current = entry;
+  const requester: Requester = { priority: job.priority, rank: job.rank ?? BAKE_RANK.normal, demoted: !!demote?.aborted, aborted: false };
+  current.requesters.push(requester);
+  refresh(current);
+  if (demote && !demote.aborted) {
+    demote.addEventListener('abort', () => {
+      if (requester.aborted || current.started) return;
+      requester.demoted = true; stats.demoted++;
+      refresh(current);
+    }, { once: true });
+  }
   if (signal) {
     const abort = () => {
       current.waiters--;
+      requester.aborted = true;
       if (current.waiters <= 0 && !current.started) {
         const index = queue.indexOf(current);
         if (index >= 0) queue.splice(index, 1);
         byKey.delete(current.job.key);
         stats.cancelled++;
         current.reject(new BakeCancelled());
-      }
+      } else if (!current.started) refresh(current);
     };
     if (signal.aborted) abort(); else signal.addEventListener('abort', abort, { once: true });
   }

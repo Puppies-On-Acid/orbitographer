@@ -57,10 +57,10 @@ export function requestGasPreview(recipe: Pick<GasRecipe, 'bake'>, options: Bake
   const key = gasTextureKey(recipe), cached = previews.get(key);
   if (cached) { previews.delete(key); previews.set(key, cached); return Promise.resolve(cached); }
   return scheduleBake<Bake>({
-    kind: 'gas', key: 'gas-preview:' + key, priority: options.priority ?? BAKE_PRIORITY.scene, spawn, quick: true,
+    kind: 'gas', key: 'gas-preview:' + key, priority: options.priority ?? BAKE_PRIORITY.scene, rank: options.rank, spawn, quick: true,
     // The cache shares the read-only buffer with the textures that show it (as the 2K cache does).
     run: worker => postAndAwait<Bake>(worker, { spec: recipe.bake, width: GAS_PREVIEW_WIDTH, height: GAS_PREVIEW_HEIGHT }, 'Gas preview')
-  }, options.signal).then(bake => {
+  }, options.signal, options.demote).then(bake => {
     previews.set(key, bake);
     while (previews.size > MAX_PREVIEWS) previews.delete(previews.keys().next().value!);
     return bake;
@@ -73,9 +73,9 @@ export function requestGasBake(recipe: Pick<GasRecipe, 'bake'>, options: BakeReq
   const cached = cache.get(key);
   if (cached) { cache.delete(key); cache.set(key, cached); return Promise.resolve(cached); }
   return scheduleBake<Bake>({
-    kind: 'gas', key: 'gas:' + key, priority: options.priority ?? BAKE_PRIORITY.scene, spawn,
+    kind: 'gas', key: 'gas:' + key, priority: options.priority ?? BAKE_PRIORITY.scene, rank: options.rank, spawn,
     run: worker => postAndAwait<Bake>(worker, { spec: recipe.bake }, 'Gas texture')
-  }, options.signal).then(bake => {
+  }, options.signal, options.demote).then(bake => {
     cache.set(key, bake);
     while (cache.size > MAX_CACHED) cache.delete(cache.keys().next().value!);
     return bake;

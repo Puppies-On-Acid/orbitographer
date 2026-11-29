@@ -21,8 +21,14 @@ test('Web Workers are created only by their owners (bake scheduler pools and the
   const creators = [...sources].filter(([, text]) => /new Worker\(/.test(text)).map(([path]) => path).sort();
   assert.deepEqual(creators, [
     'data/nebulae/nebulaClientFactory.ts',
-    'rendering/gasTextureCache.ts', 'rendering/stellarTextureCache.ts', 'rendering/terrestrialTextureCache.ts'
+    'rendering/gasTextureCache.ts', 'rendering/skyInputs.ts', 'rendering/stellarTextureCache.ts', 'rendering/terrestrialTextureCache.ts'
   ]);
+  // Package B-R: the Galactic sky input worker is ONE persistent worker,
+  // terminated when idle (never one per request).
+  const sky = sources.get('rendering/skyInputs.ts')!;
+  assert.equal((sky.match(/new Worker\(/g) ?? []).length, 1);
+  assert.match(sky, /let worker: Worker \| null = null/);
+  assert.match(sky, /setTimeout\(\(\) => \{ idleTimer = null; if \(!posted && !queue\.length\) stopWorker\(\); \}, SKY_INPUT_IDLE_MS\)/);
   // Bake workers are spawned only through the shared scheduler (bounded,
   // prioritised, deduplicated, reused; ADR-0037), never ad hoc.
   for (const cache of ['gasTextureCache.ts', 'stellarTextureCache.ts', 'terrestrialTextureCache.ts']) {

@@ -49,9 +49,9 @@ test('both Three.js viewers keep ONE persistent context and release it explicitl
   // renderer (programs survive) and compile asynchronously before drawing;
   // the context is still released explicitly on unmount or context loss.
   for (const source of [preview, orrery]) {
-    assert.match(source, /releaseWebGLRenderer\(surface\.renderer\)/);
+    assert.match(source, /surface\.retirement\.teardown\(\(\) => \{[^}]*releaseWebGLRenderer\(renderer\);/);
     assert.match(source, /held\.generation === webglGeneration && !held\.renderer\.getContext\(\)\.isContextLost\(\)/);
-    assert.match(source, /surface\.retired\.push\(retire\)/);
+    assert.match(source, /surface\.retirement\.retire\(retire\)/);
     assert.doesNotMatch(source, /\brenderer\.dispose\(\)/);
   }
   assert.match(preview, /prepareSceneAsync\(renderer, scene, camera, \(\) => disposed \|\| renderer\.getContext\(\)\.isContextLost\(\)\)/);

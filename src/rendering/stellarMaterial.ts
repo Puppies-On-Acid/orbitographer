@@ -4,8 +4,8 @@ import type { StellarFamily } from '../domain/materialCatalog.ts';
 import { STELLAR_MAP_WIDTH, STELLAR_MAP_HEIGHT } from '../domain/stellarSurface.ts';
 import type { StellarRecipe } from '../domain/stellarAppearance.ts';
 import { requestStellarBake } from './stellarTextureCache.ts';
-import { BAKE_PRIORITY } from './bakeScheduler.ts';
-import type { BakePriority } from './bakeScheduler.ts';
+import { BAKE_PRIORITY, bakeRequestOptions } from './bakeScheduler.ts';
+import type { BakePolicy, BakePriority } from './bakeScheduler.ts';
 import { stellarActivity, stellarEffectRecipe, whiteDwarfPulsation } from '../domain/stellarEffects.ts';
 import { DWARF_SHADING_VERSION, dwarfShading, isDwarfFamily } from '../domain/photosphereShading.ts';
 import { ULTRACOOL_CLOUD_ALBEDO, ULTRACOOL_ILLUMINATION_VERSION, isUltracoolFamily, ultracoolCloudContrast, ultracoolReflectance } from '../domain/ultracoolIllumination.ts';
@@ -21,7 +21,7 @@ import type { DisplayLightSet } from './lightingDisplay.ts';
  * black holes need no bake and are ready at once.
  */
 export function createStellarTexture(recipe: StellarRecipe, ready: () => void, maxAnisotropy: number,
-  priority: BakePriority = BAKE_PRIORITY.scene): THREE.DataTexture {
+  priority: BakePriority | BakePolicy = BAKE_PRIORITY.scene): THREE.DataTexture {
   // Placeholder until the bake arrives. A = 0: no heat (L/T/Y) and no spots
   // (B-M dwarfs); other families ignore A.
   const texture = new THREE.DataTexture(new Uint8Array([190, 60, 128, recipe.brownDwarf || isDwarfFamily(recipe.family) ? 0 : 255]), 1, 1, THREE.RGBAFormat);
@@ -45,7 +45,7 @@ export function createStellarTexture(recipe: StellarRecipe, ready: () => void, m
   const request = new AbortController();
   const onDispose = () => { disposed = true; request.abort(); };
   texture.addEventListener('dispose', onDispose);
-  void requestStellarBake(recipe, { priority, signal: request.signal }).then(bake => {
+  void requestStellarBake(recipe, bakeRequestOptions(priority, request.signal)).then(bake => {
     if (disposed) return;
     texture.removeEventListener('dispose', onDispose);
     texture.dispose(); // release 1x1 allocation before changing dimensions

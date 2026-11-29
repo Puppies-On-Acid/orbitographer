@@ -7,15 +7,18 @@ import { useTerrestrialLibrary } from './terrestrialView.ts';
 import { useRenderFeatures } from './renderFeatureView.ts';
 import { renderPlan } from '../domain/renderFeatures.ts';
 import { applyTerrestrialComposition, createTerrestrialShells, createTerrestrialTextures, needsTerrestrialBake } from './terrestrialMaterial.ts';
-import { createBlackHoleLens, createLensSky } from './blackHoleLens.ts';
+import { createBlackHoleLens, createLensSky, prepareLensSkyPrograms, releaseLensSkyKit } from './blackHoleLens.ts';
+import type { BlackHoleLens, LensSky } from './blackHoleLens.ts';
 import { LEGACY_SCENE_BACKGROUND, previewStarField } from './backgroundStars.ts';
 import { LENS_SHADER_CONSTANTS } from '../domain/blackHoleLens.ts';
 import type { EnvironmentFit } from '../domain/youngStarEnvironment.ts';
 import * as THREE from 'three';
 import { releaseWebGLRenderer, resetSceneDiagnostics } from './webglLifecycle.ts';
-import { BAKE_PRIORITY } from './bakeScheduler.ts';
-import { prepareSceneAsync } from './scenePreparation.ts';
-import { uploadTexturesWithinBudget } from './uploadBudget.ts';
+import { BAKE_PRIORITY, BAKE_RANK } from './bakeScheduler.ts';
+import type { BakePolicy } from './bakeScheduler.ts';
+import { createRetirement, prepareSceneAsync } from './scenePreparation.ts';
+import type { Retirement } from './scenePreparation.ts';
+import { loadDecodedTexture, uploadTexturesWithinBudget } from './uploadBudget.ts';
 import { observeRenderVisibility } from './renderVisibility.ts';
 import { createRenderDiagnostics } from './renderDiagnostics.ts';
 import { classifyAppearance } from '../domain/appearance.ts';
@@ -106,11 +109,16 @@ export { observerExposureStops, planetLightingNotice } from './bodyModelNotes.ts
 /** Release a preview's persistent context: retired resources first, then
  * the explicit context slot (disposing Three resources alone can strand
  * contexts across many previews). */
-function releasePreviewSurface(surface: { renderer: THREE.WebGLRenderer; retired: Array<() => void> }) {
-  for (const retire of surface.retired.splice(0)) retire();
-  const canvas = surface.renderer.domElement;
-  releaseWebGLRenderer(surface.renderer);
-  canvas.remove();
+function releasePreviewSurface(surface: { renderer: THREE.WebGLRenderer; retirement: Retirement }) {
+  const { renderer } = surface;
+  renderer.domElement.remove();
+  // Package B-R (BR-F01): pending retirements exactly once, then the retained
+  // lens-cube programs and the context slot (bounded wait for linking programs
+  // with a live context; at once after context loss).
+  surface.retirement.teardown(() => {
+    releaseLensSkyKit(renderer);
+    releaseWebGLRenderer(renderer);
+  });
 }
 
 /**
@@ -143,7 +151,7 @@ export function BodyPreview3D({ body, lightingTree, estimatedLighting = true, re
   // preview (not one WebGL context per selected body). Programs survive body
   // changes; the previous body's resources are retired until the new body's
   // programs are compiled (prepareSceneAsync), with its last frame left on screen.
-  const surfaceRef = useRef<{ renderer: THREE.WebGLRenderer; generation: number; retired: Array<() => void> } | null>(null);
+  const surfaceRef = useRef<{ renderer: THREE.WebGLRenderer; generation: number; retirement: Retirement } | null>(null);
 
   useEffect(() => {
     planetDisplayRef.current = planetDisplayMode;
@@ -173,7 +181,7 @@ export function BodyPreview3D({ body, lightingTree, estimatedLighting = true, re
         hostElement.textContent = '3D body preview unavailable (WebGL is disabled).';
         return;
       }
-      surfaceRef.current = { renderer, generation: webglGeneration, retired: [] };
+      surfaceRef.current = { renderer, generation: webglGeneration, retirement: createRetirement(renderer) };
     }
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, reviewAngle === undefined ? 1.5 : 2));
     renderer.setClearColor(0x000000, 0);
@@ -237,9 +245,14 @@ export function BodyPreview3D({ body, lightingTree, estimatedLighting = true, re
       : optics ? configureAtmosphericLighting(material, optics, 'surface', 1, ringShadow, surface.aerosol) : configurePhysicalLighting(material, ringShadow);
     // M3 Priority 4: same recipe, bake (shared cache) and shells as the orrery.
     const terrestrial = needsTerrestrialBake(surface.terrestrial) ? surface.terrestrial : null;
-    const terrain = terrestrial ? createTerrestrialTextures(terrestrial, renderer.capabilities.getMaxAnisotropy(), BAKE_PRIORITY.inspector) : null;
+    // Package B-R (BRA-B-002): the inspected body is the selected body, so its
+    // bakes rank first (a duplicate of the orrery's request is promoted); a
+    // replaced inspector body's queued bakes drop to background at cleanup.
+    const bakeDemotion = new AbortController();
+    const bakePolicy: BakePolicy = { priority: BAKE_PRIORITY.inspector, rank: BAKE_RANK.selected, demote: bakeDemotion.signal };
+    const terrain = terrestrial ? createTerrestrialTextures(terrestrial, renderer.capabilities.getMaxAnisotropy(), bakePolicy) : null;
     const shells = createTerrestrialShells(surface.cloudDeck, optics, ringShadow, surface.aerosol,
-      renderer.capabilities.getMaxAnisotropy(), () => { dirty = true; }, BAKE_PRIORITY.inspector);
+      renderer.capabilities.getMaxAnisotropy(), () => { dirty = true; }, bakePolicy);
     const sky = optics ? createAtmosphereShell(optics, surface.aerosol) : null;
     const updatePhysicalLight = !writeSurfaceLight ? null : shells || sky || ringView
       ? (set: DisplayLightSet | null, rotation: THREE.Quaternion | null = null) => {
@@ -261,13 +274,21 @@ export function BodyPreview3D({ body, lightingTree, estimatedLighting = true, re
     // observed sky) lensed by the same shader and deflection law as the orrery.
     const lensModel = plan.lensing ? surface.stellar?.lens ?? null : null;
     const previewField = lensModel ? previewStarField(reviewLensSource) : null;
-    const lensSky = previewField ? createLensSky(renderer, previewField.positions, previewField.weights, 768, { nebula: true }) : null;
-    const lens = lensSky ? createBlackHoleLens(lensSky, { fullscreen: true, reversedDepth: false, background: LEGACY_SCENE_BACKGROUND }) : null;
-    if (lens) scene.add(lens.mesh);
+    // Package B-R (BRA-B-001): the studio lens cube is rendered only after its
+    // two programs compiled asynchronously (below), never during this
+    // construction task; the first paint waits for it as for every program.
+    let lensSky: LensSky | null = null;
+    let lens: BlackHoleLens | null = null;
+    const buildLens = () => {
+      if (!previewField || lens) return;
+      lensSky = createLensSky(renderer, previewField.positions, previewField.weights, 768, { nebula: true });
+      lens = createBlackHoleLens(lensSky, { fullscreen: true, reversedDepth: false, background: LEGACY_SCENE_BACKGROUND });
+      scene.add(lens.mesh);
+    };
     const lensOrigin = new THREE.Vector3();
     renderer.domElement.dataset.renderWork = JSON.stringify({ source: plan.source, low: surface.low?.id ?? null,
       stellarMap: !!surface.stellar, gasMap: !!surface.gas, terrestrialBake: !!terrestrial, craters: !!terrestrial?.craters,
-      cloudShell: !!shells, atmosphereShell: !!sky, stellarEffects: !!stellarEffects, lens: !!lens });
+      cloudShell: !!shells, atmosphereShell: !!sky, stellarEffects: !!stellarEffects, lens: !!previewField });
     const bandGeometries: THREE.BufferGeometry[] = [];
     const bandMaterials: THREE.Material[] = [];
     if (import.meta.env.DEV && reviewOcclusion && surface.stellar) {
@@ -311,17 +332,18 @@ export function BodyPreview3D({ body, lightingTree, estimatedLighting = true, re
     const renderVisibility = observeRenderVisibility(() => { dirty = true; });
     let disposed = false;
     if (surface.stellar) {
-      texture = createStellarTexture(surface.stellar, () => { dirty = true; }, renderer.capabilities.getMaxAnisotropy(), BAKE_PRIORITY.inspector);
+      texture = createStellarTexture(surface.stellar, () => { dirty = true; }, renderer.capabilities.getMaxAnisotropy(), bakePolicy);
       material.map = texture;
     } else if (surface.gas) {
-      texture = createGasTexture(surface.gas, () => { dirty = true; }, renderer.capabilities.getMaxAnisotropy(), BAKE_PRIORITY.inspector);
+      texture = createGasTexture(surface.gas, () => { dirty = true; }, renderer.capabilities.getMaxAnisotropy(), bakePolicy);
       material.map = texture;
     } else if (terrain && terrestrial?.mode === 'compose') {
       material.map = terrain.map; material.normalMap = terrain.normalMap; material.roughnessMap = terrain.roughnessMap;
       applyTerrestrialComposition(material, surface.terrestrial, surface.roughness);
       terrain.onSettled(() => { if (!disposed) dirty = true; });
     } else if (texturePath) {
-      texture = new THREE.TextureLoader().load(texturePath, () => {
+      // Package B-R: decoded off the main thread before it is marked for upload.
+      texture = loadDecodedTexture(texturePath, () => {
         if (texture) texture.userData.authoredState = 'ready';
         dirty = true;
         if (disposed || terrainApplied) return;
@@ -335,7 +357,7 @@ export function BodyPreview3D({ body, lightingTree, estimatedLighting = true, re
         material.needsUpdate = true;
         needsPrepare = true;
         dirty = true;
-      }, undefined, () => { if (texture) texture.userData.authoredState = 'failed'; dirty = true; });
+      }, () => { if (texture) texture.userData.authoredState = 'failed'; dirty = true; });
       texture.userData.authoredState ??= 'loading';
       texture.colorSpace = THREE.SRGBColorSpace;
       texture.wrapS = THREE.RepeatWrapping;
@@ -343,15 +365,14 @@ export function BodyPreview3D({ body, lightingTree, estimatedLighting = true, re
       texture.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
     }
     // Preserve scan-derived bump and microsurface data in their linear space.
-    const loader = new THREE.TextureLoader();
     const loadDataTexture = (path: string, apply: (map: THREE.Texture) => void) => {
-      const map = loader.load(path, () => {
+      const map = loadDecodedTexture(path, () => {
         if (disposed) return;
         apply(map);
         material.needsUpdate = true;
         needsPrepare = true;
         dirty = true;
-      }, undefined, () => { if (!disposed) dirty = true; });
+      }, () => { if (!disposed) dirty = true; });
       map.colorSpace = THREE.NoColorSpace;
       map.wrapS = THREE.RepeatWrapping;
       map.wrapT = THREE.ClampToEdgeWrapping;
@@ -586,13 +607,23 @@ export function BodyPreview3D({ body, lightingTree, estimatedLighting = true, re
       if (disposed) return;
       ready = true;
       const surface = surfaceRef.current;
-      if (surface?.renderer === renderer) for (const retire of surface.retired.splice(0)) retire();
+      // Package B-R (BR-F01): never delete a program mid-link (scenePreparation.ts).
+      if (surface?.renderer === renderer) surface.retirement.releaseRetained();
       dirty = true;
     };
-    prepareSceneAsync(renderer, scene, camera, () => disposed || renderer.getContext().isContextLost()).then(markReady, markReady);
+    const cancelled = () => disposed || renderer.getContext().isContextLost();
+    // Lens programs compile in parallel with the body's; the lens mesh built
+    // afterwards is compiled by the re-preparation before the first paint.
+    const lensReady = previewField ? prepareLensSkyPrograms(renderer, { nebula: true }, cancelled).then(() => {
+      if (cancelled()) return;
+      buildLens();
+      needsPrepare = true;
+    }) : Promise.resolve();
+    Promise.all([prepareSceneAsync(renderer, scene, camera, cancelled), lensReady]).then(() => markReady(), () => markReady());
     raf = requestAnimationFrame(paint);
     return () => {
       disposed = true;
+      bakeDemotion.abort(); // this body's queued bakes become background work
       updateRef.current = null;
       cancelAnimationFrame(raf);
       observer.disconnect();
@@ -618,8 +649,7 @@ export function BodyPreview3D({ body, lightingTree, estimatedLighting = true, re
       profiler?.dispose();
       const surface = surfaceRef.current;
       if (surface && surface.renderer === renderer) {
-        surface.retired.push(retire);
-        if (surface.retired.length > 2) surface.retired.shift()!();
+        surface.retirement.retire(retire); // at most two kept (BR-F01)
       } else retire();
     };
   }, [body, body.id, body.scan, lightingTree, reviewAngle, reviewOcclusion, reviewCloseup, reviewElevation, reviewLensSource, reviewRingView?.elevationDeg, reviewRingView?.phaseDeg, reviewRings, systemAddress, surfaceMode, brownEnhanced, youngEnvironment, evolvedEnvironment, compactEffects, terrestrialLibrary, reviewAtmosphere, webglGeneration,
