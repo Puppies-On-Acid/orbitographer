@@ -42,8 +42,7 @@ Rendered scenes illustrate journal-recorded data, calculations and approximation
 
 ### Ringed gas giant
 
-> **Screenshot pending — Ringed gas giant**
-> Oblique view of banding, rings and shadows.
+![Ringed gas giant](images/showcase/ringed-gas-giant2.webp)
 
 <!-- Replace the pending block and this comment with:
 ![Ringed gas giant](images/showcase/ringed-gas-giant2.webp)
