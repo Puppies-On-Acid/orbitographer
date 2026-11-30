@@ -8,12 +8,7 @@ Orbitographer runs locally. It reads your journal files without changing them, k
 
 **[Download Beta v0.6.0](https://github.com/Puppies-On-Acid/orbitographer/releases/tag/v0.6.0)** · [Installation guide](docs/INSTALL.md) · [What's New](WHATS_NEW.md) · [Screenshot showcase](docs/SHOWCASE.md)
 
-> **Screenshot pending — Complex multi-star orrery**
-> Wide view of stars, planets, moons and orbital paths.
-
-<!-- Replace the pending block and this comment with:
 ![Complex multi-star orrery](docs/images/showcase/hero-orrery.webp)
--->
 
 ## A closer look
 
