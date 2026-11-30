@@ -10,8 +10,7 @@ Rendered scenes illustrate journal-recorded data, calculations and approximation
 
 ### Complex multi-star orrery
 
-> **Screenshot pending — Complex multi-star orrery**
-> Wide view of stars, planets, moons and orbital paths.
+![Complex multi-star orrery](images/showcase/hero-orrery.webp)
 
 <!-- Replace the pending block and this comment with:
 ![Complex multi-star orrery](images/showcase/hero-orrery.webp)
@@ -21,8 +20,7 @@ Rendered scenes illustrate journal-recorded data, calculations and approximation
 
 ### System Map
 
-> **Screenshot pending — System Map**
-> The same system in the flat hierarchical map.
+![System Map](images/showcase/system-map.webp)
 
 <!-- Replace the pending block and this comment with:
 ![System Map](images/showcase/system-map.webp)
@@ -56,8 +54,7 @@ Rendered scenes illustrate journal-recorded data, calculations and approximation
 
 ### Earth-like world
 
-> **Screenshot pending — Earth-like world**
-> Oceans, continents, clouds and atmospheric limb.
+![Earth-like world](images/showcase/earthlike-world.webp)
 
 <!-- Replace the pending block and this comment with:
 ![Earth-like world](images/showcase/earthlike-world.webp)
@@ -135,8 +132,7 @@ Rendered scenes illustrate journal-recorded data, calculations and approximation
 
 ### Black hole lensing
 
-> **Screenshot pending — Black hole lensing**
-> Lensing against a visible background.
+![Black hole lensing](images/showcase/black-hole.webp)
 
 <!-- Replace the pending block and this comment with:
 ![Black hole lensing](images/showcase/black-hole.webp)
@@ -181,8 +177,7 @@ Rendered scenes illustrate journal-recorded data, calculations and approximation
 
 ### Nebula environment
 
-> **Screenshot pending — Nebula environment**
-> A catalogue-based nebula with the Nebulae panel identifying it.
+![Nebula environment](images/showcase/nebula-environment.webp)
 
 <!-- Replace the pending block and this comment with:
 ![Nebula environment](images/showcase/nebula-environment.webp)
@@ -205,8 +200,7 @@ Rendered scenes illustrate journal-recorded data, calculations and approximation
 
 ### Galactic Records
 
-> **Screenshot pending — Galactic Records**
-> Record holders with personal information excluded.
+![Galactic Records](images/showcase/galactic-records.webp)
 
 <!-- Replace the pending block and this comment with:
 ![Galactic Records](images/showcase/galactic-records.webp)
@@ -247,24 +241,13 @@ Rendered scenes illustrate journal-recorded data, calculations and approximation
 
 <!-- Optional caption: system / body, Orbitographer version, settings, and data provenance. -->
 
-### Exploration and Physical lighting
+### Accretion disks
 
 > **Screenshot pending — Exploration and Physical lighting**
 > Same body, time and viewpoint in both modes.
 
 <!-- Replace the pending block and this comment with:
-![Exploration and Physical lighting](images/showcase/lighting-comparison.webp)
--->
-
-<!-- Optional caption: system / body, Orbitographer version, settings, and data provenance. -->
-
-### Texture quality comparison
-
-> **Screenshot pending — Texture quality comparison**
-> Low, Standard and High views with identical framing.
-
-<!-- Replace the pending block and this comment with:
-![Texture quality comparison](images/showcase/quality-comparison.webp)
+![Accretion Disks](images/showcase/accretion-disk.webp)
 -->
 
 <!-- Optional caption: system / body, Orbitographer version, settings, and data provenance. -->
