@@ -1,13 +1,13 @@
 # Install Orbitographer Beta on Windows
 
-Use the setup file from the project's [official release page](https://github.com/Puppies-On-Acid/orbitographer/releases), when a Beta download is available. Check the filename, version and SHA-256 against the release notes. Orbitographer Beta 0.6.0 is an unsigned Windows x64 build with a per-user NSIS installer. It has been tested on Windows 11 x64. Windows 10, ARM64 devices and lower-end hardware have not been tested yet, and hardware minimums have yet to be established. Compatibility and performance reports from other Windows configurations are welcome, including reports that it runs well.
+Use the setup file from the project's [official release page](https://github.com/Puppies-On-Acid/orbitographer/releases). Check the filename, version and SHA-256 against the release notes. Orbitographer Beta 0.6.0 is an unsigned Windows x64 build with a per-user NSIS installer. It has been tested on Windows 11 x64. Windows 10, ARM64 devices and lower-end hardware have not been tested yet, and hardware minimums have yet to be established. Compatibility and performance reports from other Windows configurations are welcome, including reports that it runs well.
 
 ## Verify the download
 
 Use PowerShell to calculate the checksum for the exact installer you downloaded. Replace the filename below with the release's filename.
 
 ```powershell
-Get-FileHash -Algorithm SHA256 -LiteralPath '.\Orbitographer Beta_0.6.0_x64-setup.exe'
+Get-FileHash -Algorithm SHA256 -LiteralPath '.\Orbitographer.Beta_0.6.0_x64-setup.exe'
 ```
 
 Compare the full hash with the one on the official release page. If it differs, stop and discard that download. An installer checksum verifies that the downloaded bytes match the project’s published bytes. A digital signature is a separate publisher verification.

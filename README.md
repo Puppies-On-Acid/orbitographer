@@ -6,9 +6,34 @@ Orbitographer is an unofficial Windows desktop companion for *Elite Dangerous*. 
 
 Orbitographer runs locally. It reads your journal files without changing them, keeps its system catalogue in a local SQLite database, and does not need an online account, game-memory access or any other third-party apps.
 
+**[Download Beta v0.6.0](https://github.com/Puppies-On-Acid/orbitographer/releases/tag/v0.6.0)** · [Installation guide](docs/INSTALL.md) · [What's New](WHATS_NEW.md) · [Screenshot showcase](docs/SHOWCASE.md)
+
+> **Screenshot pending — Complex multi-star orrery**
+> Wide view of stars, planets, moons and orbital paths.
+
+<!-- Replace the pending block and this comment with:
+![Complex multi-star orrery](docs/images/showcase/hero-orrery.webp)
+-->
+
+## A closer look
+
+| **Ringed gas giant** | **Earth-like world** |
+| --- | --- |
+| *Screenshot pending* <!-- ![Ringed gas giant](docs/images/showcase/ringed-gas-giant.webp) --> | *Screenshot pending* <!-- ![Earth-like world](docs/images/showcase/earthlike-world.webp) --> |
+
+| **System Map** | **Galactic Records** |
+| --- | --- |
+| *Screenshot pending* <!-- ![System Map](docs/images/showcase/system-map.webp) --> | *Screenshot pending* <!-- ![Galactic Records](docs/images/showcase/galactic-records.webp) --> |
+
+| **Black hole lensing** | **Nebula environment** |
+| --- | --- |
+| *Screenshot pending* <!-- ![Black hole lensing](docs/images/showcase/black-hole.webp) --> | *Screenshot pending* <!-- ![Nebula environment](docs/images/showcase/nebula-environment.webp) --> |
+
+[View the complete screenshot showcase](docs/SHOWCASE.md).
+
 ## Install the Windows Beta
 
-**[Read the installation guide](docs/INSTALL.md)** before installing. It explains how to download the installer from the [releases page](https://github.com/Puppies-On-Acid/orbitographer/releases) once a Beta build is published, verify its SHA-256 checksum, install it for your Windows user, connect your journals and keep a backup of your catalogue.
+**[Read the installation guide](docs/INSTALL.md)** before installing. It explains how to download the installer from the [releases page](https://github.com/Puppies-On-Acid/orbitographer/releases), verify its SHA-256 checksum, install it for your Windows user, connect your journals and keep a backup of your catalogue.
 
 The Beta is an unsigned Windows x64 build, so Windows may show a security warning; the guide explains what to check, and you never need to turn off Windows security protections. Orbitographer does not update itself: install a newer Beta over the existing one, and your settings and catalogue are kept.
 
