@@ -1,9 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdtempSync, mkdirSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { auditPublicAssets } from '../scripts/m7/check-public-assets.mjs';
+import { fileURLToPath } from 'node:url';
+import { DOCUMENTATION_IMAGES, auditPublicAssets, checkOutputFiles, checkTrackedSource, documentationImageFor }
+  from '../scripts/m7/check-public-assets.mjs';
 
 const pins = JSON.parse(readFileSync(new URL('../scripts/m7/approved-public-runtime-assets.v1.json', import.meta.url), 'utf8'));
 
@@ -43,4 +46,110 @@ test('public build rejects unapproved extra raster files', () => withRoot(root =
 
 test('public check only accepts source and dist phase', () => {
   assert.throws(() => auditPublicAssets('/unused', 'private'), /phase must be source or dist/);
+});
+
+// Owner-approved documentation screenshots (Beta showcase). The rules are
+// exercised with synthetic WebP fixtures and test-only pins; the frozen real
+// pins are checked for shape here and against real bytes where present.
+const sha256 = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
+function webp(fill: string, length: number): Buffer {
+  const bytes = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WEBP'), Buffer.alloc(length - 12, fill)]);
+  bytes.writeUInt32LE(bytes.length - 8, 4);
+  return bytes;
+}
+const shot = webp('s', 160);
+const shotPath = 'docs/images/showcase/fixture-shot.webp';
+const fixturePins = [{ path: shotPath, bytes: shot.length, sha256: sha256(shot) }];
+const toFull = (root: string, rel: string) => path.join(root, ...rel.split('/'));
+function sourceTree(root: string, files: Record<string, Buffer | string>) {
+  const required = [pins.derived_nebula.path, 'public/textures/m3-preview/manifest.json',
+    'public/textures/m3-library/manifest.json', 'scripts/m7/approved-public-runtime-assets.v1.json'];
+  for (const [rel, bytes] of [...required.map(rel => [rel, '{}'] as const), ...Object.entries(files)]) {
+    mkdirSync(path.dirname(toFull(root, rel)), { recursive: true });
+    writeFileSync(toFull(root, rel), bytes);
+  }
+  // Approved runtime PNGs are checked by name here (their bytes by checkPngs).
+  return [...[...pins.maps, ...pins.tiles].map((pin: { path: string }) => pin.path), ...required, ...Object.keys(files)];
+}
+
+test('documentation screenshot pins are exact showcase WebP paths with byte-level hashes', () => {
+  assert.equal(DOCUMENTATION_IMAGES.length, 10);
+  assert.ok(Object.isFrozen(DOCUMENTATION_IMAGES));
+  const paths = new Set<string>(), hashes = new Set<string>();
+  for (const pin of DOCUMENTATION_IMAGES) {
+    assert.ok(Object.isFrozen(pin));
+    assert.match(pin.path, /^docs\/images\/showcase\/[a-z0-9-]+\.webp$/);
+    assert.match(pin.sha256, /^[a-f0-9]{64}$/);
+    assert.ok(Number.isSafeInteger(pin.bytes) && pin.bytes > 1000, pin.path);
+    assert.ok(!paths.has(pin.path) && !hashes.has(pin.sha256), pin.path);
+    paths.add(pin.path); hashes.add(pin.sha256);
+  }
+});
+
+test('approved documentation screenshots pass at their exact path and are optional', () => withRoot(root => {
+  const paths = sourceTree(root, { [shotPath]: shot, 'docs/images/showcase/README.md': '# Showcase\n' });
+  assert.deepEqual(checkTrackedSource(root, paths, fixturePins), { trackedSourceFiles: paths.length, documentationImages: 1 });
+  const without = paths.filter(rel => rel !== shotPath);
+  assert.equal(checkTrackedSource(root, without, fixturePins).documentationImages, 0);
+}));
+
+test('changed documentation screenshot bytes are rejected', () => withRoot(root => {
+  const flipped = Buffer.from(shot); flipped[40] ^= 1;
+  assert.throws(() => checkTrackedSource(root, sourceTree(root, { [shotPath]: flipped }), fixturePins), /not byte-identical/);
+  const longer = webp('s', shot.length + 2);
+  assert.throws(() => checkTrackedSource(root, sourceTree(root, { [shotPath]: longer }), fixturePins), /not byte-identical/);
+  const notWebp = Buffer.from(shot); notWebp.write('RIFX', 0);
+  assert.throws(() => checkTrackedSource(root, sourceTree(root, { [shotPath]: notWebp }), [{ ...fixturePins[0], sha256: sha256(notWebp) }]),
+    /not byte-identical/);
+  // The frozen real pins reject any other bytes at an approved path.
+  const real = DOCUMENTATION_IMAGES[0].path;
+  assert.throws(() => checkTrackedSource(root, sourceTree(root, { [real]: shot })), /not byte-identical/);
+}));
+
+test('unauthorized documentation and other images are rejected', () => {
+  for (const [rel, pattern] of [
+    ['docs/images/showcase/unreviewed.webp', /unapproved documentation image path/],
+    ['docs/images/showcase/notes.txt', /unapproved documentation image path/],
+    ['docs/images/hero.svg', /unapproved documentation image path/],
+    ['docs/screenshot.webp', /unapproved binary art/],
+    ['docs/screenshot.png', /unapproved binary art/],
+    ['docs/screenshot.avif', /unapproved binary art/],
+    ['hero.jpg', /unapproved binary art/]
+  ] as const) withRoot(root => {
+    assert.throws(() => checkTrackedSource(root, sourceTree(root, { [rel]: webp('u', 96) }), fixturePins), pattern, rel);
+  });
+});
+
+test('approved screenshot bytes are rejected at any runtime or other source path', () => {
+  for (const rel of ['public/textures/m3-preview/hero.webp', 'public/showcase.bin', 'src/assets/hero.webp',
+    'src-tauri/icons/hero.png', 'docs/SHOWCASE-copy.webp']) withRoot(root => {
+    assert.throws(() => checkTrackedSource(root, sourceTree(root, { [rel]: shot }), fixturePins),
+      /outside their documentation path/, rel);
+  });
+});
+
+test('application output and installer payload reject documentation screenshots byte for byte', () => withRoot(root => {
+  const output = (rel: string, bytes: Buffer | string) => {
+    mkdirSync(path.dirname(toFull(root, rel)), { recursive: true });
+    writeFileSync(toFull(root, rel), bytes);
+    return [rel, toFull(root, rel)] as const;
+  };
+  const clean = new Map([output('index.html', '<!doctype html>'), output('assets/index-abc.js', 'export {};')]);
+  assert.equal(checkOutputFiles(clean, fixturePins), 2);
+  for (const rel of ['assets/hero.webp', 'assets/renamed-hero.bin', 'showcase/hero-orrery.txt']) {
+    assert.throws(() => checkOutputFiles(new Map([...clean, output(rel, shot)]), fixturePins),
+      /documentation screenshot in application output/, rel);
+  }
+}));
+
+test('real public showcase screenshots match their pins where present', t => {
+  const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  if (!existsSync(toFull(repo, DOCUMENTATION_IMAGES[0].path))) {
+    t.skip('public-only showcase screenshots are not part of the private checkout');
+    return;
+  }
+  for (const pin of DOCUMENTATION_IMAGES) {
+    const bytes = readFileSync(toFull(repo, pin.path));
+    assert.equal(documentationImageFor(bytes), pin, pin.path);
+  }
 });
