@@ -23,6 +23,41 @@ const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const defaultRoot = path.resolve(scriptDir, '..', '..');
 const pins = JSON.parse(readFileSync(path.join(scriptDir, 'approved-public-runtime-assets.v1.json'), 'utf8'));
 const pngSignature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+// Owner-supplied Beta showcase screenshots (reviewed 2026-11-29): documentation
+// only, never application inputs. Each is pinned by exact path, byte length and
+// SHA-256. They are permitted, not required, at these paths in the public
+// source tree; their bytes are rejected at any other path, in Vite output and
+// therefore in the installer's embedded payload. Adding or replacing one needs
+// a reviewed pin here AND in the private synchronization policy.
+export const DOCUMENTATION_IMAGES = Object.freeze([
+  ['accretion-disk.webp', 50652, '264b0e52009be0eb8192450de1711559c983916c54fcf68949c7b25c6f57213d'],
+  ['black-hole.webp', 163482, '5095294ab4574470d60377b595c84d69930e2341dbf6d75600f2432d0425defa'],
+  ['earthlike-world.webp', 217640, '16ea336ca8470f184116be029e7e9a989a8b887dbf5d27780d9b89450f3bba0c'],
+  ['galactic-records.webp', 196390, 'dc64302ffb5d975f731d8696ec05cb645daad0cd560b038b5da13e69e750f1f7'],
+  ['hero-orrery.webp', 262250, 'b5de0a6f91ba499bc51f183ab53d1ae82377294851d53745b780d31ac08180b5'],
+  ['nebula-environment.webp', 214780, '155c71bbc86b0f62caa2e0d04dd5622fd45647a972ed0bdcdcb173b650bf64a1'],
+  ['planetary-family.webp', 78160, 'fe975e3b2abd9c17201b4530ff3fd9ca70e5ca6292cfbc4d32633aa38a448a35'],
+  ['ringed-gas-giant.webp', 200924, 'f06f32f9bba9b0fbd661ffcaf12a10875166542f80fe8274a840438c9faa2e2e'],
+  ['ringed-gas-giant2.webp', 97024, 'feca9f853dc809e748843990901aa9d701fa76552fe86b1f758db5adae6bd045'],
+  ['system-map.webp', 198854, '0629e33654fe9d303c9b0dd2cc8ab67468d574a028a1930af3eddeda7454b0c7']
+].map(([name, bytes, sha256]) => Object.freeze({ path: 'docs/images/showcase/' + name, bytes, sha256 })));
+const documentationFolderFiles = new Set(['docs/images/showcase/README.md']);
+const rasterExt = /\.(?:png|jpg|jpeg|webp|ico|ktx2|bmp|gif|dds|tga|avif|jxl|heic|heif)$/i;
+function documentationIndex(images) {
+  return { images, byPath: new Map(images.map(image => [image.path, image])), sizes: new Set(images.map(image => image.bytes)) };
+}
+const approvedDocumentation = documentationIndex(DOCUMENTATION_IMAGES);
+function matchDocumentationImage(bytes, index) {
+  if (!index.sizes.has(bytes.length)) return null;
+  const hash = sha256(bytes);
+  return index.images.find(image => image.bytes === bytes.length && image.sha256 === hash) ?? null;
+}
+/** The approved documentation screenshot these exact bytes reproduce, if any. */
+export function documentationImageFor(bytes) { return matchDocumentationImage(bytes, approvedDocumentation); }
+function isWebp(bytes) {
+  return bytes.length >= 12 && bytes.subarray(0, 4).toString('latin1') === 'RIFF' &&
+    bytes.subarray(8, 12).toString('latin1') === 'WEBP' && bytes.readUInt32LE(4) + 8 === bytes.length;
+}
 const sourceExt = /\.(?:zip|zipx|7z|rar|tar|gz|fbx|obj|blend|psd|sbsar|exr|tif|tiff|uasset|csv|tsv)$/i;
 const originals = /(?:^|\/)(?:docs\/reference|assets\/private|licensed-source|quixel-source)(?:\/|$)|(?:local-source-catalog|private-asset-fingerprints)\.(?:json|mjs)$/i;
 const redFlags = [
@@ -147,10 +182,17 @@ function gitTracked(root) {
     return output.toString('utf8').split('\0').filter(Boolean);
   } catch { fail('source phase must run inside the curated public Git checkout'); }
 }
-function checkGitSource(root) {
-  const paths = gitTracked(root);
+function checkGitSource(root) { return checkTrackedSource(root, gitTracked(root)); }
+/**
+ * Path/content rules over an explicit tracked-file list. The CLI always uses
+ * `git ls-files` and the frozen DOCUMENTATION_IMAGES; `images` exists only so
+ * regression tests can exercise the rules with synthetic screenshot fixtures.
+ */
+export function checkTrackedSource(root, paths, images = DOCUMENTATION_IMAGES) {
+  const documentation = images === DOCUMENTATION_IMAGES ? approvedDocumentation : documentationIndex(images);
   const approvedPngs = new Set([...pins.maps, ...pins.tiles].map(x => x.path));
   const manifestNames = new Set(['public/textures/m3-preview/manifest.json', 'public/textures/m3-library/manifest.json']);
+  let documentationImages = 0;
   for (const name of paths) {
     const rel = name.replaceAll('\\', '/');
     if (name !== rel || name.includes('..') || originals.test(rel) || sourceExt.test(rel) ||
@@ -160,7 +202,26 @@ function checkGitSource(root) {
       /(?:^|\/)(?:id_rsa|id_ed25519|\.gitmodules)$/.test(rel)) {
       fail('unapproved public tracked file: ' + rel);
     }
-    if (/\.(?:png|jpg|jpeg|webp|ico|ktx2|bmp|gif|dds|tga)$/i.test(rel) &&
+    const documentationImage = documentation.byPath.get(rel);
+    if (documentationImage) {
+      const full = path.join(root, rel);
+      if (!existsSync(full) || !lstatSync(full).isFile()) fail('tracked documentation screenshot missing: ' + rel);
+      const bytes = readFileSync(full);
+      if (!isWebp(bytes) || bytes.length !== documentationImage.bytes || sha256(bytes) !== documentationImage.sha256) {
+        fail('documentation screenshot is not byte-identical to approval: ' + rel);
+      }
+      documentationImages++;
+      continue;
+    }
+    if (rel.startsWith('docs/images/') && !documentationFolderFiles.has(rel)) {
+      fail('unapproved documentation image path: ' + rel);
+    }
+    const tracked = path.join(root, rel);
+    if (existsSync(tracked) && lstatSync(tracked).isFile() && documentation.sizes.has(statSync(tracked).size) &&
+      matchDocumentationImage(readFileSync(tracked), documentation)) {
+      fail('approved documentation screenshot bytes outside their documentation path: ' + rel);
+    }
+    if (rasterExt.test(rel) &&
       !approvedPngs.has(rel) && !/^src-tauri\/icons\/[a-zA-Z0-9_.-]+\.(?:png|ico)$/.test(rel)) {
       fail('unapproved binary art in public source: ' + rel);
     }
@@ -188,17 +249,30 @@ function checkGitSource(root) {
     if (!paths.includes(required)) fail('required public source file not tracked: ' + required);
   }
   if (paths.includes('src-tauri/tauri.alpha.conf.json')) fail('private Alpha config tracked in public repository');
-  return paths.length;
+  return { trackedSourceFiles: paths.length, documentationImages };
 }
-function checkDist(root) {
-  const files = walk(path.join(root, 'dist'));
-  for (const rel of files.keys()) {
+/**
+ * Per-file rules for built application output (`rel` -> absolute path). As
+ * above, `images` is a test-only override of the frozen screenshot pins.
+ */
+export function checkOutputFiles(files, images = DOCUMENTATION_IMAGES) {
+  const documentation = images === DOCUMENTATION_IMAGES ? approvedDocumentation : documentationIndex(images);
+  for (const [rel, full] of files) {
     if (sourceExt.test(rel) || originals.test(rel)) fail('forbidden dist file: ' + rel);
-    if (/\.(?:png|jpg|jpeg|webp|ico|ktx2|bmp|gif|dds|tga)$/i.test(rel) &&
+    // Byte-level: a renamed or re-extensioned screenshot is still rejected.
+    if (documentation.sizes.has(statSync(full).size) && matchDocumentationImage(readFileSync(full), documentation)) {
+      fail('documentation screenshot in application output: ' + rel);
+    }
+    if (rasterExt.test(rel) &&
       ![...pins.maps, ...pins.tiles].some(e => e.path.slice(7) === rel)) {
       fail('unapproved raster in output: ' + rel);
     }
   }
+  return files.size;
+}
+function checkDist(root) {
+  const files = walk(path.join(root, 'dist'));
+  checkOutputFiles(files);
   const matches = [...files.keys()].filter(rel => /^assets\/edastro-nebulae\.v1-[a-zA-Z0-9_-]+\.json$/.test(rel));
   if (matches.length !== 1) fail('dist must contain exactly one hashed complete derived nebula JSON');
   const rows = checkNebulaJson(files.get(matches[0]));
@@ -212,7 +286,7 @@ export function auditPublicAssets(root, phase) {
   const runtime = checkPngs(root, phase === 'source' ? 'public' : 'dist');
   if (phase === 'source') return {
     phase, ...runtime, nebulaRows: checkNebulaJson(path.join(root, pins.derived_nebula.path)),
-    trackedSourceFiles: checkGitSource(root)
+    ...checkGitSource(root)
   };
   return { phase, ...runtime, ...checkDist(root) };
 }

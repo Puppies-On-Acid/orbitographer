@@ -136,6 +136,9 @@ test('Beta release gate uses the approved runtime assets validator', () => {
   assert.match(code, /auditPublicAssets/);
   assert.match(code, /cargoBuildMatch/);
   assert.match(code, /verifyEmbedded/);
+  // Documentation screenshots are rejected byte-for-byte in the extracted payload
+  // and, through the embedded dist audit, inside the executable.
+  assert.match(code, /if \(documentationImageFor\(bytes\)\) fail\('documentation screenshot in installer payload/);
 });
 
 test('Beta audit-existing mode never rebuilds or overwrites a successfully produced installer', () => {

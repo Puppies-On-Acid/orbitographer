@@ -11,7 +11,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, wr
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { brotliDecompressSync, gunzipSync } from 'node:zlib';
-import { auditPublicAssets } from './check-public-assets.mjs';
+import { auditPublicAssets, documentationImageFor } from './check-public-assets.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const pins = JSON.parse(readFileSync(new URL('./approved-public-runtime-assets.v1.json', import.meta.url), 'utf8'));
@@ -264,7 +264,10 @@ export function auditBetaInstaller({installer,targetDir,work,notices}) {
     if (blockedExtensions.test(f.relative)||journal.test(f.relative)) fail('blocked payload path: '+f.relative);
     if (raster.test(f.relative)&&f.relative!=='$PLUGINSDIR/modern-wizard.bmp')
       fail('unexpected loose image in installer: '+f.relative);
-    verifyTextFile(f.relative,read(f.path));
+    const bytes=read(f.path);
+    // Documentation screenshots are public-source docs only, never payload.
+    if (documentationImageFor(bytes)) fail('documentation screenshot in installer payload: '+f.relative);
+    verifyTextFile(f.relative,bytes);
   }
   const bundledNotices=read(path.join(work,'THIRD-PARTY-NOTICES.txt'));
   if (digest(bundledNotices)!==digest(read(notices))) fail('bundled notices differ from generated notices');
