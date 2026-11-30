@@ -12,17 +12,17 @@ Orbitographer runs locally. It reads your journal files without changing them, k
 
 ## A closer look
 
-| **Ringed Y-class star** | **Earth-like world** |
+| **Ringed Y-class brown dwarf** | **Earth-like world** |
 | --- | --- |
-| ![Ringed gas giant](docs/images/showcase/ringed-gas-giant.webp) <!-- ![Ringed gas giant](docs/images/showcase/ringed-gas-giant.webp) --> | ![Earth-like world](docs/images/showcase/earthlike-world.webp) <!-- ![Earth-like world](docs/images/showcase/earthlike-world.webp) --> |
+| ![Ringed Y-class brown dwarf](docs/images/showcase/ringed-gas-giant.webp) | ![Earth-like world](docs/images/showcase/earthlike-world.webp) |
 
 | **System Map** | **Galactic Records** |
 | --- | --- |
-| ![System Map](docs/images/showcase/system-map.webp) <!-- ![System Map](docs/images/showcase/system-map.webp) --> | ![Galactic Records](docs/images/showcase/galactic-records.webp) <!-- ![Galactic Records](docs/images/showcase/galactic-records.webp) --> |
+| ![System Map](docs/images/showcase/system-map.webp) | ![Galactic Records](docs/images/showcase/galactic-records.webp) |
 
 | **Black hole lensing** | **Nebula environment** |
 | --- | --- |
-| ![Black hole lensing](docs/images/showcase/black-hole.webp) <!-- ![Black hole lensing](docs/images/showcase/black-hole.webp) --> | ![Nebula environment](docs/images/showcase/nebula-environment.webp) <!-- ![Nebula environment](docs/images/showcase/nebula-environment.webp) --> |
+| ![Black hole lensing](docs/images/showcase/black-hole.webp) | ![Nebula environment](docs/images/showcase/nebula-environment.webp) |
 
 [View the complete screenshot showcase](docs/SHOWCASE.md).
 

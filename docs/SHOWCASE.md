@@ -1,6 +1,6 @@
 # Orbitographer showcase
 
-A visual tour of the released Orbitographer Beta: orbital architecture, planetary environments, stellar phenomena and exploration tools. The labelled placeholders below will be replaced by genuine screenshots from the application as they are captured.
+A visual tour of the released Orbitographer Beta: orbital architecture, planetary environments, stellar phenomena and exploration tools. All images are captured from Orbitographer; additional examples will be added over time.
 
 [Back to the project overview](../README.md) · [Download Beta v0.6.0](https://github.com/Puppies-On-Acid/orbitographer/releases/tag/v0.6.0)
 
@@ -12,29 +12,17 @@ Rendered scenes illustrate journal-recorded data, calculations and approximation
 
 ![Complex multi-star orrery](images/showcase/hero-orrery.webp)
 
-<!-- Replace the pending block and this comment with:
-![Complex multi-star orrery](images/showcase/hero-orrery.webp)
--->
-
 <!-- Optional caption: system / body, Orbitographer version, settings, and data provenance. -->
 
 ### System Map
 
 ![System Map](images/showcase/system-map.webp)
 
-<!-- Replace the pending block and this comment with:
-![System Map](images/showcase/system-map.webp)
--->
-
 <!-- Optional caption: system / body, Orbitographer version, settings, and data provenance. -->
 
 ### Planetary family
 
 ![Planetary family](images/showcase/planetary-family.webp)
-
-<!-- Replace the pending block and this comment with:
-![Planetary family](images/showcase/planetary-family.webp)
--->
 
 <!-- Optional caption: system / body, Orbitographer version, settings, and data provenance. -->
 
@@ -44,140 +32,105 @@ Rendered scenes illustrate journal-recorded data, calculations and approximation
 
 ![Ringed gas giant](images/showcase/ringed-gas-giant2.webp)
 
-<!-- Replace the pending block and this comment with:
-![Ringed gas giant](images/showcase/ringed-gas-giant2.webp)
--->
-
 <!-- Optional caption: system / body, Orbitographer version, settings, and data provenance. -->
 
 ### Earth-like world
 
 ![Earth-like world](images/showcase/earthlike-world.webp)
 
-<!-- Replace the pending block and this comment with:
-![Earth-like world](images/showcase/earthlike-world.webp)
--->
+<!-- Optional caption: system / body, Orbitographer version, settings, and data provenance. -->
+
+<!-- Future gallery heading: Sulfur dioxide atmosphere
+Future screenshot: Sulfur dioxide atmosphere. Show the scan-supported atmospheric composition in the inspector.
+File: images/showcase/sulfur-dioxide-atmosphere.webp
+Alt text: Sulfur dioxide atmosphere
+Add a Markdown image link after the file is uploaded. -->
 
 <!-- Optional caption: system / body, Orbitographer version, settings, and data provenance. -->
 
-### Sulfur dioxide atmosphere
-
-> **Screenshot pending — Sulfur dioxide atmosphere**
-> Show the scan-supported atmospheric composition in the inspector.
-
-<!-- Replace the pending block and this comment with:
-![Sulfur dioxide atmosphere](images/showcase/sulfur-dioxide-atmosphere.webp)
--->
+<!-- Future gallery heading: Methane-rich atmosphere
+Future screenshot: Methane-rich atmosphere. Show a contrasting scan-supported methane-rich atmosphere.
+File: images/showcase/methane-atmosphere.webp
+Alt text: Methane-rich atmosphere
+Add a Markdown image link after the file is uploaded. -->
 
 <!-- Optional caption: system / body, Orbitographer version, settings, and data provenance. -->
 
-### Methane-rich atmosphere
-
-> **Screenshot pending — Methane-rich atmosphere**
-> Show a contrasting scan-supported methane-rich atmosphere.
-
-<!-- Replace the pending block and this comment with:
-![Methane-rich atmosphere](images/showcase/methane-atmosphere.webp)
--->
+<!-- Future gallery heading: Carbon dioxide atmosphere
+Future screenshot: Carbon dioxide atmosphere. Show atmospheric scattering and haze or clouds if present.
+File: images/showcase/carbon-dioxide-atmosphere.webp
+Alt text: Carbon dioxide atmosphere
+Add a Markdown image link after the file is uploaded. -->
 
 <!-- Optional caption: system / body, Orbitographer version, settings, and data provenance. -->
 
-### Carbon dioxide atmosphere
-
-> **Screenshot pending — Carbon dioxide atmosphere**
-> Show atmospheric scattering and haze or clouds if present.
-
-<!-- Replace the pending block and this comment with:
-![Carbon dioxide atmosphere](images/showcase/carbon-dioxide-atmosphere.webp)
--->
+<!-- Future gallery heading: Volcanic rocky world
+Future screenshot: Volcanic rocky world. Visible volcanic terrain where supported by scan data.
+File: images/showcase/volcanic-world.webp
+Alt text: Volcanic rocky world
+Add a Markdown image link after the file is uploaded. -->
 
 <!-- Optional caption: system / body, Orbitographer version, settings, and data provenance. -->
 
-### Volcanic rocky world
-
-> **Screenshot pending — Volcanic rocky world**
-> Visible volcanic terrain where supported by scan data.
-
-<!-- Replace the pending block and this comment with:
-![Volcanic rocky world](images/showcase/volcanic-world.webp)
--->
+<!-- Future gallery heading: Icy world
+Future screenshot: Icy world. Surface fractures or impact detail at High texture quality.
+File: images/showcase/icy-world.webp
+Alt text: Icy world
+Add a Markdown image link after the file is uploaded. -->
 
 <!-- Optional caption: system / body, Orbitographer version, settings, and data provenance. -->
 
-### Icy world
-
-> **Screenshot pending — Icy world**
-> Surface fractures or impact detail at High texture quality.
-
-<!-- Replace the pending block and this comment with:
-![Icy world](images/showcase/icy-world.webp)
--->
-
-<!-- Optional caption: system / body, Orbitographer version, settings, and data provenance. -->
-
-### Mutual eclipse
-
-> **Screenshot pending — Mutual eclipse**
-> One body casting a shadow on another.
-
-<!-- Replace the pending block and this comment with:
-![Mutual eclipse](images/showcase/mutual-eclipse.webp)
--->
+<!-- Future gallery heading: Mutual eclipse
+Future screenshot: Mutual eclipse. One body casting a shadow on another.
+File: images/showcase/mutual-eclipse.webp
+Alt text: Mutual eclipse
+Add a Markdown image link after the file is uploaded. -->
 
 <!-- Optional caption: system / body, Orbitographer version, settings, and data provenance. -->
 
 ## Stellar phenomena
 
+### Ringed Y-class brown dwarf
+
+![Ringed Y-class brown dwarf](images/showcase/ringed-gas-giant.webp)
+
+*The body inspector identifies this object as a Y-class star (brown dwarf), rather than a gas giant.*
+
 ### Black hole lensing
 
 ![Black hole lensing](images/showcase/black-hole.webp)
 
-<!-- Replace the pending block and this comment with:
-![Black hole lensing](images/showcase/black-hole.webp)
--->
+<!-- Optional caption: system / body, Orbitographer version, settings, and data provenance. -->
+
+<!-- Future gallery heading: Neutron star
+Future screenshot: Neutron star. An example of the released neutron star appearance.
+File: images/showcase/neutron-star.webp
+Alt text: Neutron star
+Add a Markdown image link after the file is uploaded. -->
 
 <!-- Optional caption: system / body, Orbitographer version, settings, and data provenance. -->
 
-### Neutron star
-
-> **Screenshot pending — Neutron star**
-> An example of the released neutron star appearance.
-
-<!-- Replace the pending block and this comment with:
-![Neutron star](images/showcase/neutron-star.webp)
--->
-
-<!-- Optional caption: system / body, Orbitographer version, settings, and data provenance. -->
-
-### Wolf-Rayet star
-
-> **Screenshot pending — Wolf-Rayet star**
-> An example of the released Wolf-Rayet appearance.
-
-<!-- Replace the pending block and this comment with:
-![Wolf-Rayet star](images/showcase/wolf-rayet.webp)
--->
+<!-- Future gallery heading: Wolf-Rayet star
+Future screenshot: Wolf-Rayet star. An example of the released Wolf-Rayet appearance.
+File: images/showcase/wolf-rayet.webp
+Alt text: Wolf-Rayet star
+Add a Markdown image link after the file is uploaded. -->
 
 <!-- Optional caption: system / body, Orbitographer version, settings, and data provenance. -->
 
 ### Accretion disks
 
-![Accretion Disks](images/showcase/accretion-disk.webp)
+![Illustrative accretion disk and mass transfer](images/showcase/accretion-disk.webp)
 
-<!-- Replace the pending block and this comment with:
-![Accretion Disks](images/showcase/accretion-disk.webp)
--->
+*Illustrative visualization of an interacting stellar system.*
 
 <!-- Optional caption: system / body, Orbitographer version, settings, and data provenance. -->
 
-### Multi-star illumination
-
-> **Screenshot pending — Multi-star illumination**
-> A body lit by multiple stars, where recorded geometry supports it.
-
-<!-- Replace the pending block and this comment with:
-![Multi-star illumination](images/showcase/multi-star-illumination.webp)
--->
+<!-- Future gallery heading: Multi-star illumination
+Future screenshot: Multi-star illumination. A body lit by multiple stars, where recorded geometry supports it.
+File: images/showcase/multi-star-illumination.webp
+Alt text: Multi-star illumination
+Add a Markdown image link after the file is uploaded. -->
 
 <!-- Optional caption: system / body, Orbitographer version, settings, and data provenance. -->
 
@@ -187,20 +140,13 @@ Rendered scenes illustrate journal-recorded data, calculations and approximation
 
 ![Nebula environment](images/showcase/nebula-environment.webp)
 
-<!-- Replace the pending block and this comment with:
-![Nebula environment](images/showcase/nebula-environment.webp)
--->
-
 <!-- Optional caption: system / body, Orbitographer version, settings, and data provenance. -->
 
-### Milky Way backdrop
-
-> **Screenshot pending — Milky Way backdrop**
-> Position-dependent galactic background.
-
-<!-- Replace the pending block and this comment with:
-![Milky Way backdrop](images/showcase/milky-way.webp)
--->
+<!-- Future gallery heading: Milky Way backdrop
+Future screenshot: Milky Way backdrop. Position-dependent galactic background.
+File: images/showcase/milky-way.webp
+Alt text: Milky Way backdrop
+Add a Markdown image link after the file is uploaded. -->
 
 <!-- Optional caption: system / body, Orbitographer version, settings, and data provenance. -->
 
@@ -210,41 +156,28 @@ Rendered scenes illustrate journal-recorded data, calculations and approximation
 
 ![Galactic Records](images/showcase/galactic-records.webp)
 
-<!-- Replace the pending block and this comment with:
-![Galactic Records](images/showcase/galactic-records.webp)
--->
+<!-- Optional caption: system / body, Orbitographer version, settings, and data provenance. -->
+
+<!-- Future gallery heading: Body inspector
+Future screenshot: Body inspector. Physical and orbital data and recorded/derived/illustrative provenance.
+File: images/showcase/body-inspector.webp
+Alt text: Body inspector
+Add a Markdown image link after the file is uploaded. -->
 
 <!-- Optional caption: system / body, Orbitographer version, settings, and data provenance. -->
 
-### Body inspector
-
-> **Screenshot pending — Body inspector**
-> Physical and orbital data and recorded/derived/illustrative provenance.
-
-<!-- Replace the pending block and this comment with:
-![Body inspector](images/showcase/body-inspector.webp)
--->
+<!-- Future gallery heading: System search and filters
+Future screenshot: System search and filters. Catalogue search filtered by star or planet classes.
+File: images/showcase/system-search.webp
+Alt text: System search and filters
+Add a Markdown image link after the file is uploaded. -->
 
 <!-- Optional caption: system / body, Orbitographer version, settings, and data provenance. -->
 
-### System search and filters
-
-> **Screenshot pending — System search and filters**
-> Catalogue search filtered by star or planet classes.
-
-<!-- Replace the pending block and this comment with:
-![System search and filters](images/showcase/system-search.webp)
--->
-
-<!-- Optional caption: system / body, Orbitographer version, settings, and data provenance. -->
-
-### Encounter forecasting
-
-> **Screenshot pending — Encounter forecasting**
-> The modeled encounter interface, with a clearly labelled result.
-
-<!-- Replace the pending block and this comment with:
-![Encounter forecasting](images/showcase/encounter-forecasting.webp)
--->
+<!-- Future gallery heading: Encounter forecasting
+Future screenshot: Encounter forecasting. The modeled encounter interface, with a clearly labelled result.
+File: images/showcase/encounter-forecasting.webp
+Alt text: Encounter forecasting
+Add a Markdown image link after the file is uploaded. -->
 
 <!-- Optional caption: system / body, Orbitographer version, settings, and data provenance. -->
