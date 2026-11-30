@@ -161,6 +161,16 @@ Rendered scenes illustrate journal-recorded data, calculations and approximation
 
 <!-- Optional caption: system / body, Orbitographer version, settings, and data provenance. -->
 
+### Accretion disks
+
+![Accretion Disks](images/showcase/accretion-disk.webp)
+
+<!-- Replace the pending block and this comment with:
+![Accretion Disks](images/showcase/accretion-disk.webp)
+-->
+
+<!-- Optional caption: system / body, Orbitographer version, settings, and data provenance. -->
+
 ### Multi-star illumination
 
 > **Screenshot pending — Multi-star illumination**
@@ -236,16 +246,6 @@ Rendered scenes illustrate journal-recorded data, calculations and approximation
 
 <!-- Replace the pending block and this comment with:
 ![Encounter forecasting](images/showcase/encounter-forecasting.webp)
--->
-
-<!-- Optional caption: system / body, Orbitographer version, settings, and data provenance. -->
-
-### Accretion disks
-
-![Accretion Disks](images/showcase/accretion-disk.webp)
-
-<!-- Replace the pending block and this comment with:
-![Accretion Disks](images/showcase/accretion-disk.webp)
 -->
 
 <!-- Optional caption: system / body, Orbitographer version, settings, and data provenance. -->
