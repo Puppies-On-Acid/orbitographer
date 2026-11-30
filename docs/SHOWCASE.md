@@ -30,8 +30,7 @@ Rendered scenes illustrate journal-recorded data, calculations and approximation
 
 ### Planetary family
 
-> **Screenshot pending — Planetary family**
-> A planet and its moons, showing their orbital relationships.
+![Planetary family](images/showcase/planetary-family.webp)
 
 <!-- Replace the pending block and this comment with:
 ![Planetary family](images/showcase/planetary-family.webp)
@@ -47,7 +46,7 @@ Rendered scenes illustrate journal-recorded data, calculations and approximation
 > Oblique view of banding, rings and shadows.
 
 <!-- Replace the pending block and this comment with:
-![Ringed gas giant](images/showcase/ringed-gas-giant.webp)
+![Ringed gas giant](images/showcase/ringed-gas-giant2.webp)
 -->
 
 <!-- Optional caption: system / body, Orbitographer version, settings, and data provenance. -->
@@ -243,8 +242,7 @@ Rendered scenes illustrate journal-recorded data, calculations and approximation
 
 ### Accretion disks
 
-> **Screenshot pending — Exploration and Physical lighting**
-> Same body, time and viewpoint in both modes.
+![Accretion Disks](images/showcase/accretion-disk.webp)
 
 <!-- Replace the pending block and this comment with:
 ![Accretion Disks](images/showcase/accretion-disk.webp)
