@@ -6,7 +6,7 @@ Orbitographer is an unofficial Windows desktop companion for *Elite Dangerous*. 
 
 Orbitographer runs locally. It reads your journal files without changing them, keeps its system catalogue in a local SQLite database, and does not need an online account, game-memory access or any other third-party apps.
 
-**[Download Beta v0.6.0](https://github.com/Puppies-On-Acid/orbitographer/releases/tag/v0.6.0)** · [Installation guide](docs/INSTALL.md) · [What's New](WHATS_NEW.md) · [Screenshot showcase](docs/SHOWCASE.md)
+**[Download Beta v0.6.0](https://github.com/Puppies-On-Acid/orbitographer/releases/tag/v0.6.0)** · [Installation guide](docs/INSTALL.md) · [What's New](WHATS_NEW.md) · [Roadmap](ROADMAP.md) · [Screenshot showcase](docs/SHOWCASE.md)
 
 **Source code:** [Browse the released v0.6.0 source](https://github.com/Puppies-On-Acid/orbitographer/tree/v0.6.0) (the tagged source for the published installer) · [Browse latest reviewed development source](https://github.com/Puppies-On-Acid/orbitographer/tree/main). The `main` branch may include improvements not yet available in a packaged Beta. Contributors should start from `main`.
 
