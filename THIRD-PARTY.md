@@ -33,13 +33,189 @@ Orbitographer adapted **planet classification/reference-selection logic**, not a
 
 The upstream materials are under **Apache License 2.0**. The adaptation changes behavior for Orbitographer's rendering/classification context. Preserve source attribution and applicable notices. See [Apache 2.0 licence text](licenses/Apache-2.0.txt) and the public code's adapted implementation. EDDiscovery contributors are **not** asserted to endorse Orbitographer. No EDDiscovery artwork is included.
 
+## Adapted display and rendering code; procedural algorithm credits
+
+The following source-specific notices supplement the existing dependency inventory. They distinguish adapted implementation fragments from established mathematical algorithms and independently developed Orbitographer systems. The complete applicable upstream notices are reproduced below. These credits do not change Orbitographer's GPL-3.0-only terms for original application code. The small GLSL helper review remains open; no additional licence permission is inferred from a matching public example.
+
+```text
+1.4 TerjeRu/orrery — display scaling (MIT)
+The parent-relative logarithmic display compression in src/domain/kepler.ts
+(compressDistance and compressOffset) is adapted from TerjeRu/orrery,
+shared/src/display-scale.js, revision 891ac46dcab1d24cb1339ef26c3f34321b9009b0.
+Orbitographer substantially revised the original scaling and orbital code;
+its near-orbit allowance is smooth, and display scaling is not physical
+orbital motion. This credit covers the adapted code, not the ownership of
+standard Keplerian mathematics.
+Source: https://github.com/TerjeRu/orrery/blob/891ac46dcab1d24cb1339ef26c3f34321b9009b0/shared/src/display-scale.js
+
+MIT License
+
+Copyright (c) 2026 Terje
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+1.5 Three.js and Stephen Hill — fitted ACES tone mapping
+Orbitographer adapts the ACESFilmicToneMapping fit and matrices from Three.js
+(r181 source; locked package three@0.181.2) in src/rendering/blackHoleLens.ts,
+src/rendering/stellarMaterial.ts, src/rendering/atmosphereToneMap.ts and
+src/domain/photosphereShading.ts.
+This keeps custom shaders and the CPU mirror consistent with the renderer.
+Three.js references the matching fit in the LTC research repository.
+Baking Lab credits Stephen Hill for developing and implementing the fit.
+Preserve both upstream notices and the LTC paper reference.
+Three.js source: https://github.com/mrdoob/three.js/blob/r181/src/renderers/shaders/ShaderChunk/tonemapping_pars_fragment.glsl.js
+LTC source: https://github.com/selfshadow/ltc_code/blob/31e5e96b54f98f33098f8503003119ba2231a1c6/webgl/shaders/ltc/ltc_blit.fs
+Authorship reference: https://github.com/TheRealMJP/BakingLab/blob/master/BakingLab/ACES.hlsl
+
+The MIT License
+
+Copyright © 2010-2025 three.js authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+Copyright (c) 2017, Eric Heitz, Jonathan Dupuy, Stephen Hill and David Neubelt.
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+* If you use (or adapt) the source code in your own work, please include a
+  reference to the paper:
+
+  Real-Time Polygonal-Light Shading with Linearly Transformed Cosines.
+  Eric Heitz, Jonathan Dupuy, Stephen Hill and David Neubelt.
+  ACM Transactions on Graphics (Proceedings of ACM SIGGRAPH 2016) 35(4), 2016.
+  Project page: https://eheitzresearch.wordpress.com/415-2/
+
+* Redistributions of source code must retain the above copyright notice, this
+  list of conditions and the following disclaimer.
+
+* Redistributions in binary form must reproduce the above copyright notice,
+  this list of conditions and the following disclaimer in the documentation
+  and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+1.6 Deterministic procedural algorithms and integer mixers
+- Mulberry32: Tommy Ettinger (2017), public-domain dedication (CC0 1.0).
+  src/domain/seededRandom.ts; the integer recurrence is retained.
+  https://gist.github.com/tommyettinger/46a874533244883189143505d203312c
+- Lowbias32: Chris Wellons, public-domain code; the final mixing operations
+  appear in the CPU and GLSL implementations of galacticSky.ts.
+  https://nullprogram.com/blog/2018/07/31/
+  https://nullprogram.com/
+- FNV-1a: Fowler, Noll and Vo; see the informational RFC 9923 (2026).
+  src/domain/seededRandom.ts hashes UTF-16 code units, not standard octets.
+  This is an algorithm reference, not a claim that RFC sample code was copied.
+  https://www.rfc-editor.org/rfc/rfc9923.html
+- SplitMix64: Guy L. Steele Jr., Doug Lea and Christine H. Flood (2014),
+  and Sebastiano Vigna's 2015 public-domain reference implementation.
+  src/domain/systemOrientation.ts uses BigInt arithmetic to preserve exact IDs.
+  https://doi.org/10.1145/2714064.2660195
+  https://prng.di.unimi.it/splitmix64.c
+- Linear congruential generation: the recurrence described by Donald E. Knuth
+  in The Art of Computer Programming, Vol. 2, section 3.2.1, is used in
+  src/rendering/stellarFilaments.ts, src/rendering/backgroundStars.ts and
+  src/domain/terrestrialSurface.ts.
+  https://cs.stanford.edu/~knuth/taocp.html
+- MurmurHash3: Austin Appleby, public-domain algorithm and reference code.
+  Some constants in src/domain/terrestrialRecipe.ts and
+  src/domain/terrestrialSurface.ts resemble its integer mixers; these are
+  algorithm references, not claims of a copied complete implementation.
+  https://github.com/aappleby/smhasher/blob/master/src/MurmurHash3.cpp
+- xxHash32-style mixing: Yann Collet. The coordinate hashes in
+  src/domain/planetaryRings.ts and src/domain/asteroidBelts.ts use recognizable
+  xxHash32 constants and mixing operations, not a full xxHash implementation.
+  Retain the upstream BSD 2-Clause notice conservatively.
+  https://github.com/Cyan4973/xxHash/blob/v0.8.3/LICENSE
+
+xxHash Library
+Copyright (c) 2012-2021 Yann Collet
+All rights reserved.
+
+BSD 2-Clause License (https://www.opensource.org/licenses/bsd-license.php)
+
+Redistribution and use in source and binary forms, with or without modification,
+are permitted provided that the following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice, this
+  list of conditions and the following disclaimer.
+
+* Redistributions in binary form must reproduce the above copyright notice, this
+  list of conditions and the following disclaimer in the documentation and/or
+  other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
+ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+1.7 Small GLSL noise helper — provenance follow-up
+The skyHash and youngHash helpers in src/rendering/blackHoleLens.ts and
+src/rendering/youngStarEnvironment.ts match a small hash credited to Inigo
+Quilez in the Godot sky shader demo. The matching original shader's specific
+licence has not been established. The owner confirms the larger Orbitographer
+rendering systems were independently authored; this finding is limited to the
+helper, not those systems as a whole. No new licence grant is asserted for it.
+Reference: https://github.com/godotengine/godot-demo-projects/blob/master/3d/sky_shaders/sky_volumetric_clouds.gdshader
+Original reference cited by that demo: https://www.shadertoy.com/view/4sfGzS
+Further review is required before treating this helper's provenance as closed.
+```
+
 ## Orbitographer icon
 
 The app's ringed-planet icon derives from an **owner-created original Canva Pro composition with no Canva stock illustrations, graphics or artwork**. Its AI-assisted stylized variants are part of the approved application artwork. This is Orbitographer's own application identity, **not** an Elite Dangerous or Frontier logo. The icon has been reviewed in the Windows application and installer. No registered-trademark status is claimed. See [TRADEMARK.md](TRADEMARK.md) for guidance on identifying official Orbitographer releases and independent forks.
 
 ## Runtime dependencies and notices
 
-Orbitographer uses third-party libraries for its UI and native Windows executable; the locked inventory last verified **5 frontend runtime packages and 182 Rust runtime packages, with zero licence-audit errors**. The generator `scripts/m6/dependency-licenses.mjs` inventories the exact versions and builds a detailed `THIRD-PARTY-NOTICES.txt` for the installer.
+Orbitographer uses third-party libraries for its UI and native Windows executable. The current lockfiles account for **5 frontend runtime packages and 193 Rust runtime packages**, with zero licence-audit errors in the Windows audit. The generator `scripts/m6/dependency-licenses.mjs` inventories the exact versions and builds a detailed `THIRD-PARTY-NOTICES.txt` for the installer.
 
 Seven **informational reviews** are recorded for these unique Rust packages:
 
