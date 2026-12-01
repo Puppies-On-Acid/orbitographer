@@ -18,6 +18,12 @@ Use `main` as the target for ordinary pull requests, even if you reported a prob
 
 Everything needed to build a contribution should come from this repository and documented public dependencies. Do not use or request access to private maintainer files or repositories.
 
+## Changelog impact
+
+Every pull request must declare its changelog impact. For a notable community application change, add a concise, user-facing entry under Unreleased in [CHANGELOG.md](CHANGELOG.md), using Added, Changed, Deprecated, Removed, Fixed or Security. Include relevant scientific accuracy, data integrity, rendering, usability, performance, compatibility and security improvements, even if not immediately visible. For major features or improvements, also propose a short highlight in [WHATS_NEW.md](WHATS_NEW.md). Maintainer source transfers may follow the paired documentation procedure described in the repository workflow; the integration is not complete until the entry is merged.
+
+Routine internal refactoring, test maintenance, trivial documentation and repository administration may be exempt; explain why in the PR. Maintainers can help write or revise entries during review. Describe final implemented behavior, acknowledge important limitations, credit contributors where appropriate and link public issues or PRs when useful. Do not duplicate entries, include private or personal information, list planned features or modify published release sections without explicit review. See the [release documentation workflow](docs/REPOSITORY_WORKFLOW.md#reviews-and-releases).
+
 ## Engineering guidelines
 
 - **Windows first.** Test on Windows 10/11. Do not claim macOS or Linux support without testing it.
