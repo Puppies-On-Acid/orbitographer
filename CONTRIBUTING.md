@@ -8,11 +8,13 @@ Search existing issues and pull requests first. For large changes, open an issue
 
 To contribute code:
 
-1. Fork this repository and create a branch for one focused change.
+1. Fork this repository and create a branch from the latest public `main` for one focused change (for example, `fix/journal-import` or `docs/install-guide`).
 2. Make your change and add or update tests and documentation where useful.
 3. Run the relevant checks on Windows and record what passed, failed or was not run.
 4. Open a pull request against `main` using the [pull request template](.github/PULL_REQUEST_TEMPLATE.md).
 5. Respond to review comments. A maintainer will merge approved changes.
+
+Use `main` as the target for ordinary pull requests, even if you reported a problem in an older installer. Version tags identify exact released source; they are not PR targets. Mention the affected release in the issue or PR. A maintainer will coordinate any backport to an older supported release line. No permanent `develop` or `stable` branch is required. See the [branching strategy](docs/REPOSITORY_WORKFLOW.md#branches-and-release-tags).
 
 Everything needed to build a contribution should come from this repository and documented public dependencies. Do not use or request access to private maintainer files or repositories.
 
