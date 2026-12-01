@@ -2,6 +2,32 @@
 
 Orbitographer's application source and community contributions live in this repository. Maintainers may also work in separate development environments, but this repository keeps an independent Git history.
 
+## Branches and release tags
+
+The default branch, `main`, is the only permanent development branch. It contains the latest reviewed, buildable source and may be ahead of the current downloadable installer. A source merge does not itself publish a release. There is no permanent `develop` or `stable` branch.
+
+Protected version tags such as `v0.6.0` identify the exact source revision for a packaged release. Browse that tag to inspect the corresponding source; use the associated GitHub release to obtain the installer. Never move, replace or delete a published version tag.
+
+Use short-lived topic branches for focused changes:
+
+| Pattern | Purpose |
+| --- | --- |
+| `feat/*` | New features |
+| `fix/*` | Bug fixes |
+| `docs/*` | Documentation |
+| `perf/*` | Performance |
+| `refactor/*` | Internal restructuring |
+| `chore/*` | Maintenance |
+| `research/*` | Experiments, normally in the maintainer development environment |
+| `sync/*` | Reviewed maintainer source transfers |
+| `release/*` | Release preparation or maintenance, only as needed |
+
+A focused public PR is normally squash-merged after review, retaining contributor attribution; a normal merge may be appropriate when its history is useful. Delete integrated topic branches when they are no longer needed. All ordinary contributions target `main`.
+
+### Optional release maintenance
+
+If a released series needs a fix while `main` contains unsuitable unreleased changes, maintainers may create a temporary protected branch such as `release/0.6.x` from the appropriate published tag. A patch release on that branch must have its own verification, exact version tag, source and installer review. Review and forward-port the fix to `main` to avoid regressions. Maintainers must first establish a reviewed release-branch synchronization procedure; the ordinary main-to-main workflow must not be applied to an older release line. No release-maintenance branch is required today.
+
 ## Contributing changes
 
 Fork the repository, create a focused branch and submit a pull request against `main`. Include the tests you ran and any relevant screenshots, limitations, licences and source references. Read [CONTRIBUTING.md](../CONTRIBUTING.md) before opening a PR.
