@@ -4,12 +4,12 @@ What changed, and why? Link the related issue if there is one.
 
 ## Changelog impact (required)
 
-- Disposition: **Updated Unreleased / Exempt (explain why)**
+- Disposition: **Updated Unreleased / Exempt (explain why) / Maintainer source transfer (paired update required)**
 - Category and summary of the user-facing change, or exemption reason:
 - What's New highlight for major changes, if applicable:
 - Public issue references, contributor credit and material limitations, if applicable:
 
-For notable application changes, include the entry in `CHANGELOG.md` before merge. Maintainers can help revise it. Do not alter published release sections or disclose private information. Maintainer source transfers may follow the paired documentation procedure in [Repository workflow](../docs/REPOSITORY_WORKFLOW.md#reviews-and-releases).
+For notable community application changes, include the entry in `CHANGELOG.md` before merge. Maintainers can help revise it. Do not alter published release sections or disclose private information. Maintainer source transfers may follow the paired documentation procedure in [Repository workflow](../docs/REPOSITORY_WORKFLOW.md#reviews-and-releases).
 
 ## Evidence and correctness
 
