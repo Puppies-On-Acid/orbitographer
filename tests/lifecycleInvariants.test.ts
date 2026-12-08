@@ -17,11 +17,12 @@ const scan = (dir: string) => {
 };
 scan('../src/');
 
-test('Web Workers are created only by their owners (bake scheduler pools and the nebula client)', () => {
+test('Web Workers are created only by their bounded resource owners', () => {
   const creators = [...sources].filter(([, text]) => /new Worker\(/.test(text)).map(([path]) => path).sort();
   assert.deepEqual(creators, [
     'data/nebulae/nebulaClientFactory.ts',
-    'rendering/gasTextureCache.ts', 'rendering/skyInputs.ts', 'rendering/stellarTextureCache.ts', 'rendering/terrestrialTextureCache.ts'
+    'rendering/gasTextureCache.ts', 'rendering/skyInputs.ts', 'rendering/stellarTextureCache.ts',
+    'rendering/terrestrialPersistence.ts', 'rendering/terrestrialTextureCache.ts'
   ]);
   // Package B-R: the Galactic sky input worker is ONE persistent worker,
   // terminated when idle (never one per request).
@@ -29,6 +30,13 @@ test('Web Workers are created only by their owners (bake scheduler pools and the
   assert.equal((sky.match(/new Worker\(/g) ?? []).length, 1);
   assert.match(sky, /let worker: Worker \| null = null/);
   assert.match(sky, /setTimeout\(\(\) => \{ idleTimer = null; if \(!posted && !queue\.length\) stopWorker\(\); \}, SKY_INPUT_IDLE_MS\)/);
+  // Issue #130 has one reader and one writer independent of synthesis.
+  const persistence = sources.get('rendering/terrestrialPersistence.ts')!;
+  assert.equal((persistence.match(/new Worker\(/g) ?? []).length, 1);
+  assert.match(persistence, /const channels: Partial<Record<'read' \| 'write', Channel>>/);
+  assert.match(persistence, /const existing = channels\[kind\];\s*if \(existing\) return existing/);
+  assert.match(persistence, /channel\.worker\.terminate\(\)/);
+  assert.match(persistence, /writer\.uploaded >= writerLifetimeBytes\) disconnect\('write', writer\)/);
   // Bake workers are spawned only through the shared scheduler (bounded,
   // prioritised, deduplicated, reused; ADR-0037), never ad hoc.
   for (const cache of ['gasTextureCache.ts', 'stellarTextureCache.ts', 'terrestrialTextureCache.ts']) {

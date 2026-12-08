@@ -64,7 +64,7 @@ export function BackgroundActivity({ desktop }: { desktop: boolean }) {
       title="Show background tasks and journal-indexing progress"
       onClick={() => setOpen(value => !value)}>
       <span className="activity-indicator" aria-hidden="true"/>
-      ACTIVITY
+      Activity
       {active.length>0 && <span className="activity-running">{active.length} running</span>}
       {active.length===0 && latest?.state==='complete' && <span className="activity-state">Ready</span>}
       {active.length===0 && hasError && <span className="activity-state">Attention</span>}

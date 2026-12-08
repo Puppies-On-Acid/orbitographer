@@ -22,8 +22,8 @@ test('orrery toolbar is one View Settings popover covering every former control'
   }
   assert.match(settings, /data-view-setting="orientation"/);
   assert.match(settings, /data-view-setting="preset"/);
-  // v0.5.6: six categories, in this order.
-  const groups = ['DISPLAY & SCALING', 'PLANETARY RENDERING', 'STELLAR RENDERING', 'GALACTIC ENVIRONMENT', 'NAVIGATION & OVERLAYS', 'PERFORMANCE'];
+  // Issue #162 (UI-04): six collapsible categories, in this order.
+  const groups = ['View & scale', 'Navigation & overlays', 'Performance & quality', 'Planetary rendering', 'Stellar rendering', 'Galactic environment'];
   const positions = groups.map(group => settings.search(new RegExp('<Group title="' + group + '"')));
   positions.forEach((position, index) => assert.ok(position >= 0, groups[index]));
   assert.deepEqual([...positions].sort((a, b) => a - b), positions, 'category order');
@@ -41,7 +41,7 @@ test('no viewport status overlay: scale state is read from the View Settings rad
   assert.doesNotMatch(app, /ORBITS VISIBLE|ORBITS HIDDEN/);
   assert.doesNotMatch(app, /LOG DISTANCE|REAL LINEAR DISTANCE|SIZES EXAGGERATED|PHYSICAL BODY RADII|CLICKABLE LABELS|PRIVATE M3 2K ART PREVIEW/);
   // The one scale caveat the strip carried is kept beside the setting it qualifies.
-  assert.match(settings, /props\.distanceMode === 'logarithmic' && props\.bodySizeMode === 'real'\s*\? 'LOG distances and REAL body sizes use different scales\.'/);
+  assert.match(settings, /props\.distanceMode === 'logarithmic' && props\.bodySizeMode === 'real'\s*\? 'Compressed distances and true body sizes use different scales\.'/);
 });
 
 test('removed text: heading, top-centre branding, body search and companion-app sentence', () => {
@@ -65,13 +65,19 @@ test('orrery canvas has no system-name heading overlay; Nebulae then View Settin
 });
 
 test('system card reads STARS | PLANETS | MOONS from the shared category counts', () => {
-  assert.match(app, /<strong>\{counts\.stars\}<\/strong><span>STARS<\/span>[\s\S]*<strong>\{counts\.planets\}<\/strong><span>PLANETS<\/span>[\s\S]*<strong>\{counts\.moons\}<\/strong><span>MOONS<\/span>/);
-  assert.doesNotMatch(app, />WORLDS</);
+  // Issue #162: compact overview line "2 stars · 12 planets · 18 moons" from the shared counts.
+  const overview = read('../src/ui/SystemOverview.tsx');
+  assert.match(app, /<SystemOverview system=\{system\} counts=\{counts\}/);
+  assert.match(overview, /<strong>\{counts\.stars\}<\/strong> \{counts\.stars === 1 \? 'star' : 'stars'\}[\s\S]*<strong>\{counts\.planets\}<\/strong>[\s\S]*<strong>\{counts\.moons\}<\/strong>/);
+  assert.doesNotMatch(app + overview, />WORLDS</);
   // M5 Package B (ORR-079): no visible BODIES & BELTS heading; accessible names stay.
   assert.doesNotMatch(app, /BODIES & BELTS|nav-list-heading/);
   assert.doesNotMatch(css, /\.nav-list-heading/);
-  assert.match(app, /className="filter-row" role="group" aria-label="Body category filter"/);
-  assert.match(app, /className="body-list" role="list" aria-label="Bodies and belts"/);
+  const hierarchy = read('../src/ui/BodyHierarchy.tsx');
+  assert.doesNotMatch(hierarchy, /BODIES & BELTS|nav-list-heading/);
+  assert.match(hierarchy, /className="filter-row segmented" role="group" aria-label="Body category filter"/);
+  // Issue #162: the flat list became an ARIA tree with the same accessible name.
+  assert.match(hierarchy, /className="body-list" role="tree" aria-label="Bodies and belts"/);
 });
 
 test('system catalog has a compact contents filter with clear and empty states', () => {

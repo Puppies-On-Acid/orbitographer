@@ -9,7 +9,7 @@ import { galacticContextFor } from '../src/domain/galacticCoordinates.ts';
 import {
   MAX_QUEUED_KEYS, MAX_WORKER_FAILURES, prepareSkyInputs, setSkyInputTimings, setSkyInputWorkerFactory, skyInputQueue, skyInputStats
 } from '../src/rendering/skyInputs.ts';
-import { galacticSkyProgramsReady, prepareGalacticSkyPrograms, releaseGalacticSkyKit, skyProgramStats } from '../src/rendering/galacticSky.ts';
+import { galacticSkyCubeBytes, galacticSkyCubeType, galacticSkyProgramsReady, prepareGalacticSkyPrograms, releaseGalacticSkyKit, skyProgramStats } from '../src/rendering/galacticSky.ts';
 import { lensSkyProgramsReady, prepareLensSkyPrograms, releaseLensSkyKit } from '../src/rendering/blackHoleLens.ts';
 import { createSceneSky, type SkyReadiness } from '../src/rendering/sceneSky.ts';
 import type { GalacticSky, SkyBakeLayer } from '../src/rendering/galacticSky.ts';
@@ -270,7 +270,7 @@ test('production sources: no synchronous GPU waits or per-bake programs in the s
   assert.match(orrery, /setSky: \(\) => \{ commitSky\(\); \}/);
   assert.match(orrery, /sceneSky\.setLayers\(layers, false\);\s*commitSky\(\);/);
   assert.match(orrery, /if \(rebuilt\) \{ refreshLenses\(\); needsPrepare = true; \}/);
-  assert.match(orrery, /releaseGalacticSkyKit\(renderer\);\s*releaseLensSkyKit\(renderer\);\s*releaseWebGLRenderer\(renderer\);/);
+  assert.match(orrery, /releaseGalacticSkyKit\(renderer\);\s*releaseLensSkyKit\(renderer\);\s*void releaseLiveGasRenderer\(renderer\)\.finally\(\(\) => releaseWebGLRenderer\(renderer\)\);/);
 });
 
 // Package B-R review (BR-F02): bounded queue, prompt cancellation, watchdog and recovery.
@@ -544,4 +544,25 @@ test('scene sky: a retired scene starts no further sky work and reports nothing'
   assert.ok(log.includes('dispose basic'), 'dispose still releases its GPU objects');
   const orrery = read('../src/rendering/OrreryScene.tsx');
   assert.match(orrery, /skyGeneration\+\+;\s*sceneSky\.retire\(\);/, 'the orrery retires its sky when the scene is replaced');
+});
+
+
+test('Issue #106: diffuse cube precision has a byte fallback and accounts for storage', () => {
+  assert.equal(galacticSkyCubeType(true, true), THREE.HalfFloatType);
+  assert.equal(galacticSkyCubeType(true, false), THREE.UnsignedByteType);
+  assert.equal(galacticSkyCubeType(false, true), THREE.UnsignedByteType);
+  assert.equal(galacticSkyCubeBytes(256, THREE.UnsignedByteType), 1572864);
+  assert.equal(galacticSkyCubeBytes(256, THREE.HalfFloatType), 3145728);
+  assert.equal(galacticSkyCubeBytes(512, THREE.UnsignedByteType), 6291456);
+  assert.equal(galacticSkyCubeBytes(512, THREE.HalfFloatType), 12582912);
+});
+
+test('Issue #106: diffuse and intermediate cubes share a format; dither is display-only', () => {
+  const sky = read('../src/rendering/galacticSky.ts');
+  assert.match(sky, /renderer\.extensions\.has\('EXT_color_buffer_float'\)/);
+  assert.equal((sky.match(/type, generateMipmaps: false, depthBuffer: false/g) ?? []).length, 2);
+  assert.match(sky, /skyMaterial\(null, 0\)/, 'lens bake must not capture screen-space noise');
+  assert.match(sky, /floor\(gl_FragCoord\.xy\)/);
+  assert.match(sky, /\(n - 0\.5\) \* outputDither \/ 255\.0/);
+  assert.match(sky, /textureLod\(skyCube, position, 0\.0\)\.a/, 'star extinction remains sourced from dust alpha');
 });

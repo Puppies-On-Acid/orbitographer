@@ -70,7 +70,7 @@ function fill(texture: THREE.DataTexture, data: Uint8Array, width: number, heigh
  * pending `onSettled` callbacks.
  */
 export function createTerrestrialTextures(recipe: TerrestrialRecipe, maxAnisotropy: number,
-  priority: BakePriority | BakePolicy = BAKE_PRIORITY.scene): TerrestrialTextures {
+  priority: BakePriority | BakePolicy = BAKE_PRIORITY.scene, firstDraw?: AbortSignal): TerrestrialTextures {
   const tone: [number, number, number, number] = recipe.planetClass === 'water' ? [24, 52, 84, 255]
     : recipe.planetClass === 'earth' ? [52, 74, 92, 255] : recipe.planetClass === 'ammonia' ? [120, 98, 70, 255] : [128, 120, 110, 255];
   const map = placeholder(tone, THREE.SRGBColorSpace, maxAnisotropy);
@@ -84,7 +84,7 @@ export function createTerrestrialTextures(recipe: TerrestrialRecipe, maxAnisotro
     for (const callback of callbacks.splice(0)) callback(next);
   };
   const request = new AbortController();
-  void requestTerrestrialBake(recipe, bakeRequestOptions(priority, request.signal)).then(result => {
+  void requestTerrestrialBake(recipe, bakeRequestOptions(priority, request.signal), firstDraw).then(result => {
     if (disposed) return;
     const bake = result.bake;
     fill(map, bake.albedo, bake.width, bake.height);
@@ -111,6 +111,12 @@ export function createTerrestrialTextures(recipe: TerrestrialRecipe, maxAnisotro
       callbacks.length = 0;
       if (retained) { retained = false; releaseTerrestrialBake(liveKey); }
       map.dispose(); normalMap.dispose(); roughnessMap.dispose();
+      // The retired texture objects can outlive their GPU allocations.
+      // Each texture has its own Source. Drop these references without
+      // detaching pixel buffers shared by the RAM cache or the other view.
+      map.image.data = null;
+      normalMap.image.data = null;
+      roughnessMap.image.data = null;
     }
   };
 }

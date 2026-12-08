@@ -36,7 +36,8 @@
  *   by a newer one), that requester only counts as background, so the
  *   replacement scene's queued work no longer waits behind it until the old
  *   scene is finally released. A job's priority and rank are the best of its
- *   remaining requesters. The four-job limit and per-kind caps are unchanged.
+ *   remaining requesters. Issue #148 retains the four-job global limit and
+ *   raises the terrestrial cap to three only at focused concurrency four.
  */
 export type BakeKind = 'stellar' | 'gas' | 'terrestrial';
 export type BakePriority = 0 | 1 | 2;
@@ -53,10 +54,33 @@ export function bakeRequestOptions(policy: BakePriority | BakePolicy, signal: Ab
 }
 
 const IDLE_MS = 30000;
+// Issue #148: allow a third terrestrial worker only when the existing
+// global policy permits four jobs (focused, >=32 logical processors).
+// Leave a slot available to other material kinds; smaller machines and
+// unfocused windows keep their previous limits. Explicit experimental
+// caps remain DEV-only, selected at launch for matched A/B measurements.
+export function experimentalTerrestrialCap(value: unknown): 2 | 3 | 4 {
+  return value === '3' ? 3 : value === '4' ? 4 : 2;
+}
+export function productionTerrestrialCap(concurrency: number): 2 | 3 {
+  return concurrency >= 4 ? 3 : 2;
+}
+export function terrestrialLimitFor(concurrency: number, cap: 2 | 3 | 4 = productionTerrestrialCap(concurrency)): number {
+  return Math.min(concurrency, cap);
+}
+const experiment = !!import.meta.env?.DEV;
+const experimentalCapValue = experiment ? import.meta.env?.VITE_ISSUE148_TERRESTRIAL_CAP : undefined;
+const configuredTerrestrialCap = experimentalCapValue === undefined ? null : experimentalTerrestrialCap(experimentalCapValue);
+let terrestrialCapOverride: 2 | 3 | 4 | null = null;
+/** Test seam only; never bypasses the existing global concurrency policy. */
+export function setTerrestrialCapForTests(value: 2 | 3 | 4 | null) { terrestrialCapOverride = value; }
+function terrestrialCap(concurrency: number) {
+  return terrestrialCapOverride ?? configuredTerrestrialCap ?? productionTerrestrialCap(concurrency);
+}
 const KIND_LIMIT: Readonly<Record<BakeKind, (concurrency: number) => number>> = {
   stellar: c => c,
   gas: c => c,
-  terrestrial: c => Math.min(c, 2)
+  terrestrial: c => terrestrialLimitFor(c, terrestrialCap(c))
 };
 
 /** Concurrent bake jobs for a machine with `logical` processors (pure, tested). */
@@ -101,19 +125,56 @@ interface Entry {
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
   started: boolean;
+  enqueuedAt: number;
+  startedAt: number;
 }
 
 const queue: Entry[] = [];
 const byKey = new Map<string, Entry>();
 const running = new Map<BakeKind, number>();
+const busyWorkers = new Map<Worker, BakeKind>();
 const idle = new Map<BakeKind, { worker: Worker; timer: ReturnType<typeof setTimeout> }[]>();
 let active = 0, seq = 0;
 const stats = { started: 0, completed: 0, cancelled: 0, failed: 0, maxActive: 0, spawned: 0, demoted: 0 };
 
+// Timing counters are DEV-only, aggregate by kind, and contain no body IDs,
+// recipe keys or catalogue data. Identical instrumentation for caps 2/3/4.
+const makeKindMetrics = () => ({ started: 0, completed: 0, failed: 0, peakActive: 0, queueMs: 0, workerMs: 0 });
+const kindMetrics = { stellar: makeKindMetrics(), gas: makeKindMetrics(), terrestrial: makeKindMetrics() };
+
+// #150: cumulative, opt-in request-path counters. Misses include deduped
+// requests; workerStarts counts actual job.run dispatches, not callers.
+const cacheProbe = experiment && import.meta.env?.VITE_ISSUE128_RESIDENCY_PROBE === '1';
+const makeCacheMetrics = () => ({ requests: 0, liveHits: 0, cacheHits: 0, misses: 0, workerStarts: 0, workerCompleted: 0, workerFailed: 0 });
+const cacheMetrics = { terrestrial: makeCacheMetrics(), cloud: makeCacheMetrics(),
+  gas: makeCacheMetrics(), gasPreview: makeCacheMetrics(), stellar: makeCacheMetrics() };
+type CacheKind = keyof typeof cacheMetrics;
+export function noteResidencyCache(kind: CacheKind, outcome: 'liveHits' | 'cacheHits' | 'misses') {
+  if (!cacheProbe) return;
+  cacheMetrics[kind].requests++;
+  cacheMetrics[kind][outcome]++;
+}
+function cacheKind(job: BakeJob<unknown>): CacheKind | null {
+  if (job.key.startsWith('cloud:')) return 'cloud';
+  if (job.key.startsWith('gas-preview:')) return 'gasPreview';
+  if (job.key.startsWith('terrestrial:')) return 'terrestrial';
+  if (job.key.startsWith('gas:')) return 'gas';
+  if (job.key.startsWith('stellar:')) return 'stellar';
+  return null;
+}
+const cacheSnapshot = () => Object.fromEntries(Object.entries(cacheMetrics).map(([kind, metrics]) => [kind, { ...metrics }]));
+if (cacheProbe) (globalThis as { __issue150CacheStats?: typeof cacheSnapshot }).__issue150CacheStats = cacheSnapshot;
+
 /** DEV/QA counters (no behaviour). */
 export function bakeSchedulerStats() {
-  return { ...stats, active, queued: queue.length, concurrency: effectiveBakeConcurrency() };
+  const concurrency = effectiveBakeConcurrency();
+  const perKind = Object.fromEntries((['stellar', 'gas', 'terrestrial'] as const).map(kind =>
+    [kind, { ...kindMetrics[kind], active: running.get(kind) ?? 0, idle: idle.get(kind)?.length ?? 0 }]));
+  return { ...stats, active, queued: queue.length, concurrency, terrestrialCap: terrestrialCap(concurrency),
+    effectiveTerrestrialLimit: KIND_LIMIT.terrestrial(concurrency), perKind };
 }
+// A read-only, count/elapsed-time probe, not a runtime settings control.
+if (experiment) (globalThis as { __issue148BakeStats?: typeof bakeSchedulerStats }).__issue148BakeStats = bakeSchedulerStats;
 
 function takeWorker(job: BakeJob<unknown>): Worker {
   const list = idle.get(job.kind);
@@ -136,6 +197,15 @@ function releaseWorker(kind: BakeKind, worker: Worker, healthy: boolean) {
   idle.set(kind, list);
 }
 
+/** Out-of-band, one-way control (no reply). Only the terrestrial worker
+ * implements this protocol; never interfere with the active job's reply.
+ */
+export function clearDecodedWorkerBases(generation: number): void {
+  const message = { clearBaseGeneration: generation };
+  for (const entry of idle.get('terrestrial') ?? []) entry.worker.postMessage(message);
+  for (const [worker, kind] of busyWorkers) if (kind === 'terrestrial') worker.postMessage(message);
+}
+
 function pump() {
   const limit = effectiveBakeConcurrency();
   queue.sort((a, b) => a.priority - b.priority || Number(!!b.job.quick) - Number(!!a.job.quick) || a.rank - b.rank || a.seq - b.seq);
@@ -153,8 +223,17 @@ function start(entry: Entry) {
   entry.started = true;
   active++; stats.started++; stats.maxActive = Math.max(stats.maxActive, active);
   running.set(job.kind, (running.get(job.kind) ?? 0) + 1);
+  if (experiment) {
+    entry.startedAt = performance.now();
+    const m = kindMetrics[job.kind];
+    m.started++;
+    m.queueMs += entry.startedAt - entry.enqueuedAt;
+    m.peakActive = Math.max(m.peakActive, running.get(job.kind) ?? 0);
+  }
   let worker: Worker;
   try { worker = takeWorker(job); } catch (error) { finish(entry, null, false, error instanceof Error ? error : new Error(String(error))); return; }
+  busyWorkers.set(worker, job.kind);
+  if (cacheProbe) { const kind = cacheKind(job); if (kind) cacheMetrics[kind].workerStarts++; }
   job.run(worker).then(
     value => finish(entry, worker, true, null, value),
     error => finish(entry, worker, false, error instanceof Error ? error : new Error(String(error))));
@@ -164,7 +243,16 @@ function finish(entry: Entry, worker: Worker | null, ok: boolean, error: Error |
   active--;
   running.set(entry.job.kind, (running.get(entry.job.kind) ?? 1) - 1);
   byKey.delete(entry.job.key);
-  if (worker) releaseWorker(entry.job.kind, worker, ok);
+  if (experiment) {
+    const m = kindMetrics[entry.job.kind];
+    if (ok) m.completed++; else m.failed++;
+    m.workerMs += performance.now() - entry.startedAt;
+  }
+  if (worker) {
+    if (cacheProbe) { const kind = cacheKind(entry.job); if (kind) cacheMetrics[kind][ok ? 'workerCompleted' : 'workerFailed']++; }
+    busyWorkers.delete(worker);
+    releaseWorker(entry.job.kind, worker, ok);
+  }
   if (ok) { stats.completed++; entry.resolve(value); } else { stats.failed++; entry.reject(error ?? new Error('Bake failed')); }
   pump();
 }
@@ -202,7 +290,8 @@ export function scheduleBake<T>(job: BakeJob<T>, signal?: AbortSignal, demote?: 
     // Keep an unobserved rejection (every requester aborted) from surfacing.
     promise.catch(() => {});
     entry = { job: job as BakeJob<unknown>, seq: seq++, priority: job.priority, rank: job.rank ?? BAKE_RANK.normal, requesters: [],
-      waiters: 0, promise, resolve, reject, started: false };
+      waiters: 0, promise, resolve, reject, started: false,
+      enqueuedAt: experiment ? performance.now() : 0, startedAt: 0 };
     byKey.set(job.key, entry);
     queue.push(entry);
   }

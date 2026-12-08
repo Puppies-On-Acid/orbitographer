@@ -68,7 +68,7 @@ export interface GasClassPhysics {
   temperatureRangeK: readonly [number, number];
   /** Illustrative effective reflecting level (bar): cloud deck, or the depth
    * photons reach in cloud-free/absorbing classes. Literature-motivated
-   * (Sudarsky, Burrows & Hubeny 2000) but NOT a recorded quantity. */
+   * (Sudarsky, Burrows & Pinto 2000) but NOT a recorded quantity. */
   deckBar: number;
   /** Used ONLY when AtmosphereComposition is not recorded (flagged). */
   proxyComposition: Readonly<Record<string, number>>;
@@ -165,6 +165,10 @@ export interface GasColumnOptics {
   extinctionTau: Rgb;
   hazeG: number;
   airmassCap: number;
+  /** Issue #102 limb haze (gas-column-5): cap of the VIEW-path airmass only, the
+   * display geometry shared with the limb shell (gasLimbHaze.ts). Absent = airmassCap.
+   * The incidence (sun) path keeps `airmassCap`, so the accepted terminator is unchanged. */
+  limbAirmassCap?: number;
 }
 
 export interface GasGiantModel {
@@ -215,7 +219,11 @@ export function gasCirculation(facts: Pick<GasGiantFacts, 'kind' | 'radiusM' | '
 }
 
 /** Vertical column optics above the class reflecting level (see module doc). */
-export function gasColumnOptics(facts: GasGiantFacts): { optics: GasColumnOptics | null; clamped: boolean; columnScale: number | null } {
+/** `deckBar` defaults to the class analogue; Issue #102 passes the deck
+ * model's (bounded, illustrative) reflecting level and cold-trapped water /
+ * methane fractions (0-1) above it. */
+export function gasColumnOptics(facts: GasGiantFacts, deckBar = GAS_CLASS_PHYSICS[facts.kind].deckBar,
+  absorbers: { water?: number; methane?: number } = {}): { optics: GasColumnOptics | null; clamped: boolean; columnScale: number | null } {
   if (facts.gravity === null || !(facts.gravity > 0)) return { optics: null, clamped: false, columnScale: null };
   const physics = GAS_CLASS_PHYSICS[facts.kind];
   const rawScale = REFERENCE_GRAVITY / facts.gravity;
@@ -223,11 +231,12 @@ export function gasColumnOptics(facts: GasGiantFacts): { optics: GasColumnOptics
   // Column number density above the deck at the CLAMPED display gravity.
   const gravity = REFERENCE_GRAVITY / columnScale;
   const molecularMassKg = facts.meanMolarMass / 1000 / AVOGADRO;
-  const column = physics.deckBar * 1e5 / (molecularMassKg * gravity);
+  const column = deckBar * 1e5 / (molecularMassKg * gravity);
   const fractions = Object.entries(facts.composition).map(([name, percent]) => [name, percent / 100] as const);
   const rayleigh = RGB_WAVELENGTHS_M.map(wavelength =>
     fractions.reduce((sum, [name, x]) => sum + x * rayleighCrossSection(GASES[name], wavelength), 0) * column) as unknown as Rgb;
-  const methane = (facts.composition.methane ?? 0) / 100, water = (facts.composition.water ?? 0) / 100;
+  const methane = Math.min(absorbers.methane ?? Infinity, (facts.composition.methane ?? 0) / 100);
+  const water = Math.min(absorbers.water ?? Infinity, (facts.composition.water ?? 0) / 100);
   const absorption = [0, 1, 2].map(i => (methane * METHANE_ABSORPTION[i] + water * WATER_ABSORPTION[i]) * column);
   const haze = physics.haze;
   const hazeTau = RGB_WAVELENGTHS_M.map(w => haze.tau * columnScale * (w / 550e-9) ** -haze.angstrom);
@@ -253,7 +262,10 @@ export function gasColumnOptics(facts: GasGiantFacts): { optics: GasColumnOptics
 }
 
 /** Facts, circulation, optics and provenance notes for one gas giant (null: not a gas class). */
-export function gasGiantModel(scan: RawScan): GasGiantModel | null {
+/** `reflecting` (Issue #102): the deck model's reflecting level and cold-trapped
+ * absorbers; omitted, the class analogue level is used as in gas-physics-1. */
+export function gasGiantModel(scan: RawScan,
+  reflecting: { deckBar: number; source: 'deck' | 'class analogue'; absorbers: { water?: number; methane?: number } } | null = null): GasGiantModel | null {
   const env = normalizeEnvironment(scan);
   if (!isGasClass(env.planetClass)) return null;
   const kind = env.planetClass;
@@ -273,7 +285,7 @@ export function gasGiantModel(scan: RawScan): GasGiantModel | null {
     meanMolarMass, scaleHeightM
   };
   const circulation = gasCirculation(facts);
-  const column = gasColumnOptics(facts);
+  const column = reflecting ? gasColumnOptics(facts, reflecting.deckBar, reflecting.absorbers) : gasColumnOptics(facts);
 
   if (env.temperatureK !== null && env.temperatureK > 0) notes.recorded.push('SurfaceTemperature ' + fmt(env.temperatureK, 4) + ' K: colour tone ' + (circulation.tone >= 0 ? '+' : '') + circulation.tone.toFixed(2) + ' within the class span ' + GAS_CLASS_PHYSICS[kind].temperatureRangeK.join('–') + ' K.');
   else notes.unknown.push((env.temperatureK === null ? 'SurfaceTemperature not recorded' : 'SurfaceTemperature recorded as ' + fmt(env.temperatureK, 4) + ' K (not physical)') + ': neutral class tone.');
@@ -291,7 +303,12 @@ export function gasGiantModel(scan: RawScan): GasGiantModel | null {
   if (column.optics) {
     const o = column.optics;
     notes.derived.push('Molecular Rayleigh optical depth above the reflecting level (R/G/B): ' + o.rayleighTau.map(t => fmt(t, 2)).join(' / ') + '.');
-    notes.illustrative.push('Reflecting level ' + GAS_CLASS_PHYSICS[kind].deckBar + ' bar and aerosol haze (' + GAS_CLASS_PHYSICS[kind].hazeLabel + ') are class analogues; the game records neither. Haze column scales with 1/g like the gas.');
+    notes.illustrative.push(reflecting?.source === 'deck'
+      ? 'Reflecting level ' + Number(reflecting.deckBar.toPrecision(3)) + ' bar from the candidate deck model; aerosol haze (' + GAS_CLASS_PHYSICS[kind].hazeLabel + ') is a class analogue. The game records neither. Haze column scales with 1/g like the gas.'
+      : 'Reflecting level ' + GAS_CLASS_PHYSICS[kind].deckBar + ' bar and aerosol haze (' + GAS_CLASS_PHYSICS[kind].hazeLabel + ') are class analogues; the game records neither. Haze column scales with 1/g like the gas.');
+    const reduced = (['water', 'methane'] as const).filter(k => reflecting?.absorbers[k] !== undefined
+      && reflecting.absorbers[k]! < (facts.composition[k] ?? 0) / 100);
+    if (reduced.length) notes.derived.push('Absorption by ' + reduced.join(' and ') + ' above the reflecting level limited to its saturation mixing ratio at the tropopause (cold trap, assumed profile; Rayleigh column keeps the deep mean molar mass).');
     if (column.clamped) notes.illustrative.push('Layer thickness limited for display (column scale ' + fmt(column.columnScale!, 3) + ', max extinction ' + GAS_DISPLAY_LIMITS.maxExtinction + ').');
   } else notes.unknown.push('Surface gravity unknown (no SurfaceGravity or MassEM + Radius): no gas-column limb layer is drawn.');
   notes.illustrative.push('Cloud bands, storms and polar structure are original procedural art seeded by system address and BodyID; positions are not observations.');

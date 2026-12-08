@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 
 const css = readFileSync(new URL('../src/ui/style.css', import.meta.url), 'utf8');
 const app = readFileSync(new URL('../src/ui/App.tsx', import.meta.url), 'utf8');
+const masthead = readFileSync(new URL('../src/ui/Masthead.tsx', import.meta.url), 'utf8');
 
 const rule = (selector: string): string => {
   const prefix = selector + ' {';
@@ -15,7 +16,8 @@ const rule = (selector: string): string => {
 };
 
 test('journal notifications remain out of the canvas flex layout', () => {
-  assert.match(app, /<div className="head-actions">[\s\S]*?journal-toast/);
+  // Issue #162: the toast stays in the masthead's status area (Masthead.tsx).
+  assert.match(masthead, /<div className="head-actions">[\s\S]*?journal-toast/);
   assert.match(app, /<main className="visualizer">/);
   assert.doesNotMatch(app, /status-strip|has-status/);
   assert.match(rule('.head-actions'), /position:\s*relative/);
@@ -33,7 +35,7 @@ test('journal toast wraps its full message and has a bounded scroll fallback', (
   assert.match(message, /white-space:\s*normal/);
   assert.match(message, /overflow-wrap:\s*anywhere/);
   assert.doesNotMatch(message, /text-overflow:\s*ellipsis/);
-  assert.match(app, /title=\{error \?\? notice \?\? undefined\}/);
-  assert.match(app, /className="journal-toast-retry"/);
-  assert.match(app, /className="journal-toast-dismiss"/);
+  assert.match(masthead, /title=\{error \?\? notice \?\? undefined\}/);
+  assert.match(masthead, /className="journal-toast-retry"/);
+  assert.match(masthead, /className="journal-toast-dismiss"/);
 });

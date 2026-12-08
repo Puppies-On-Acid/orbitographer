@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import * as THREE from 'three';
 import { classifyAppearance } from '../src/domain/appearance.ts';
-import { GAS_ART_VERSION, GAS_IDENTITY_EPOCH, bakeGas, gasIdentitySeed, gasPixel, gasRecipe, gasSpecKey } from '../src/domain/gasAppearance.ts';
+import { GAS_ART_VERSION, GAS_IDENTITY_EPOCH, GGG_EMISSION_THRESHOLDS, bakeGas, gasIdentitySeed, gasPixel, gasRecipe, gasSpecKey } from '../src/domain/gasAppearance.ts';
 import type { GasRecipe } from '../src/domain/gasAppearance.ts';
 import {
   CIRCULATION_REFERENCE, GAS_CLASS_KEYS, GAS_CLASS_PHYSICS, GAS_DISPLAY_LIMITS, REFERENCE_GRAVITY, gasCirculation, gasGiantModel, temperatureTone
@@ -11,8 +11,9 @@ import {
 import { MAP_CONSISTENCY_FRACTION, fitOpticsToAlbedo, gasAirmass, gasColumnReflectance, gasNadir } from '../src/domain/gasColumnShading.ts';
 import { GAS_REVIEW_CASES } from '../src/domain/gasReviewCatalog.ts';
 import { surfaceRecipe } from '../src/rendering/materials.ts';
-import { GAS_COLUMN_OUTPUT, GAS_PROGRAM, configureGasMaterial, createGasColumnUniforms } from '../src/rendering/gasMaterial.ts';
-import { createPhysicalLightUniforms, patchPhysicalLightShader } from '../src/rendering/physicalLightMaterial.ts';
+import { GAS_COLUMN_OUTPUT, GAS_PROGRAM, GAS_RELIEF_DECLARATIONS, configureGasMaterial, createGasColumnUniforms } from '../src/rendering/gasMaterial.ts';
+import { readFileSync, readdirSync, existsSync } from 'node:fs';
+import { PHYSICAL_LIGHT_PROGRAM, createPhysicalLightUniforms, patchPhysicalLightShader } from '../src/rendering/physicalLightMaterial.ts';
 import { patchRingShadow } from '../src/rendering/ringShadow.ts';
 import type { RingShadowSource } from '../src/rendering/ringShadow.ts';
 import type { BodyRecord, RawScan } from '../src/domain/types.ts';
@@ -144,7 +145,9 @@ test('journal-driven variety: rotation, temperature and identity change the map 
 });
 
 test('seed derivation and per-family maps are pinned (change only with GAS_ART_VERSION)', () => {
-  assert.equal(GAS_ART_VERSION, 'gas-families-4');
+  // Issue #102: the approved gas-families-4 maps are the `layers: null` path,
+  // reproduced bit for bit; production recipes add gas-layers-4 (pinned in gasStyle.test.ts).
+  assert.equal(GAS_ART_VERSION, 'gas-layers-4');
   assert.equal(gasIdentitySeed('9007199254741999', 4), 808696051);
   assert.equal(gasIdentitySeed('10477373803', 1), 2150928766);
   const pinned: Record<string, string> = {
@@ -160,11 +163,10 @@ test('seed derivation and per-family maps are pinned (change only with GAS_ART_V
     'Helium': '9a8ab0cbd1539e0bf80087efbea6084632844b857387b0373c802317e65d6dbd',
     'Helium rich': '52e020a1196baf768f29407be6b7ab96df210187e96d2b286e44938ade6d1dec',
     'Water giant': 'c64fb6274941bbd0c06371dd80327979cacd2481c8f6abe0c7c3124c3e6c3d0d',
-    'Water giant with life': '964f2f4d1ca79669d2483bc8b815d70407b517ec575d0c291095c3671e7823c8',
     'Incomplete data': 'bb4c6fd32c7edc8ff3e114d9a078853a042aae868397eb8d73ad711ebfcd9bcd'
   };
   for (const { label, scan } of GAS_REVIEW_CASES)
-    assert.equal(createHash('sha256').update(bakeGas(recipeOf(scan).bake, 64, 32)).digest('hex'), pinned[label], label);
+    assert.equal(createHash('sha256').update(bakeGas({ ...recipeOf(scan).bake, layers: null }, 64, 32)).digest('hex'), pinned[label], label);
 });
 
 test('per-body maps (polar regions, blooms, new morphologies) stay seamless in longitude and at both poles', () => {
@@ -186,6 +188,37 @@ function physicalShader() {
   const source = THREE.ShaderLib.physical;
   return { uniforms: {}, vertexShader: source.vertexShader, fragmentShader: source.fragmentShader } as unknown as THREE.WebGLProgramParametersWithUniforms;
 }
+test('Issue #102: the differential cloud-motion prototype is retired; gas maps render static', () => {
+  // Owner decision (Package C): no animated cloud drift. One static program,
+  // relief samples exactly the shown map, and no build flag can re-enable motion.
+  const material = new THREE.MeshStandardMaterial();
+  configureGasMaterial(material, null, null, [0, 0, 0], null);
+  assert.equal(material.customProgramCacheKey(), GAS_PROGRAM + ':' + PHYSICAL_LIGHT_PROGRAM);
+  assert.match(GAS_RELIEF_DECLARATIONS, /return gasLightness\( textureLod\( map, uv, lod \)\.rgb \);/);
+  assert.doesNotMatch(GAS_RELIEF_DECLARATIONS, /gasRelief[ABW]/);
+  assert.equal(existsSync(new URL('../src/domain/gasMotion.ts', import.meta.url)), false);
+  const walk = (dir: URL): string[] => readdirSync(dir, { withFileTypes: true }).flatMap(e =>
+    e.isDirectory() ? walk(new URL(e.name + '/', dir)) : /\.(ts|tsx)$/.test(e.name) ? [readFileSync(new URL(e.name, dir), 'utf8')] : []);
+  for (const source of walk(new URL('../src/', import.meta.url)))
+    assert.doesNotMatch(source, /VITE_ISSUE102_GAS_MOTION|gasMotion|setGasMotionClock|GAS_MOTION/);
+});
+test('GLSL never calls smoothstep with descending literal edges (undefined in GLSL ES; CPU parity)', () => {
+  // Issue #102 Gemini review: write descending ramps as 1.0 - smoothstep(lo, hi, x).
+  const files = (dir: URL): URL[] => readdirSync(dir, { withFileTypes: true }).flatMap(e =>
+    e.isDirectory() ? files(new URL(e.name + '/', dir)) : /\.(ts|tsx|glsl)$/.test(e.name) ? [new URL(e.name, dir)] : []);
+  let checked = 0;
+  for (const file of files(new URL('../src/rendering/', import.meta.url))) {
+    // Comments stripped; literal edges with an optional exponent or f suffix.
+    const source = readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+    for (const m of source.matchAll(/smoothstep\s*\(\s*(-?\d*\.?\d+(?:e-?\d+)?)f?\s*,\s*(-?\d*\.?\d+(?:e-?\d+)?)f?\s*,/g)) {
+      checked++;
+      assert.ok(Number(m[1]) < Number(m[2]), file.pathname + ': ' + m[0]);
+    }
+  }
+  assert.ok(checked > 20, 'scanned ' + checked + ' literal smoothstep calls');
+  // The CPU-supplied emission ramps are ascending too.
+  for (const [lo, hi] of GGG_EMISSION_THRESHOLDS) assert.ok(lo < hi);
+});
 test('gas program: one cache key for every giant, column uniforms only, ring shadows reach deck and layer', () => {
   const keys = new Set<string>();
   for (const { scan } of GAS_REVIEW_CASES) {
@@ -258,5 +291,5 @@ test('gas-column-2: nadir equals the map for every pixel, including map tones da
     const v1 = (bright[c] - n.scatter[c]) / n.transmission[c] * mu0 * Math.exp(-r.optics!.extinctionTau[c] * (m0 + m));
     assert.ok(out[c] > v1, 'layer scatter adds light');
   }
-  assert.equal(GAS_PROGRAM, 'gas-families-4-gas-column-2');
+  assert.equal(GAS_PROGRAM, 'gas-layers-4-gas-column-5-gas-relief-1');
 });

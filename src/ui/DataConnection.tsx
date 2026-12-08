@@ -1,8 +1,30 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { DataConnection } from '../domain/types.ts';
-import { browseDataFolder, cancelDataConnectionChange, exitDataSetup, getDataConnection, isDesktop, saveDataConnection } from '../services/catalog.ts';
+import { browseDataFolder, cancelDataConnectionChange, exitDataSetup, getDataConnection, getHardwareCapacity, isDesktop, saveDataConnection } from '../services/catalog.ts';
+
+import { configureDecodedBaseHardware } from '../rendering/terrestrialTextureCache.ts';
 
 const TITLE = 'Journal & Database Connection';
+
+// Once per app session, even under React StrictMode. Optional hardware
+// probing must never prevent startup or delay it indefinitely.
+let hardwareStartup: Promise<void> | undefined;
+function initializeHardware(): Promise<void> {
+  if (!hardwareStartup) {
+    hardwareStartup = (async () => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const value = await Promise.race([
+          getHardwareCapacity(),
+          new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 1500); })
+        ]);
+        configureDecodedBaseHardware(value);
+      } catch { configureDecodedBaseHardware(null); }
+      finally { if (timer !== undefined) clearTimeout(timer); }
+    })();
+  }
+  return hardwareStartup;
+}
 
 /** Mounting the workspace starts desktop polling and catalog subscriptions. */
 export function DataConnectionStartup({ render }: { render: (connection: DataConnection | null) => ReactNode }) {
@@ -13,7 +35,7 @@ export function DataConnectionStartup({ render }: { render: (connection: DataCon
   useEffect(() => {
     if (!desktop) return;
     let current = true;
-    void getDataConnection().then(value => {
+    void Promise.all([getDataConnection(), initializeHardware()]).then(([value]) => {
       if (current) setConnection(value);
     }).catch(cause => { if (current) setError(String(cause)); });
     return () => { current = false; };

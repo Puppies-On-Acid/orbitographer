@@ -69,7 +69,7 @@ export function surfaceRecipe(
   }
   const common = {
     ...original,
-    gas: gasRecipe(body, appearance, systemAddress),
+    gas: gasRecipe(body, appearance, systemAddress, options.tree?.gasObservations ?? null, options.tree?.gasCatalogue ?? null),
     stellar: stellarRecipe(body, systemAddress, brownEnhanced, youngEnvironment, evolvedEnvironment, compactEffects),
     normalTexturePath: null as string | null,
     roughnessTexturePath: null as string | null,

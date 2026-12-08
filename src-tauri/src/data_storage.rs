@@ -254,6 +254,9 @@ impl DataStorage {
         }
         let journal = canonical_display(&absolute_directory(journal_directory)?)
             .map_err(|err| format!("Cannot find the journal folder {}: {err}", journal_directory.display()))?;
+        if crate::material_cache::location::inside_cache(&journal) {
+            return Err("Choose a journal folder outside the material cache.".into());
+        }
         // After confirmation this checks access to the directory, without
         // inspecting any journal entries or opening files.
         fs::read_dir(&journal).map_err(|err| format!("Cannot read the journal folder {}: {err}", journal.display()))?;
@@ -269,6 +272,9 @@ impl DataStorage {
             }
         }
         let directory = ensure_directory(&requested_directory)?;
+        if crate::material_cache::location::inside_cache(&directory) {
+            return Err("Choose a catalogue folder outside the material cache.".into());
+        }
         let database = directory.join(DATABASE_NAME);
 
         match &*session {

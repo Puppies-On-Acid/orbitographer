@@ -108,5 +108,6 @@ test('scene construction defers the Galactic sky to separate tasks; both viewers
   assert.match(orrery, /skyTimer = window\.setTimeout\(\(\) => \{\s*if \(disposed\) return;\s*void sceneSky\.commitWhenReady\(\(\) => skyViewRef\.current, skyCancelled\)\.then\(\(\) => \{\s*if \(disposed\) return;\s*applySky\(\);/);
   assert.match(orrery, /clearTimeout\(skyTimer\)/);
   assert.match(orrery, /uploadTexturesWithinBudget\(renderer, scene\)/);
-  assert.match(preview, /ready && renderVisibility\.visible\(\) && uploadTexturesWithinBudget\(renderer, scene\)/);
+  // Issue #162: a collapsed inspector also pauses drawing (renderer kept).
+  assert.match(preview, /ready && !suspendedRef\.current && renderVisibility\.visible\(\) && uploadTexturesWithinBudget\(renderer, scene\)/);
 });

@@ -33,7 +33,8 @@
           "English"
         ],
         "compression": "lzma",
-        "installerIcon": "icons/icon.ico"
+        "installerIcon": "icons/icon.ico",
+        "template": "installer/beta.nsi"
       }
     }
   }

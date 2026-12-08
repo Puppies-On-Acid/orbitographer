@@ -280,7 +280,8 @@ const QUIET: DemoPlan = {
     { id: 3, className: 'Rocky body', temperature: 410, landable: true, parent: 1, axis: 4e12 },
     { id: 4, className: 'Icy body', temperature: 98, landable: true, parent: 2, axis: 3.6e12 },
     { id: 5, className: 'Class V gas giant', temperature: 1700, parent: 2, axis: 4.3e12 },
-    { id: 6, className: 'Water giant with life', temperature: 205, parent: 2, axis: 5e12 }
+    // Formerly "Water giant with life", which is not an observed Elite class.
+    { id: 6, className: 'Water giant', temperature: 205, parent: 2, axis: 5e12 }
   ],
   moon: { id: 7, host: 3 },
   unknownId: 8

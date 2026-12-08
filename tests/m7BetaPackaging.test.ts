@@ -37,6 +37,12 @@ test('Beta installer metadata identifies an unsigned Beta build of the canonical
   assert.equal(overlay.plugins, undefined);
 });
 
+test('Beta 0.7 uses the scoped uninstall template', () => {
+  const [major, minor] = version.split('.').map(Number);
+  if (major === 0 && minor < 7) return;
+  assert.equal(overlay.bundle.windows.nsis.template, 'installer/beta.nsi');
+});
+
 function fixture(text: string, callback: (filename: string) => void) {
   const dir = mkdtempSync(path.join(tmpdir(), 'orr-m7-beta-nsis-'));
   try {
@@ -63,15 +69,47 @@ const script = [
   'Delete "$INSTDIR\\uninstall.exe"',
   'SectionEnd'
 ].join('\n');
+const scopedCleanup = [
+  'Function PageReinstall',
+  'Pop $R0',
+  '${If} $WixMode <> 1',
+  '${AndIf} $R0 = 1',
+  '  Abort',
+  '${EndIf}',
+  'FunctionEnd',
+  '${NSD_Uncheck} $CleanupSettings',
+  '${NSD_Uncheck} $CleanupDefaultCache',
+  'DetailPrint "Your exploration catalogues"',
+  'DetailPrint "Keeps any cache in a custom folder."',
+  'Section Uninstall',
+  '  ${If} $UpdateMode <> 1',
+  '  ${AndIf} $PassiveMode <> 1',
+  '    ExecWait \'"$INSTDIR\\${MAINBINARYNAME}.exe" --uninstall-orbitographer-data settings\' $0',
+  '    ExecWait \'"$INSTDIR\\${MAINBINARYNAME}.exe" --uninstall-orbitographer-data cache\' $0',
+  '  ${EndIf}',
+  '  Delete "$INSTDIR\\${MAINBINARYNAME}.exe"'
+].join('\n');
+const currentScript = script.replace('Section Uninstall', scopedCleanup);
 
 test('Beta NSIS verifier checks the displayed version against package.json', () => {
-  fixture('!define VERSION "' + version + '"\n' + script, filename => {
+  fixture('!define VERSION "' + version + '"\n' + currentScript, filename => {
     assert.equal(verifyNsis(filename, version).version, version);
   });
   fixture('!define VERSION "0.5.6"\n' + script, filename => {
     assert.throws(() => verifyNsis(filename, version), /differs from package\.json/);
   });
   fixture(script, filename => assert.throws(() => verifyNsis(filename, version)));
+});
+
+test('Beta 0.7 rejects recursive data removal and cleanup on an update', () => {
+  const fixtureScript = '!define VERSION "0.7.0"\n' + currentScript;
+  fixture(fixtureScript, filename => assert.equal(verifyNsis(filename, '0.7.0').version, '0.7.0'));
+  fixture(fixtureScript + '\nRmDir /r "$APPDATA\\${BUNDLEID}"', filename =>
+    assert.throws(() => verifyNsis(filename), /preserve application-data/));
+  fixture(fixtureScript.replace('$UpdateMode <> 1', '$UpdateMode = 1'), filename =>
+    assert.throws(() => verifyNsis(filename), /upgrade and unattended/));
+  fixture(fixtureScript.replace('  Abort', '  DetailPrint "Run the old uninstaller"'), filename =>
+    assert.throws(() => verifyNsis(filename), /bypass the previous NSIS uninstaller/));
 });
 
 test('Beta NSIS verifier accepts only the intended current-user identity', () => fixture(script, filename => {

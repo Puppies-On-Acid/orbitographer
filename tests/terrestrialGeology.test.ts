@@ -9,10 +9,10 @@ import {
 import type { Lineaments } from '../src/domain/terrestrialGeology.ts';
 import { TERRESTRIAL_MATERIALS, materialSuitability, terrestrialConditions } from '../src/domain/terrestrialLibrary.ts';
 import type { TerrestrialConditions, Zone } from '../src/domain/terrestrialLibrary.ts';
-import { ICE_TECTONICS_MAX_K, OXIDISED_CRUST_MAX_K, recipeMaterialIds, terrestrialRecipe } from '../src/domain/terrestrialRecipe.ts';
+import { ICE_TECTONICS_MAX_K, OXIDISED_CRUST_MAX_K, recipeMaterialIds, terrestrialRecipe, decodedBaseBudget, productionDecodedBaseBudget, dedicatedRendererBytes } from '../src/domain/terrestrialRecipe.ts';
 import type { TerrestrialRecipe } from '../src/domain/terrestrialRecipe.ts';
 import {
-  MAX_DECODED_TILES, bakeTerrestrial, boundTileCache, makeAntiTileSampler, makeDetailSampler, prepareTile
+  MAX_DECODED_TILES, bakeTerrestrial, boundTileCache, makeAntiTileSampler, makeDetailSampler, prepareTile, DecodedBaseCache, decodedBaseBytes
 } from '../src/domain/terrestrialSurface.ts';
 import type { BaseMaps, DetailSample, DetailTile } from '../src/domain/terrestrialSurface.ts';
 import { applyTerrestrialComposition } from '../src/rendering/terrestrialMaterial.ts';
@@ -364,4 +364,96 @@ test('lava-flow lobes run coherently downslope and stack in emplacement order; m
     const mean = (list: typeof own, key: 'width' | 'length') => list.reduce((s, l) => s + l[key], 0) / list.length / cap.radius;
     assert.ok(mean(metal, 'width') > mean(own, 'width') && mean(metal, 'length') > mean(own, 'length'), 'metallic: broader, longer sheets');
   });
+});
+
+
+test('Issue #149: opt-in byte budgets, LRU recency, oversize inputs and disabled cache', async () => {
+  for (const invalid of [undefined, null, '', '0', '16', '49', 24, ' 24 ']) assert.equal(decodedBaseBudget(invalid), 0);
+  assert.equal(decodedBaseBudget('24'), 24 * 1024 * 1024);
+  assert.equal(decodedBaseBudget('48'), 48 * 1024 * 1024);
+  const bytes = decodedBaseBytes(BASE), cache = new DecodedBaseCache(2 * bytes);
+  let decodes = 0;
+  const load = async () => { decodes++; return structuredClone(BASE); };
+  const a = await cache.load('a', 0, load);
+  assert.equal(a.hit, false); assert.equal(a.retained, true);
+  await cache.load('b', 0, load);
+  const again = await cache.load('a', 0, load);
+  assert.equal(again.hit, true); assert.equal(again.maps, a.maps);
+  await cache.load('c', 0, load);
+  assert.equal(cache.bytes, 2 * bytes); assert.equal(cache.entries, 2);
+  assert.equal((await cache.load('b', 0, load)).hit, false);
+  assert.equal(decodes, 4);
+  const disabled = new DecodedBaseCache(0);
+  assert.equal((await disabled.load('a', 0, load)).retained, false);
+  assert.equal((await disabled.load('a', 0, load)).hit, false);
+  assert.equal(disabled.bytes, 0);
+  const small = new DecodedBaseCache(bytes - 1);
+  assert.equal((await small.load('a', 0, load)).retained, false);
+  assert.equal(small.entries, 0);
+});
+
+test('Issue #149: failed and malformed decode never cache; newer epoch rejects stale in-flight and queued inputs', async () => {
+  const cache = new DecodedBaseCache(2 * decodedBaseBytes(BASE));
+  await assert.rejects(cache.load('a', 0, async () => { throw new Error('decode failed'); }), /decode failed/);
+  await assert.rejects(cache.load('a', 0, async () => ({ ...BASE, normal: new Uint8Array(0) })), /Invalid decoded/);
+  assert.equal(cache.entries, 0);
+  const current = await cache.load('a', 0, async () => structuredClone(BASE));
+  assert.equal(current.retained, true);
+  let finish!: (maps: BaseMaps) => void;
+  const pending = cache.load('b', 0, () => new Promise(resolve => { finish = resolve; }));
+  cache.advance(1);
+  finish(structuredClone(BASE));
+  assert.equal((await pending).retained, false);
+  assert.equal(cache.entries, 0);
+  const fresh = await cache.load('a', 1, async () => structuredClone(BASE));
+  assert.equal(fresh.retained, true);
+  const stale = await cache.load('a', 0, async () => structuredClone(BASE));
+  assert.equal(stale.hit, false); assert.equal(stale.retained, false);
+  assert.equal((await cache.load('a', 1, async () => { throw new Error('unexpected miss'); })).maps, fresh.maps);
+});
+
+test('Issue #149: reused decoded inputs remain unchanged and output is byte-identical for overlay and crater recipes', async () => {
+  const cache = new DecodedBaseCache(decodedBaseBytes(BASE));
+  const original = structuredClone(BASE);
+  const input = await cache.load('composite', 0, async () => structuredClone(original));
+  for (const id of [7, 8, 9]) {
+    const r = recipe(airless('High metal content body', 300, 'major rocky magma volcanism', { SurfaceGravity: 9.81, Radius: 3000000 }, id));
+    assert.equal(r.mode, 'overlay');
+    assert.ok(r.craters);
+    const tiles = new Map(recipeMaterialIds(r).map(id => [id, syntheticTile(id)] as const));
+    const hit = await cache.load('composite', 0, async () => { throw new Error('unexpected miss'); });
+    const fresh = bakeTerrestrial(r, tiles, structuredClone(original), { width: W, height: H });
+    const reused = bakeTerrestrial(r, tiles, hit.maps, { width: W, height: H });
+    assert.deepEqual(reused, fresh);
+    assert.deepEqual(input.maps, original);
+    assert.notEqual(reused.albedo.buffer, input.maps.albedo.buffer);
+    assert.notEqual(reused.normal.buffer, input.maps.normal.buffer);
+    assert.notEqual(reused.roughness.buffer, input.maps.roughness.buffer);
+  }
+});
+
+test('Issue #149: production eligibility requires exact installed RAM and matched dedicated VRAM, never shared or an unused adapter', () => {
+  const GiB = 2 ** 30, budget = 48 * 2 ** 20;
+  const nvidia = 'ANGLE (NVIDIA, NVIDIA GeForce RTX 4090 (0x00002684) Direct3D11 vs_5_0 ps_5_0, D3D11)';
+  const amd = 'ANGLE (AMD, AMD Radeon Graphics (0x0000164e) Direct3D11 vs_5_0 ps_5_0, D3D11)';
+  const hardware = { installedRamBytes: 32 * GiB, adapters: [
+    { vendorId: 0x10de, deviceId: 0x2684, dedicatedVideoBytes: 8 * GiB },
+    { vendorId: 0x1002, deviceId: 0x164e, dedicatedVideoBytes: 512 * 2 ** 20 }
+  ] };
+  assert.equal(dedicatedRendererBytes(hardware, nvidia), 8 * GiB);
+  assert.equal(productionDecodedBaseBudget(hardware, [nvidia]), budget);
+  assert.equal(productionDecodedBaseBudget(hardware, [nvidia, nvidia]), budget);
+  assert.equal(productionDecodedBaseBudget({ ...hardware, installedRamBytes: 32 * GiB - 1 }, [nvidia]), 0);
+  assert.equal(productionDecodedBaseBudget({ ...hardware, installedRamBytes: null }, [nvidia]), 0);
+  assert.equal(productionDecodedBaseBudget(hardware, [amd]), 0);
+  assert.equal(productionDecodedBaseBudget(hardware, [nvidia, amd]), 0);
+  assert.equal(productionDecodedBaseBudget(hardware, [nvidia, null]), 0);
+  assert.equal(productionDecodedBaseBudget(hardware, []), 0);
+  assert.equal(productionDecodedBaseBudget(null, [nvidia]), 0);
+  assert.equal(productionDecodedBaseBudget({ ...hardware, adapters: null }, [nvidia]), 0);
+  assert.equal(productionDecodedBaseBudget(hardware, ['ANGLE (Google, SwiftShader Device (0x00002684) Direct3D11, D3D11)']), 0);
+  assert.equal(productionDecodedBaseBudget(hardware, ['ANGLE (NVIDIA, NVIDIA GeForce RTX 4090 Direct3D11, D3D11)']), 0);
+  const below = { ...hardware.adapters[0], dedicatedVideoBytes: 8 * GiB - 1 };
+  assert.equal(productionDecodedBaseBudget({ ...hardware, adapters: [below] }, [nvidia]), 0);
+  assert.equal(productionDecodedBaseBudget({ ...hardware, adapters: [...hardware.adapters, below] }, [nvidia]), 0);
 });

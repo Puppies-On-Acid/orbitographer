@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   LAYOUT_EASE_MS, motionEase, blendPoint, blendHierarchyPositions,
   blendPathVertices, scaleContextChanged, cameraFlightDuration, cameraFlightPose, previousCameraFlightDuration, CAMERA_FLIGHT_MAX_MS,
-  hasNewPositionedBody, overviewCameraDistance, scanOverviewFlightDuration
+  overviewCameraDistance, scanOverviewFlightDuration
 } from '../src/domain/layoutMotion.ts';
 import { buildHierarchy } from '../src/domain/hierarchy.ts';
 import type { SystemDisplayScaleContext } from '../src/domain/visualScaleV2.ts';
@@ -138,37 +138,6 @@ test('geometric dolly handles many orders of magnitude in REAL body-size mode', 
   const halfway = cameraFlightPose(camera, origin, origin, toward, endDistance, 0.5);
   const radius = Math.hypot(halfway.position.x, halfway.position.y, halfway.position.z);
   assert.ok(Math.abs(radius - Math.sqrt(1000 * endDistance)) < 1e-10);
-});
-
-test('overview refit triggers on newly scanned positioned bodies, not repeat journal polls', () => {
-  const first = buildHierarchy({ name: 'Example', address: '18446744073709551610',
-    bodies: [
-      { id: 0, name: 'Example', kind: 'Star', scan: {} },
-      { id: 1, name: 'Example 1', kind: 'Planet',
-        scan: { Parents: [{ Star: 0 }] } }
-    ] });
-  const repeated = buildHierarchy({ name: 'Example', address: '18446744073709551610',
-    bodies: [
-      { id: 0, name: 'Example', kind: 'Star', scan: {} },
-      { id: 1, name: 'Example 1', kind: 'Planet',
-        scan: { Parents: [{ Star: 0 }], WasMapped: true } }
-    ] });
-  const expanded = buildHierarchy({ name: 'Example', address: '18446744073709551610',
-    bodies: [
-      { id: 0, name: 'Example', kind: 'Star', scan: {} },
-      { id: 1, name: 'Example 1', kind: 'Planet',
-        scan: { Parents: [{ Star: 0 }] } },
-      { id: 2, name: 'Example 2', kind: 'Planet',
-        scan: { Parents: [{ Star: 0 }] } }
-    ] });
-  const before = new Map([[0, { x: 0, y: 0, z: 0 }],
-    [1, { x: 10, y: 0, z: 0 }]]);
-  const after = new Map([...before, [2, { x: 200, y: 0, z: 0 }]] as
-    [number, {x:number;y:number;z:number}][]);
-  assert.equal(hasNewPositionedBody(first, repeated, before), false);
-  assert.equal(hasNewPositionedBody(first, expanded, after), true);
-  assert.equal(hasNewPositionedBody(first, expanded,
-    new Map([...before, [2, null]] as [number, {x:number;y:number;z:number}|null][])), false);
 });
 
 test('overview camera range is wider for a narrow viewport and never clips a spherical envelope', () => {

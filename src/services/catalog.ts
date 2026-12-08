@@ -2,14 +2,19 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { DEMO_SYSTEM } from '../domain/demo.ts';
-import type { DataConnection, ImportReport, SystemSearchPage, SystemSnapshot } from '../domain/types.ts';
+import type { BodyMatch, GasObservation, HardwareCapacity, DataConnection, ImportReport, SystemSearchPage, SystemSnapshot } from '../domain/types.ts';
+import type { DiscoveryOverrides } from '../domain/discoveryPreferences.ts';
 import type { ContentsQuery } from '../domain/catalogContents.ts';
 import { BACKGROUND_TASK_EVENT } from '../domain/backgroundTasks.ts';
 import type { BackgroundTask } from '../domain/backgroundTasks.ts';
-import type { AvailableRecord, RecordLeaderboard, BodyRecordBadge } from '../domain/galacticRecords.ts';
+import type { AvailableRecord, RecordLeaderboard, RecordPosition, BodyRecordBadge, RecordBadgeMode } from '../domain/galacticRecords.ts';
 
 export function isDesktop(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+}
+
+export function finishUninstallPreferences(acknowledge: boolean) {
+  return invoke<boolean>('finish_uninstall_preferences', { acknowledge });
 }
 /**
  * Search across the full on-disk history, 60 rows at a time by default.
@@ -27,6 +32,18 @@ export async function getSystem(address: string): Promise<SystemSnapshot> {
   if (!isDesktop()) throw new Error('Live journal import requires the Tauri desktop app.');
   return invoke<SystemSnapshot>('get_system', { address });
 }
+export function getSystemDiscoveries(address: string, discoveryThresholds: DiscoveryOverrides): Promise<BodyMatch[]> {
+  return invoke<BodyMatch[]>('get_system_discoveries', { address, discoveryThresholds });
+}
+/**
+ * Issue #102: record (`green` / `notGreen`) or retract (`null`) the user's own
+ * observation of one exact body. Local catalog data only; returns the
+ * system's observations after the change. Rejected while journals index.
+ */
+export function editGasGiantObservation(address: string, bodyId: number, observation: GasObservation['observation'] | null,
+  note: string | null): Promise<GasObservation[]> {
+  return invoke<GasObservation[]>('edit_gas_giant_observation', { address, bodyId, observation, note });
+}
 export async function getCurrentSystemAddress(): Promise<string | null> {
   if (!isDesktop()) return null;
   return invoke<string | null>('current_system_address');
@@ -34,6 +51,10 @@ export async function getCurrentSystemAddress(): Promise<string | null> {
 export async function refreshCatalog(): Promise<ImportReport | null> {
   if (!isDesktop()) return null;
   return invoke<ImportReport>('refresh_catalog');
+}
+export async function getHardwareCapacity(): Promise<HardwareCapacity | null> {
+  if (!isDesktop()) return null;
+  return invoke<HardwareCapacity>('get_hardware_capacity');
 }
 export function getDataConnection(): Promise<DataConnection> {
   return invoke<DataConnection>('get_data_connection');
@@ -60,18 +81,32 @@ export async function listRecordPlanetClasses(): Promise<string[]> {
   if (!isDesktop()) return [];
   return invoke<string[]>('list_record_planet_classes');
 }
-export async function getRecordLeaderboard(
+/**
+ * One bounded page (1-200 rows) of a leaderboard. Ranks and ties are computed
+ * natively over the complete filtered population, so they stay correct across
+ * page boundaries; exact SystemAddress values remain decimal strings.
+ */
+export async function getRecordLeaderboardPage(
   metric: string, scope: 'all' | 'planet' | 'moon' | 'star',
-  planetClass: string | null = null, ascending = false
+  planetClass: string | null, ascending: boolean, offset: number, limit: number
 ): Promise<RecordLeaderboard> {
-  if (!isDesktop()) return { metric, qualifyingBodies: 0, entries: [] };
-  return invoke<RecordLeaderboard>('get_record_leaderboard', { metric, scope, planetClass, ascending });
+  if (!isDesktop()) return { metric, qualifyingBodies: 0, offset, generation: 0, entries: [] };
+  return invoke<RecordLeaderboard>('get_record_leaderboard_page', { metric, scope, planetClass, ascending, offset, limit });
 }
 
-/** Current-system body ranks, obtained from bounded indexed SQLite top fives. */
-export async function getSystemRecordBadges(address: string): Promise<BodyRecordBadge[]> {
+/** Exact row position of one body in a leaderboard population (badge navigation). */
+export async function getRecordPosition(
+  metric: string, scope: 'all' | 'planet' | 'moon' | 'star', planetClass: string | null, ascending: boolean,
+  systemAddress: string, bodyId: number
+): Promise<RecordPosition> {
+  if (!isDesktop()) return { generation: 0, total: 0, index: null, rank: null, tied: false };
+  return invoke<RecordPosition>('get_record_position', { metric, scope, planetClass, ascending, systemAddress, bodyId });
+}
+
+/** Current-system top-ten body badges eligible for the selected display mode. */
+export async function getSystemRecordBadges(address: string, mode: Exclude<RecordBadgeMode, 'off'>): Promise<BodyRecordBadge[]> {
   if (!isDesktop()) return [];
-  return invoke<BodyRecordBadge[]>('get_system_record_badges', { address });
+  return invoke<BodyRecordBadge[]>('get_system_record_badges', { address, mode });
 }
 
 /** Snapshot complements progress events; safe if import started before UI mounted. */

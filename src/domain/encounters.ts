@@ -1,3 +1,4 @@
+import { isSupportedSimulationTime } from './eliteTime.ts';
 import { positionsAt } from './hierarchy.ts';
 import { offsetAtTime } from './kepler.ts';
 import { conservativeContactWindows } from './encounterWindows.ts';
@@ -296,6 +297,9 @@ export async function forecastPotentialOverlaps(
     throw new RangeError('Unsupported forecast horizon');
   }
   const endUtcMs = startUtcMs + horizonDays * DAY_MS;
+  if (!isSupportedSimulationTime(startUtcMs) || !isSupportedSimulationTime(endUtcMs)) {
+    throw new RangeError('Forecast exceeds the supported Elite calendar range (0000–99999)');
+  }
   const all = [...tree.nodes.values()].filter(
     node => !node.inferred && (node.kind === 'Star' || node.kind === 'Planet')
   );
@@ -572,6 +576,10 @@ export async function forecastPairRecurrences(
       horizonDays <= 0 || horizonDays > MAX_RECURRENCE_HORIZON_DAYS) {
     throw new RangeError('Invalid recurrence query');
   }
+  const endUtcMs = startUtcMs + horizonDays * DAY_MS;
+  if (!isSupportedSimulationTime(startUtcMs) || !isSupportedSimulationTime(endUtcMs)) {
+    throw new RangeError('Recurrence forecast exceeds the supported Elite calendar range (0000–99999)');
+  }
   const a = tree.nodes.get(bodyAId), b = tree.nodes.get(bodyBId);
   if (!a || !b || a.inferred || b.inferred ||
       (a.kind !== 'Star' && a.kind !== 'Planet') ||
@@ -591,7 +599,6 @@ export async function forecastPairRecurrences(
     b: { node: b, radiusM: radiusB, chain: chainB },
     sumR: radiusA + radiusB
   };
-  const endUtcMs = startUtcMs + horizonDays * DAY_MS;
   const report: PairRecurrenceForecast = {
     startUtcMs, endUtcMs, bodyAId, bodyBId,
     bodyA: a.name, bodyB: b.name,

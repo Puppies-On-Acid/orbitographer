@@ -1,3 +1,4 @@
+import { isSupportedSimulationTime } from './eliteTime.ts';
 import { positionsAt } from './hierarchy.ts';
 import { numberField } from './types.ts';
 import type { BodyTree } from './types.ts';
@@ -22,7 +23,7 @@ export interface LocalClosestApproach extends PhysicalPairSeparation {
 export function physicalPairSeparationAt(
   tree: BodyTree, bodyAId: number, bodyBId: number, utcMs: number
 ): PhysicalPairSeparation | null {
-  if (bodyAId === bodyBId || !Number.isFinite(utcMs)) return null;
+  if (bodyAId === bodyBId || !isSupportedSimulationTime(utcMs)) return null;
   const a = tree.nodes.get(bodyAId);
   const b = tree.nodes.get(bodyBId);
   if (!a || !b || a.inferred || b.inferred ||
@@ -60,6 +61,7 @@ export function localClosestApproachAfter(
     .filter((p): p is number => p !== undefined && Number.isFinite(p) && p > 0);
   const shortest = periods.length ? Math.min(...periods) : 4 * 86_400;
   const windowMs = Math.min(24 * 3_600_000, Math.max(300_000, shortest * 250));
+  if (!isSupportedSimulationTime(contactUtcMs) || !isSupportedSimulationTime(contactUtcMs + windowMs)) return null;
   const samples = 144;
   const valueAt = (utcMs: number): number =>
     physicalPairSeparationAt(tree, bodyAId, bodyBId, utcMs)?.centreMetres ??

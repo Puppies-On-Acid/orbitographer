@@ -18,7 +18,9 @@
  * planet shadow and the documented isotropic multiple-scattering factor.
  */
 import type { AtmosphereOptics } from './atmosphereOptics.ts';
-import { twoStreamTransmittance } from './atmosphereOptics.ts';
+import { atmospherePhysicalRadius, twoStreamTransmittance } from './atmosphereOptics.ts';
+import { eclipseVisibleFraction } from './eclipses.ts';
+import type { EclipseGeometry } from './eclipses.ts';
 
 export type Vec3 = [number, number, number];
 export const ATMOSPHERE_SAMPLES = 12;
@@ -113,8 +115,20 @@ export function aerosolPhase(cosTheta: number, g: number): number {
   return 3 / (8 * Math.PI) * (1 - g2) * (1 + cosTheta * cosTheta) / ((2 + g2) * Math.pow(Math.max(1e-6, 1 + g2 - 2 * g * cosTheta), 1.5));
 }
 
-export interface StarLight { towardStar: Vec3; irradiance: Vec3 }
+export interface StarLight {
+  towardStar: Vec3;
+  irradiance: Vec3;
+  eclipse?: { geometry: EclipseGeometry; slot: number };
+}
 export interface SegmentResult { inscatter: Vec3; transmittance: Vec3 }
+
+function sampleVisibility(o: AtmosphereOptics, light: StarLight, p: Vec3, r: number): number {
+  const eclipse = light.eclipse;
+  if (!eclipse?.geometry.masks[eclipse.slot]) return 1;
+  const altitude = (atmospherePhysicalRadius(o, r) - 1) * (eclipse.geometry.atmosphereScale ?? 1);
+  const ratio = (1 + altitude) / r;
+  return eclipseVisibleFraction(eclipse.geometry, eclipse.slot, { x: p[0] * ratio, y: p[1] * ratio, z: p[2] * ratio });
+}
 
 /**
  * Integrate the source function against cell transmittance differences.
@@ -155,6 +169,8 @@ function integrateDenseSegment(o: AtmosphereOptics, start: Vec3, dir: Vec3, leng
     const farT = transmission(depthAt(s));
     const fade = 1 - smoothstep(.85 * o.topAltitude, o.topAltitude, h);
     for (const light of lights) {
+      const visible = sampleVisibility(o, light, p, r);
+      if (visible <= 0) continue;
       const cosTheta = -dot(toCamera, light.towardStar);
       const pr = rayleighPhase(cosTheta), pa = aerosolPhase(cosTheta, o.hazeG);
       const sun = sunTransmittance(o, p, light.towardStar);
@@ -164,7 +180,7 @@ function integrateDenseSegment(o: AtmosphereOptics, start: Vec3, dir: Vec3, leng
         const sR = gas * o.rayleighTau[c], sA = aer * o.hazeTau[c] * o.hazeAlbedo[c];
         const extinction = gas * (o.rayleighTau[c] + o.absorptionTau[c]) + aer * o.hazeTau[c];
         const scatter = (sR * pr + sA * pa) * sun[c] + (sR + sA) * o.multipleScattering[c] * diffuse;
-        out[c] += light.irradiance[c] * Math.max(0, nearT[c] - farT[c]) * fade * scatter / Math.max(extinction, 1e-30);
+        out[c] += light.irradiance[c] * visible * Math.max(0, nearT[c] - farT[c]) * fade * scatter / Math.max(extinction, 1e-30);
       }
     }
     nearT = farT;
@@ -195,6 +211,8 @@ export function integrateSegment(o: AtmosphereOptics, start: Vec3, dir: Vec3, le
     const rhoGas = Math.exp(-h / hs) / hs * fade, rhoAer = Math.exp(-h / ha) / ha * fade;
     const view = opticalDepthToSpace(o, r, dot(p, toCamera) / r);
     for (const light of lights) {
+      const visible = sampleVisibility(o, light, p, r);
+      if (visible <= 0) continue;
       const cosTheta = -dot(toCamera, light.towardStar);
       const pr = rayleighPhase(cosTheta), pa = aerosolPhase(cosTheta, o.hazeG);
       const sun = sunTransmittance(o, p, light.towardStar);
@@ -208,7 +226,7 @@ export function integrateSegment(o: AtmosphereOptics, start: Vec3, dir: Vec3, le
         const scatterR = o.rayleighTau[c] * rhoGas, scatterA = o.hazeTau[c] * o.hazeAlbedo[c] * rhoAer;
         const single = (scatterR * pr + scatterA * pa) * sun[c];
         const multiple = (scatterR + scatterA) * o.multipleScattering[c] / (4 * Math.PI) * diffuse;
-        result[c] += light.irradiance[c] * (single + multiple) * tView * ds;
+        result[c] += light.irradiance[c] * visible * (single + multiple) * tView * ds;
       }
     }
   }

@@ -14,6 +14,7 @@ import type { BodyNode, BodyTree } from '../domain/types.ts';
 import type { EnvironmentFit } from '../domain/youngStarEnvironment.ts';
 import type { SurfaceViewMode } from '../rendering/materials.ts';
 import { useBodyModelNotes } from '../rendering/bodyModelNotes.ts';
+import type { InspectorDisclosure } from './inspectorSectionStorage.ts';
 
 type Props = {
   body: BodyNode;
@@ -23,16 +24,19 @@ type Props = {
   orreryEnvironmentFit?: EnvironmentFit;
   /** Issue #88: labelled illustrative lighting allowed (false under Recorded Data Only). */
   estimatedLighting?: boolean;
+  /** Issue #178 B: remembered disclosure state; content renders only while open. */
+  disclosure?: InspectorDisclosure;
 };
 
-export function BodyModelDetails({ body, tree, surfaceMode, simTime, orreryEnvironmentFit, estimatedLighting = true }: Props) {
-  const [open, setOpen] = useState(false);
+export function BodyModelDetails({ body, tree, surfaceMode, simTime, orreryEnvironmentFit, estimatedLighting = true, disclosure }: Props) {
+  const [localOpen, setLocalOpen] = useState(false);
+  const open = disclosure ? disclosure.open : localOpen;
   const notes = useBodyModelNotes({ body, lightingTree: tree, systemAddress: tree.address, surfaceMode, simTime, orreryEnvironmentFit, estimatedLighting });
   if (notes.length === 0) return null;
   const warnings = notes.filter(n => n.warning).length;
   return <details className="inspector-group model-notes" data-model-notes open={open}
-    onToggle={event => setOpen((event.currentTarget as HTMLDetailsElement).open)}>
-    <summary>MODEL & DATA NOTES
+    onToggle={event => disclosure ? disclosure.onToggle(event) : setLocalOpen((event.currentTarget as HTMLDetailsElement).open)}>
+    <summary>Model &amp; data notes
       <span className={'inspector-count' + (warnings ? ' model-notes-warning' : '')}
         title={warnings ? warnings + ' note(s) report missing, unknown or partial data' : undefined}>
         {warnings ? warnings + ' ⚠' : notes.length}</span>

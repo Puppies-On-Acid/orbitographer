@@ -253,3 +253,31 @@ export function galacticContextFor(
     core: coreDirectionFrom(position)
   };
 }
+
+/**
+ * Issue #162 (UI-07): what System Details shows about a system's position.
+ * Coordinates are the RECORDED journal StarPos (validated by
+ * `galacticContextFor`); distances are DERIVED from them. When the journal
+ * recorded conflicting positions, the newest StarPos is shown but derived
+ * distances are withheld (not established), matching the records rule that
+ * excludes conflicted positions. Nothing is inferred from names or addresses.
+ */
+export type CoordinateSummary =
+  | { status: 'recorded'; x: number; y: number; z: number; triplet: string; solLy: number; sagittariusLy: number;
+      sourceEvent: string; observedAt: string }
+  | { status: 'conflicting'; x: number; y: number; z: number; triplet: string; sourceEvent: string; observedAt: string }
+  | { status: 'not-recorded' | 'invalid-record' };
+
+export function coordinateSummary(
+  system: { address: string; galacticPosition?: GalacticPositionRecord | null }
+): CoordinateSummary {
+  const context = galacticContextFor(system);
+  if (context.status === 'unknown') return { status: context.reason };
+  const { x, y, z } = context.position;
+  // Full precision: the exact recorded numbers, Elite StarPos order X, Y, Z.
+  const triplet = [x, y, z].map(value => String(value)).join(', ');
+  const base = { x, y, z, triplet, sourceEvent: context.provenance.sourceEvent, observedAt: context.provenance.observedAt };
+  if (context.provenance.conflictDetected) return { status: 'conflicting', ...base };
+  return { status: 'recorded', ...base, solLy: distanceLy(context.position, SOL_POSITION),
+    sagittariusLy: distanceLy(context.position, SAGITTARIUS_A_STAR_POSITION) };
+}

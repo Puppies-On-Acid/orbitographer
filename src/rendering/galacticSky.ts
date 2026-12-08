@@ -24,7 +24,18 @@ import { prepareSceneAsync } from './scenePreparation.ts';
  * Nothing is regenerated per frame; per-frame cost is one cube lookup per
  * background pixel plus a few thousand points.
  */
-export const GALACTIC_SKY_RENDER_VERSION = `galactic-sky-${GALACTIC_SKY_MODEL_VERSION}`;
+export const GALACTIC_SKY_RENDER_VERSION = `galactic-sky-${GALACTIC_SKY_MODEL_VERSION}-precision1`;
+
+/** Issue #106: preserve display RGB and transmittance through diffuse/composite bakes.
+ * WebGL2 half-float color attachments require a supported color-buffer extension.
+ * Keep the existing byte target on unsupported devices and for a blank sky. */
+export function galacticSkyCubeType(needsPrecision: boolean, halfFloatRenderable: boolean) {
+  return needsPrecision && halfFloatRenderable ? THREE.HalfFloatType : THREE.UnsignedByteType;
+}
+
+export function galacticSkyCubeBytes(size: number, type: ReturnType<typeof galacticSkyCubeType>) {
+  return size * size * 6 * (type === THREE.HalfFloatType ? 8 : 4);
+}
 
 const f = (value: number) => {
   const text = Number(value).toPrecision(9);
@@ -265,8 +276,15 @@ const skyVertexShader = `varying vec3 vDir;
     gl_Position = vec4(p.xy, 0.5 * p.w, p.w);
   }`;
 const skyFragmentShader = `layout(location = 0) out highp vec4 outColor;
-  uniform samplerCube skyCube; varying vec3 vDir;
-  void main() { outColor = vec4(texture(skyCube, normalize(vDir)).rgb, 1.0); }`;
+  uniform samplerCube skyCube; uniform float outputDither; varying vec3 vDir;
+  void main() {
+    vec3 rgb = texture(skyCube, normalize(vDir)).rgb;
+    // Stable, sub-code-value display-space dither: no time or camera seed.
+    // Apply only to the displayed background, not the lens cube or dust alpha.
+    float n = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))));
+    rgb = clamp(rgb + vec3((n - 0.5) * outputDither / 255.0), 0.0, 1.0);
+    outColor = vec4(rgb, 1.0);
+  }`;
 const starVertexShader = `uniform samplerCube skyCube; uniform float sizeScale, starGain; uniform vec2 viewportSize;
   attribute vec3 starColor; attribute float starSize, starDepth;
   varying vec3 vColor;
@@ -295,9 +313,9 @@ const starFragmentShader = `layout(location = 0) out highp vec4 outColor;
     outColor = vec4(pow(vColor * exp(-2.6 * r2), vec3(1.0 / 2.2)), 1.0);
   }`;
 
-function skyMaterial(cube: THREE.CubeTexture | null): THREE.ShaderMaterial {
+function skyMaterial(cube: THREE.CubeTexture | null, outputDither = 1): THREE.ShaderMaterial {
   const material = new THREE.ShaderMaterial({
-    glslVersion: THREE.GLSL3, uniforms: { skyCube: { value: cube } },
+    glslVersion: THREE.GLSL3, uniforms: { skyCube: { value: cube }, outputDither: { value: outputDither } },
     vertexShader: skyVertexShader, fragmentShader: skyFragmentShader,
     side: THREE.BackSide, depthTest: false, depthWrite: false, toneMapped: false
   });
@@ -407,7 +425,7 @@ function copyMaterialFor(kit: SkyBakeKit): THREE.ShaderMaterial {
 }
 function lensMaterials(kit: SkyBakeKit): { sky: THREE.ShaderMaterial; star: THREE.ShaderMaterial } {
   // Placeholder cube until a bake binds its own; the uniform value never affects the program.
-  kit.lensSky ??= skyMaterial(null);
+  kit.lensSky ??= skyMaterial(null, 0); // no screen-space dither baked into a direction-space cube
   kit.lensStar ??= starMaterial(null, 0.75);
   return { sky: kit.lensSky, star: kit.lensStar };
 }
@@ -512,8 +530,13 @@ function bakeCube(renderer: THREE.WebGLRenderer, request: GalacticSkyRequest, la
   const kit = kitFor(renderer);
   const needs: GalacticSkyProgramNeeds = { quality: request.positional && request.observer ? request.quality : null, layers: layers.length > 0, lens: false };
   if (!galacticSkyProgramsReady(renderer, needs)) skyProgramStats.unpreparedBakes++;
+  // RGB remains display-encoded; this is a storage-precision change, not a
+  // color-space, exposure or physical sky-model change. Use one format for
+  // every composite pass so an intermediate byte cube cannot reintroduce bands.
+  const type = galacticSkyCubeType(request.positional || layers.length > 0,
+    renderer.extensions.has('EXT_color_buffer_float') || renderer.extensions.has('EXT_color_buffer_half_float'));
   const target = new THREE.WebGLCubeRenderTarget(size, {
-    type: THREE.UnsignedByteType, generateMipmaps: false, depthBuffer: false,
+    type, generateMipmaps: false, depthBuffer: false,
     minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter
   });
   target.texture.colorSpace = THREE.NoColorSpace;
@@ -544,7 +567,7 @@ function bakeCube(renderer: THREE.WebGLRenderer, request: GalacticSkyRequest, la
     // the final cube. Extra cubes exist only during the bake (transient memory).
     const transientCube = () => {
       const rt = new THREE.WebGLCubeRenderTarget(size, {
-        type: THREE.UnsignedByteType, generateMipmaps: false, depthBuffer: false,
+        type, generateMipmaps: false, depthBuffer: false,
         minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter
       });
       rt.texture.colorSpace = THREE.NoColorSpace;
@@ -603,7 +626,7 @@ export function createGalacticSky(
   const group = new THREE.Group();
   group.name = 'galactic-sky';
   const sphere = new THREE.SphereGeometry(1, 48, 24);
-  const sky = new THREE.Mesh(sphere, skyMaterial(target.texture));
+  const sky = new THREE.Mesh(sphere, skyMaterial(target.texture, request.positional || layers.length > 0 ? 1 : 0));
   sky.frustumCulled = false;
   sky.renderOrder = -20;
   const starGeometry = new THREE.BufferGeometry();
@@ -619,7 +642,7 @@ export function createGalacticSky(
   const stats: GalacticSkyStats = {
     key: skyEnvironmentKey(request, layers.map(layer => layer.descriptor)), positional: request.positional,
     quality: request.quality, reason: request.reason, bakeMs, layerMs, starGenerationMs, stars: stars.count,
-    cubeSize: size, cubeBytes: size * size * 6 * 4, starBytes,
+    cubeSize: size, cubeBytes: galacticSkyCubeBytes(size, target.texture.type === THREE.HalfFloatType ? THREE.HalfFloatType : THREE.UnsignedByteType), starBytes,
     convention: GALACTIC_DISPLAY_CONVENTION, layers: layers.map(layer => layer.descriptor.id)
   };
   return {

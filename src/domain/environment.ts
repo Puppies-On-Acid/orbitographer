@@ -32,6 +32,13 @@ const classNames: Record<string, PlanetClassKey> = {
   sudarskyclassiiigasgiant: 'gas3', sudarskyclassivgasgiant: 'gas4',
   sudarskyclassvgasgiant: 'gas5'
 };
+/**
+ * Class keys recognised ONLY defensively: "Water giant with life" is not an
+ * observed Elite Dangerous class (no journal, EDGGG or EDAstro record found).
+ * A stray record keeps its recorded class and is never misclassified, but the
+ * class is not offered as a filter, demo or reference population.
+ */
+export const DEFENSIVE_ONLY_PLANET_CLASSES: readonly PlanetClassKey[] = ['waterGiantLife'];
 /** Every compact journal `PlanetClass` spelling recognised for each class key
  * (inverse of the classification table above; used by catalog discovery). */
 export const PLANET_CLASS_JOURNAL_NAMES: Readonly<Record<PlanetClassKey, readonly string[]>> =

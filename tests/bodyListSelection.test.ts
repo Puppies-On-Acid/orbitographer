@@ -5,7 +5,7 @@ import { buildHierarchy } from '../src/domain/hierarchy.ts';
 import { BODY_LIST_FILTERS, bodyCategory, listedBodies, systemBodyCounts } from '../src/domain/bodyList.ts';
 import {
   INITIAL_CAMERA_REQUEST, followAfterInspect, inspectCancelsFlight, isFocusShortcut,
-  isPreviewFocusClick, nextCameraRequest
+  isPreviewFocusClick, nextCameraRequest, sceneSelectionIntent, SceneCommandQueue
 } from '../src/domain/bodySelection.ts';
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
@@ -74,10 +74,17 @@ test('preview click focuses; a drag over the preview does not; keyboard activati
 
 test('sidebar single click inspects; double-click, F and Focus fly to and follow', () => {
   const app = read('../src/ui/App.tsx');
-  assert.match(app, /onClick=\{\(\) => inspectBody\(node\.id\)\}/);
-  assert.match(app, /onDoubleClick=\{\(\) => selectBody\(node\.id\)\}/);
-  assert.match(app, /isFocusShortcut\(event\)\) \{ event\.preventDefault\(\); selectBody\(node\.id\)/);
-  assert.match(app, /className="body-focus-button"[\s\S]{0,200}onClick=\{\(\) => selectBody\(node\.id\)\}/);
+  // Issue #162: rows live in the collapsible hierarchy; App wires inspect/focus.
+  const tree = read('../src/ui/BodyHierarchy.tsx');
+  assert.match(app, /onInspect=\{inspectBody\} onFocus=\{selectBody\}/);
+  assert.match(tree, /onClick=\{\(\) => inspectBody\(onInspect, node\.id\)\}/);
+  assert.match(tree, /onDoubleClick=\{\(\) => onFocus\(node\.id\)\}/);
+  assert.match(tree, /isFocusShortcut\(event\)\) \{ event\.preventDefault\(\); onFocus\(node\.id\)/);
+  assert.match(tree, /className="body-focus-button"[\s\S]{0,260}onClick=\{event => \{ event\.stopPropagation\(\); onFocus\(node\.id\); \}\}/);
+  // Branch toggles never select a body or move the camera.
+  const toggle = tree.slice(tree.indexOf('className="tree-toggle"'), tree.indexOf('tree-toggle-spacer'));
+  assert.match(toggle, /event\.stopPropagation\(\); onToggle\(row\)/);
+  assert.doesNotMatch(toggle, /onInspect|onFocus/);
   // The inspector preview, scene picks and encounter jumps keep the focus path.
   assert.match(app, /onFocusBody=\{\(\) => selectBody\(selected\.id\)\}/);
   assert.match(app, /onSelect=\{selectBody\}/);
@@ -87,6 +94,147 @@ test('sidebar single click inspects; double-click, F and Focus fly to and follow
   const body = inspect.slice(0, inspect.indexOf('    };'));
   assert.match(body, /select\(id, false\)/);
   assert.doesNotMatch(body, /camera\.position|controls\.target|cameraFlight = \{/, 'inspect never moves the camera');
-  assert.match(scene, /if \(cameraIntent === 'inspect'\) sceneActions\.current\?\.inspect\(selectedId\);/);
+  assert.match(scene, /sceneCommands\.current\.observe\(/);
   assert.match(read('../src/rendering/BodyPreview3D.tsx'), /isPreviewFocusClick\(press, /);
+});
+
+test('explicit focus reaches the destination scene once; ordinary system changes retain overview', () => {
+  const old = { address: '18446744073709551610', id: 1, revision: 4 };
+  const destination = { address: '18446744073709551611', id: 1, revision: 5 };
+  assert.equal(sceneSelectionIntent(old, destination, 'focus'), 'focus', 'equal BodyIDs in different systems');
+  assert.equal(sceneSelectionIntent(destination, destination, 'focus'), null, 'rebuild does not replay flight');
+  assert.equal(sceneSelectionIntent(destination, { ...destination, revision: 6 }, 'focus'), 'focus', 'repeat explicit focus');
+  assert.equal(sceneSelectionIntent(destination, { ...destination, revision: 6 }, 'inspect'), 'inspect', 'explicit inspect');
+  assert.equal(sceneSelectionIntent(old, { ...destination, revision: 4 }, 'focus'), null, 'ordinary cross-system overview');
+  assert.equal(sceneSelectionIntent(old, { ...old, id: 2 }, 'focus'), 'inspect', 'implicit same-system selection');
+  const scene = read('../src/rendering/OrreryScene.tsx');
+  const build = scene.indexOf('buildSceneInSlices(function*');
+  const delivery = scene.indexOf(
+    'sceneCommands.current.deliver(tree.address, sceneActions.current);'
+  );
+  const finalSize = scene.indexOf('setSizeMode(requestedSizeMode.current);');
+  assert.ok(build >= 0 && finalSize > build && delivery > finalSize);
+  assert.ok(scene.indexOf('rafId = requestAnimationFrame(frame);', delivery) > delivery);
+
+});
+
+
+test('deferred commands reach only the destination and are delivered once', () => {
+  const initial = {
+    address: '18446744073709551610',
+    id: 1,
+    revision: 0,
+    intent: 'focus' as const,
+    fitRevision: 0,
+    resetRevision: 0,
+    seek: null
+  };
+
+  const queue = new SceneCommandQueue(initial);
+  const calls: unknown[] = [];
+
+  const actions = {
+    select: (id: number | null) => calls.push(['focus', id]),
+    inspect: (id: number | null) => calls.push(['inspect', id]),
+    observe: (id: number | null) => calls.push(['observe', id]),
+    fitSystem: () => calls.push(['fit']),
+    resetNow: () => calls.push(['reset']),
+    seekTime: (utcMs: number) => calls.push(['seek', utcMs])
+  };
+
+  const destination = {
+    ...initial,
+    address: '18446744073709551611',
+    revision: 1,
+    resetRevision: 1,
+    seek: { utcMs: 1796349600123, revision: 1 }
+  };
+
+  queue.observe(destination);
+  queue.deliver(destination.address, null);
+  queue.deliver(initial.address, actions);
+  assert.deepEqual(calls, []);
+
+  queue.deliver(destination.address, actions);
+  assert.deepEqual(calls, [
+    ['seek', 1796349600123],
+    ['focus', 1]
+  ]);
+
+  queue.observe(destination);
+  queue.deliver(destination.address, actions);
+  assert.equal(calls.length, 2);
+
+  queue.observe({ ...destination, revision: 2, intent: 'inspect' });
+  queue.deliver(destination.address, actions);
+  assert.deepEqual(calls.at(-1), ['inspect', 1]);
+});
+
+test('superseded scene commands never leak into another system', () => {
+  const initial = {
+    address: 'A',
+    id: 1,
+    revision: 0,
+    intent: 'focus' as const,
+    fitRevision: 0,
+    resetRevision: 0,
+    seek: null
+  };
+
+  const queue = new SceneCommandQueue(initial);
+  const calls: unknown[] = [];
+
+  const actions = {
+    select: (id: number | null) => calls.push(['focus', id]),
+    inspect: (id: number | null) => calls.push(['inspect', id]),
+    observe: (id: number | null) => calls.push(['observe', id]),
+    fitSystem: () => calls.push(['fit']),
+    resetNow: () => calls.push(['reset']),
+    seekTime: (utcMs: number) => calls.push(['seek', utcMs])
+  };
+
+  const pending = {
+    ...initial,
+    address: 'B',
+    revision: 1,
+    fitRevision: 1,
+    seek: { utcMs: 1234, revision: 1 }
+  };
+
+  queue.observe(pending);
+
+  const current = {
+    ...pending,
+    address: 'C',
+    resetRevision: 1
+  };
+
+  queue.observe(current);
+  queue.deliver('B', actions);
+  queue.deliver('C', actions);
+
+  assert.deepEqual(calls, [['reset']]);
+
+  queue.observe({ ...current, fitRevision: 2 });
+  queue.deliver('C', null);
+  queue.deliver('C', actions);
+  assert.deepEqual(calls.at(-1), ['fit']);
+});
+
+test('#178: an automatic scan selection is delivered as observe (camera, follow and flight untouched)', () => {
+  const initial = { address: '9007199254740993', id: 3, revision: 0, intent: 'focus' as const,
+    fitRevision: 0, resetRevision: 0, seek: null };
+  const queue = new SceneCommandQueue(initial);
+  const calls: [string, number | null][] = [];
+  const actions = {
+    select: (id: number | null) => calls.push(['focus', id]),
+    inspect: (id: number | null) => calls.push(['inspect', id]),
+    observe: (id: number | null) => calls.push(['observe', id]),
+    fitSystem: () => calls.push(['fit', null]), resetNow: () => calls.push(['reset', null]),
+    seekTime: () => calls.push(['seek', null])
+  };
+  queue.observe({ ...initial, id: 7, revision: 1, intent: 'scan' });
+  queue.deliver(initial.address, actions);
+  assert.deepEqual(calls, [['observe', 7]]);
+  assert.equal(nextCameraRequest({ intent: 'focus', revision: 4 }, 'scan').intent, 'scan');
 });

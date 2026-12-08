@@ -2,13 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DEMO_SYSTEMS, demoByAddress } from '../src/domain/demoGallery.ts';
 import { STELLAR_RENDERED_FAMILIES } from '../src/domain/materialCatalog.ts';
-import { normalizeEnvironment, type PlanetClassKey } from '../src/domain/environment.ts';
+import { DEFENSIVE_ONLY_PLANET_CLASSES, normalizeEnvironment, type PlanetClassKey } from '../src/domain/environment.ts';
 import { buildHierarchy } from '../src/domain/hierarchy.ts';
 
 const PLANET_CLASSES: readonly PlanetClassKey[] = [
   'ammonia', 'earth', 'hmc', 'icy', 'metalRich', 'rocky', 'rockyIce',
   'water', 'gas1', 'gas2', 'gas3', 'gas4', 'gas5', 'ammoniaLife',
-  'waterLife', 'waterGiantLife', 'waterGiant', 'helium', 'heliumRich'
+  'waterLife', 'waterGiant', 'helium', 'heliumRich'
 ];
 
 test('sixteen discoverable synthetic systems cover all 49 rendered stellar literals', () => {
@@ -25,10 +25,11 @@ test('sixteen discoverable synthetic systems cover all 49 rendered stellar liter
   for (const supergiant of ['A_BlueWhiteSuperGiant', 'B_BlueWhiteSuperGiant', 'F_WhiteSuperGiant']) assert.ok(stellarTypes.has(supergiant));
 });
 
-test('synthetic gallery covers all nineteen normalized planetary classes', () => {
+test('synthetic gallery covers all eighteen observed planetary classes and no defensive-only class', () => {
   const samples = DEMO_SYSTEMS.flatMap(s => s.bodies.filter(b => b.kind === 'Planet'));
   const classes = new Set(samples.map(b => normalizeEnvironment(b.scan).planetClass));
   for (const kind of PLANET_CLASSES) assert.ok(classes.has(kind), 'missing demo planet class ' + kind);
+  for (const kind of DEFENSIVE_ONLY_PLANET_CLASSES) assert.ok(!classes.has(kind), 'defensive-only class in a demo: ' + kind);
   assert.ok(samples.some(b => b.scan.Landable === true));
   assert.ok(samples.some(b => b.scan.Landable === false));
   assert.ok(samples.some(b => b.scan.TidalLock === true));

@@ -194,8 +194,14 @@ test('physical lighting depends only on system + UTC, never on LOG/REAL, EXAG/RE
   assert.match(block, /ultracoolLighting\(tree, clock, id, dwarf\.family, dwarf\.temperatureK, lightingExposure, geometry\)/);
   assert.doesNotMatch(block, /modeRef|sizeRef|camera|scaleContext|linearMetresPerUnit/);
   const preview = readFileSync(new URL('../src/rendering/BodyPreview3D.tsx', import.meta.url), 'utf8');
-  assert.match(preview, /lightingGeometryAt\(lightingTree, time\.utcMs \+ elapsed \* time\.warp, \{ estimates \}\)/);
-  assert.match(preview, /computeSystemIllumination\(lightingTree, time\.utcMs \+ elapsed \* time\.warp, body\.id, geometry\)/);
+  // Issue #170: every preview consumer uses the same bounded interpolated UTC.
+  assert.match(preview, /const previewUtcMs = advanceSimulationClock\(time\.utcMs, elapsed, time\.warp\)\.utcMs/);
+  assert.match(preview, /spinAt\(body\.scan, previewUtcMs\)/);
+  assert.match(preview, /lightingGeometryAt\(lightingTree, previewUtcMs, \{ estimates \}\)/);
+  assert.match(preview, /computeSystemIllumination\(lightingTree, previewUtcMs, body\.id, geometry\)/);
+  assert.match(preview, /const utc = previewUtcMs;[\s\S]*?computeSystemIllumination\(lightingTree, utc, body\.id, geometry\)/);
+  assert.match(preview, /ultracoolLighting\(lightingTree, previewUtcMs, body\.id,/);
+  assert.doesNotMatch(preview, /time\.utcMs \+ elapsed \* time\.warp/);
   // The geometry module itself solves absolute positions in physical metres (never display units).
   const geometrySource = readFileSync(new URL('../src/domain/illuminationGeometry.ts', import.meta.url), 'utf8');
   assert.match(geometrySource, /positionsAt\(tree, utcMs, 'linear', 1\)/);
@@ -417,7 +423,8 @@ test('shader bridge loops over every physical source via RE_Direct (solid) or La
   // Solid planets use the same bridge, wrapped by the Priority 5 atmosphere only when recorded optics exist.
   // M3 P6: a ringed host also receives its own ring shadow (null for ringless bodies).
   // v0.5.6: the Atmospheres & clouds switch joins the DEV review A/B (atmosphereOn).
-  assert.match(scene, /surface\.gas \? configureGasMaterial\(material, ringShadow, atmosphereOn \? surface\.gas\.optics : null\)\s*: optics \? configureAtmosphericLighting\(material, optics, 'surface', 1, ringShadow, surface\.aerosol\) : configurePhysicalLighting\(material, ringShadow\)/);
+  // Issue #102: the gas program also receives its (illustrative) emission colour.
+  assert.match(scene, /surface\.gas \? configureGasMaterial\(material, ringShadow, atmosphereOn \? surface\.gas\.optics : null, gasEmissionColor\(surface\.gas\), gasReliefOf\(surface\.gas\)\)\s*: optics \? configureAtmosphericLighting\(material, optics, 'surface', 1, ringShadow, surface\.aerosol\) : configurePhysicalLighting\(material, ringShadow\)/);
   assert.match(scene, /const atmosphereOn = reviewAtmosphere && plan\.atmospheres;/);
   assert.match(scene, /renderer\.toneMappingExposure = LIGHTING_DISPLAY\.toneMappingExposure;/);
   const preview = readFileSync(new URL('../src/rendering/BodyPreview3D.tsx', import.meta.url), 'utf8');

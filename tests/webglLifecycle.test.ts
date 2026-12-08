@@ -6,6 +6,7 @@ import { releaseWebGLRenderer } from '../src/rendering/webglLifecycle.ts';
 test('WebGL teardown disposes Three-managed resources before releasing the context', () => {
   const order: string[] = [];
   releaseWebGLRenderer({
+    getContext: () => ({ isContextLost: () => false }),
     dispose: () => { order.push('dispose'); },
     forceContextLoss: () => { order.push('lose-context'); }
   });
@@ -15,6 +16,7 @@ test('WebGL teardown disposes Three-managed resources before releasing the conte
 test('browser context is explicitly released even if renderer disposal fails', () => {
   const order: string[] = [];
   assert.throws(() => releaseWebGLRenderer({
+    getContext: () => ({ isContextLost: () => false }),
     dispose: () => {
       order.push('dispose');
       throw new Error('simulated dispose failure');
@@ -22,6 +24,31 @@ test('browser context is explicitly released even if renderer disposal fails', (
     forceContextLoss: () => { order.push('lose-context'); }
   }), /simulated dispose failure/);
   assert.deepEqual(order, ['dispose', 'lose-context']);
+});
+
+test('already-lost context still disposes Three resources without a second loss, even on dispose failure', () => {
+  for (const fails of [false, true]) {
+    const order: string[] = [];
+    const renderer = {
+      getContext: () => ({ isContextLost: () => true }),
+      dispose() { order.push('dispose'); if (fails) throw new Error('dispose failed'); },
+      forceContextLoss() { order.push('duplicate loss'); }
+    };
+    if (fails) assert.throws(() => releaseWebGLRenderer(renderer), /dispose failed/);
+    else releaseWebGLRenderer(renderer);
+    assert.deepEqual(order, ['dispose']);
+  }
+});
+
+test('context lost during disposal is not lost again', () => {
+  let lost = false;
+  const order: string[] = [];
+  releaseWebGLRenderer({
+    getContext: () => ({ isContextLost: () => lost }),
+    dispose() { order.push('dispose'); lost = true; },
+    forceContextLoss() { order.push('duplicate loss'); }
+  });
+  assert.deepEqual(order, ['dispose']);
 });
 
 test('many consecutive inspector replacements do not accumulate mock WebGL contexts', () => {
@@ -32,6 +59,7 @@ test('many consecutive inspector replacements do not accumulate mock WebGL conte
     active++;
     peak = Math.max(peak, active);
     releaseWebGLRenderer({
+      getContext: () => ({ isContextLost: () => false }),
       dispose() { /* Three resources disposed; context is still allocated. */ },
       forceContextLoss() { active--; }
     });
@@ -49,7 +77,7 @@ test('both Three.js viewers keep ONE persistent context and release it explicitl
   // renderer (programs survive) and compile asynchronously before drawing;
   // the context is still released explicitly on unmount or context loss.
   for (const source of [preview, orrery]) {
-    assert.match(source, /surface\.retirement\.teardown\(\(\) => \{[^}]*releaseWebGLRenderer\(renderer\);/);
+    assert.match(source, /surface\.retirement\.teardown\(\(\) => \{[^}]*releaseLiveGasRenderer\(renderer\)\.finally\(\(\) => releaseWebGLRenderer\(renderer\)\);/);
     assert.match(source, /held\.generation === webglGeneration && !held\.renderer\.getContext\(\)\.isContextLost\(\)/);
     assert.match(source, /surface\.retirement\.retire\(retire\)/);
     assert.doesNotMatch(source, /\brenderer\.dispose\(\)/);
@@ -68,7 +96,8 @@ test('orrery can rebuild the same system automatically after context loss', () =
   // Texture-view changes rebuild the scene too, without breaking context recovery.
   // (reviewAtmosphere: DEV-only Priority 5 A/B switch; production always passes the default.)
   // v0.5.6: render features that change what the scene creates also rebuild it (never per frame).
-  assert.match(orrery, /\}, \[tree, schematicLayout, webglGeneration, surfaceMode, brownEnhanced, youngEnvironment, evolvedEnvironment, compactEffects, terrestrialLibrary, reviewAtmosphere, reviewRings, reviewBelts,\s*featureCraters, featureAtmospheres, featurePlasma, featureLensing, featureBelts\]\)/);
+  assert.match(orrery, /\}\), \[tree, schematicLayout, webglGeneration, surfaceMode, brownEnhanced, youngEnvironment, evolvedEnvironment, compactEffects, terrestrialLibrary, reviewAtmosphere, reviewRings, reviewBelts,\s*featureCraters, featureAtmospheres, featurePlasma, featureLensing, featureBelts\]\)/);
+  assert.match(orrery, /onAbandon\(\(\) => \{\s*stopModelWork\(\);\s*disposeModels\(\);/);
   assert.match(orrery, /continuityRef\.current = \{/);
 });
 

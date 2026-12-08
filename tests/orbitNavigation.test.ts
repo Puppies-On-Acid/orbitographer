@@ -161,7 +161,8 @@ test('orientation reset cancels only spatial flight and leaves the follow and ta
   assert.match(scene, /cameraQuaternion: camera\.quaternion\.clone\(\)/);
   assert.match(scene, /orientationMotion = null;\s*resumeCameraFlight\(\)/);
   assert.match(scene, /cameraFlight\.elapsedMs = 0;\s*cameraFlight\.fromPosition\.copy\(camera\.position\);\s*cameraFlight\.fromTarget\.copy\(navigation\.target\);/);
-  assert.match(scene, /removeOrbitGestures\(\);\s*gizmo\.dispose\(\);/);
+  assert.match(scene, /const stopModelWork = \(\) => \{[^}]*gizmo\.dispose\(\);/);
+  assert.match(scene, /return \(\) => \{\s*stopModelWork\(\);[\s\S]*?removeOrbitGestures\(\);/);
   const gizmo = readFileSync(new URL('../src/rendering/orientationGizmo.ts', import.meta.url), 'utf8');
   assert.match(gizmo, /window\.clearTimeout\(timeout\);\s*element\.remove\(\)/);
 });

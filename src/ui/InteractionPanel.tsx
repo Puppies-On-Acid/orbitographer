@@ -5,6 +5,7 @@ import {
 } from '../domain/binaryInteraction.ts';
 import type { BinaryInteractionAssessment, DonorAssessment, StellarSourceFacts } from '../domain/binaryInteraction.ts';
 import type { BodyTree } from '../domain/types.ts';
+import type { InspectorDisclosure } from './inspectorSectionStorage.ts';
 
 /**
  * Inspector diagnostics for M3 Priority 5 Stage B. Four provenance groups:
@@ -49,15 +50,17 @@ function Orientation({ o, names }: { o: DonorAssessment; names: Map<number, stri
   </>;
 }
 
-export function InteractionPanel({ tree, assessment, utcMs, physicalScale, enabled }: {
+export function InteractionPanel({ tree, assessment, utcMs, physicalScale, enabled, disclosure }: {
   tree: BodyTree; assessment: BinaryInteractionAssessment; utcMs: number; physicalScale: boolean; enabled: boolean;
+  /** Issue #178 B: remembered disclosure state (default: closed, uncontrolled). */
+  disclosure?: InspectorDisclosure;
 }) {
   const now = useMemo(() => instantaneousInteraction(tree, assessment, utcMs), [tree, assessment, utcMs]);
   const names = new Map(assessment.sources.map(s => [s.bodyId, s.starType ?? 'Body ' + s.bodyId] as const));
   const { orbit, primary, visual } = assessment;
   const reasons = [...new Set(assessment.reasons.concat(primary?.reasons ?? []).map(r => REASON_TEXT[r.code] + (r.bodyId !== undefined ? ' (body ' + r.bodyId + ')' : '')))];
-  return <details className="inspector-group interaction-panel">
-    <summary>STELLAR INTERACTION<span className="inspector-count">{assessment.confidence === 'none' ? 'SCREEN' : assessment.confidence.toUpperCase()}</span></summary>
+  return <details className="inspector-group interaction-panel" {...disclosure}>
+    <summary>Stellar interaction<span className="inspector-count">{assessment.confidence === 'none' ? 'Screen' : assessment.confidence.charAt(0).toUpperCase() + assessment.confidence.slice(1)}</span></summary>
     <div className="inspector-group-content">
       <p className="interaction-regime" data-regime={assessment.regime}><strong>{REGIME_LABEL[assessment.regime]}</strong>
         {' '}— inferred from recorded fields; not an observed transfer.</p>

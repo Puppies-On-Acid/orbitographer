@@ -216,7 +216,8 @@ export function verifyNsis(file, expectedVersion = null) {
   if (lines.some(x=>/^\s*(WriteReg\w+|DeleteReg\w+)\s+(\/ifempty\s+)?(HKLM|HKCR|HKU|HKCC)\b/i.test(x)))
     fail('NSIS writes machine-wide registry entries');
   const commands=lines.map(x=>x.trim()).filter(x=>/^(ExecWait|Exec|ExecShell|ExecShellWait|nsExec::\w+|nsis_tauri_utils::RunAsUser)\b/i.test(x));
-  const expected=[/^ExecWait\s+'\$R1'/i,/WebView2|EdgeUpdate|\$6 /i,/RunAsUser\s+"\$INSTDIR\\\$\{MAINBINARYNAME\}\.exe"/i];
+  const cleanupCall = /^ExecWait\s+'"\$INSTDIR\\\$\{MAINBINARYNAME\}\.exe" --uninstall-orbitographer-data (settings|cache)' \$0$/;
+  const expected=[/^ExecWait\s+'\$R1'/i,/WebView2|EdgeUpdate|\$6 /i,/RunAsUser\s+"\$INSTDIR\\\$\{MAINBINARYNAME\}\.exe"/i,cleanupCall];
   if (commands.some(x=>!expected.some(re=>re.test(x)))) fail('unexpected NSIS process invocation');
   const files=lines.map(x=>x.trim()).filter(x=>/^File\b/i.test(x));
   if (files.some(x=>!/THIRD-PARTY-NOTICES\.txt|MAINBINARYSRCPATH|WEBVIEW2(?:BOOTSTRAPPER|INSTALLER)PATH/.test(x))) {
@@ -237,6 +238,22 @@ export function verifyNsis(file, expectedVersion = null) {
   const registrations = lines.filter(x => /^\s*WriteRegStr\s+SHCTX\s+"\$\{UNINSTKEY\}"\s+"UninstallString"\s+/i.test(x));
   if (registrations.length !== 1 || !registrations[0].includes('uninstall.exe')) {
     fail('NSIS uninstall registry entry must point to the generated uninstaller');
+  }
+  const [major, minor] = (version ?? '0.0.0').split('.').map(Number);
+  if (major > 0 || minor >= 7) {
+    if (/^\s*(?:RMDir\s+\/r\b|DeleteAppDataCheckbox)/im.test(source) || /\$DeleteAppDataCheckbox/.test(source))
+      fail('Beta uninstall must preserve application-data namespaces');
+    const cleanup = commands.map(command => cleanupCall.exec(command)?.[1]).filter(Boolean).sort();
+    if (cleanup.join(',') !== 'cache,settings' ||
+        !source.includes('${NSD_Uncheck} $CleanupSettings') || !source.includes('${NSD_Uncheck} $CleanupDefaultCache') ||
+        !source.includes('Your exploration catalogues') || !source.includes('Keeps any cache in a custom folder.'))
+      fail('Beta uninstall must offer independent, default-off scoped cleanup');
+    const section = source.split(/^Section Uninstall\s*$/m)[1]?.split(/^SectionEnd\s*$/m)[0] ?? '';
+    if (!/\$\{If\} \$UpdateMode <> 1\s+\$\{AndIf\} \$PassiveMode <> 1[\s\S]*?--uninstall-orbitographer-data settings[\s\S]*?--uninstall-orbitographer-data cache[\s\S]*?Delete "\$INSTDIR\\\$\{MAINBINARYNAME\}\.exe"/.test(section))
+      fail('Beta upgrade and unattended uninstall must skip cleanup');
+    const upgradePage = source.split(/^Function PageReinstall\s*$/m)[1]?.split(/^FunctionEnd\s*$/m)[0] ?? '';
+    if (!/Pop \$R0\s+(?:;[^\n]*\n\s*)*\$\{If\} \$WixMode <> 1\s+\$\{AndIf\} \$R0 = 1\s+Abort\s+\$\{EndIf\}/.test(upgradePage))
+      fail('Beta upgrades must bypass the previous NSIS uninstaller');
   }
   return {mode,version,identity:{product,binary,identifier},fileCommands:files.length,executionLevel:levels[0],
     uninstaller:{generatedOnInstall:true,sectionPresent:true,removesUninstaller:true,registryEntry:true}};

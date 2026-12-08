@@ -54,7 +54,9 @@ export function initialViewPreferences(): ViewPreferences {
 export function useViewPreferencePersistence(app: {
   distanceMode: DistanceMode; bodySizeMode: BodySizeMode; showOrbitLines: boolean; showBodyLabels: boolean; textureQuality: TextureQuality;
   showMapBodyLabels: boolean;
+  recordBadgeMode: ViewPreferences['recordBadgeMode'];
   workspaceView: ViewPreferences['workspaceView']; cameraRotation: ViewPreferences['cameraRotation']; recordedDataOnly: boolean;
+  autoInspectScans: boolean;
 }) {
   const planetDisplayMode = usePlanetDisplayMode();
   const atmosphericDetail = useAtmosphericDetail();
@@ -67,10 +69,11 @@ export function useViewPreferencePersistence(app: {
   const features = useRenderFeatures();
   const text = useMemo(() => encodeViewPreferences({
     workspaceView: app.workspaceView, distanceMode: app.distanceMode, bodySizeMode: app.bodySizeMode, showOrbitLines: app.showOrbitLines, showBodyLabels: app.showBodyLabels, showMapBodyLabels: app.showMapBodyLabels,
-    cameraRotation: app.cameraRotation, recordedDataOnly: app.recordedDataOnly, textureQuality: app.textureQuality, planetDisplayMode, atmosphericDetail, brownDwarfEnhanced, youngStarEnvironment, evolvedStarEnvironment,
+    cameraRotation: app.cameraRotation, recordedDataOnly: app.recordedDataOnly, autoInspectScans: app.autoInspectScans, recordBadgeMode: app.recordBadgeMode,
+    textureQuality: app.textureQuality, planetDisplayMode, atmosphericDetail, brownDwarfEnhanced, youngStarEnvironment, evolvedStarEnvironment,
     compactStarEffects, stellarInteractions, skyMode: sky.mode, skyQuality: sky.quality, nebulaVisibility: sky.nebulaVisibility,
     nebulaPreviews: sky.nebulaPreviews, features
-  }), [app.workspaceView, app.distanceMode, app.bodySizeMode, app.showOrbitLines, app.showBodyLabels, app.showMapBodyLabels, app.cameraRotation, app.recordedDataOnly, app.textureQuality, planetDisplayMode, atmosphericDetail, brownDwarfEnhanced,
+  }), [app.workspaceView, app.distanceMode, app.bodySizeMode, app.showOrbitLines, app.showBodyLabels, app.showMapBodyLabels, app.cameraRotation, app.recordedDataOnly, app.autoInspectScans, app.recordBadgeMode, app.textureQuality, planetDisplayMode, atmosphericDetail, brownDwarfEnhanced,
     youngStarEnvironment, evolvedStarEnvironment, compactStarEffects, stellarInteractions, sky, features]);
   useEffect(() => {
     try { if (readStorage() !== text) globalThis.localStorage?.setItem(VIEW_PREFERENCES_KEY, text); } catch { /* storage unavailable: keep defaults */ }

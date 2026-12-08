@@ -31,9 +31,12 @@ import { environmentFitText, youngStarEnvironment } from '../domain/youngStarEnv
 import type { EnvironmentFit } from '../domain/youngStarEnvironment.ts';
 import { terrestrialRecipe, terrestrialSummary } from '../domain/terrestrialRecipe.ts';
 import { atmosphericAerosol, cloudDeckFor } from '../domain/atmosphericClouds.ts';
-import { GASES, assessAtmosphere } from '../domain/atmosphereOptics.ts';
+import { GASES, assessAtmosphere, usesCompactAtmosphere } from '../domain/atmosphereOptics.ts';
 import { interpretAtmosphere } from '../domain/atmosphericInterpretation.ts';
 import { gasRecipe } from '../domain/gasAppearance.ts';
+import { gasLimbOptics } from '../domain/gasLimbHaze.ts';
+import { F_SED, describeDeck } from '../domain/gasAtmosphereLayers.ts';
+import { GGG_CATALOGUE_STATUS, GGG_VERDICT_LABELS, gggEvidence, isRecordedGiant } from '../domain/gasGiantEvidence.ts';
 import { ringModel } from '../domain/planetaryRings.ts';
 import { lightingGeometryAt } from '../domain/illuminationGeometry.ts';
 import { computeSystemIllumination, systemSources } from '../domain/stellarRadiometry.ts';
@@ -53,7 +56,7 @@ import { DEFAULT_RENDER_FEATURES, renderPlan, type RenderFeatures } from '../dom
 import { lowQualityAppearance } from '../domain/lowQualityAppearance.ts';
 import { usePlanetDisplayMode } from './planetDisplayView.ts';
 
-export type BodyModelNoteId = 'lighting' | 'display' | 'quality' | 'terrain' | 'atmosphere' | 'rings' | 'stellar' | 'brown-dwarf' | 'companion-light' | 'gas-subtype' | 'gas-model';
+export type BodyModelNoteId = 'lighting' | 'display' | 'quality' | 'terrain' | 'atmosphere' | 'rings' | 'stellar' | 'brown-dwarf' | 'companion-light' | 'gas-subtype' | 'gas-model' | 'gas-decks' | 'ggg';
 export interface BodyModelNote {
   readonly id: BodyModelNoteId;
   /** Section label in the inspector details. */
@@ -362,6 +365,7 @@ export function buildBodyModelNotes(input: BodyModelNoteInput): BodyModelNote[] 
       const lines2 = [...atmosphere.notes.recorded.map(n => 'Recorded: ' + n), ...atmosphere.notes.derived.map(n => 'Derived: ' + n),
         ...atmosphere.notes.illustrative.map(n => 'Illustrative: ' + n), ...atmosphere.notes.unknown.map(n => 'Unknown: ' + n)];
       const science = atmosphere.state === 'atmosphere' && terrain.mode === 'overlay' ? interpretAtmosphere(body.scan) : null;
+      const { optics, aerosol } = atmosphericAerosol(atmosphere.optics, science, systemAddress, body.id, body.scan);
       if (science) {
         if (science.recordedComposition) {
           lines2.push('Recorded composition: ' + science.recordedComposition.map(entry => entry.name + ' ' + entry.percent + '%').join(', ') + '.');
@@ -372,7 +376,6 @@ export function buildBodyModelNotes(input: BodyModelNoteInput): BodyModelNote[] 
           science.surfaceInconsistencies.map(gas => GASES[gas].label).join(', ') + '. Recorded values kept.');
         if (science.scaleHeightM) lines2.push('Derived: known-mixture ideal scale height ≈ ' + formatLength(science.scaleHeightM) + '.');
         const layer = science.layer;
-        const { optics, aerosol } = atmosphericAerosol(atmosphere.optics, science, systemAddress, body.id, body.scan);
         const deck = cloudDeckFor(terrain, body, systemAddress, science, optics, lightingTree);
         if (layer) {
           lines2.push('Illustrative: ' + GASES[layer.species].label + ' ' + layer.phase + ' candidate at ≈ ' + formatLength(layer.altitudeM) +
@@ -389,6 +392,9 @@ export function buildBodyModelNotes(input: BodyModelNoteInput): BodyModelNote[] 
         if (optics && atmosphere.optics && optics.displayScaleHeight !== atmosphere.optics.displayScaleHeight) {
           lines2.push('Illustrative: display height compressed to fit an optically thin outer boundary. The molecular column is preserved.');
         }
+      }
+      if (optics && usesCompactAtmosphere(optics)) {
+        lines2.push('Illustrative: the estimated atmosphere exceeds the local constant-gravity model. Eclipse lighting uses a compact optical column; the glow does not measure the physical extent.');
       }
       if (atmosphere.state === 'atmosphere') lines2.push('Unknown: the journal contains no cloud, weather, or aerosol observations.');
       // Missing data only: an airless body or a recorded zero pressure is not a warning.
@@ -457,17 +463,64 @@ export function buildBodyModelNotes(input: BodyModelNoteInput): BodyModelNote[] 
     notes.push({ id: 'gas-subtype', title: 'Gas giant subtype', summary: text, detail: text, warning: true, chip: 'Gas subtype unknown' });
   }
   // Pre-M6: which recorded fields drive this giant's bands, tone and limb layer.
-  const recipe = appearance.family === 'gas' && body.kind === 'Planet' && !plan.minimal ? gasRecipe(body, appearance, systemAddress) : null;
+  const recipe = appearance.family === 'gas' && body.kind === 'Planet' && !plan.minimal
+    ? gasRecipe(body, appearance, systemAddress, lightingTree?.gasObservations ?? null, lightingTree?.gasCatalogue ?? null) : null;
   const gas = recipe?.model ?? null;
+  // Issue #102 limb haze: the shell drawn above a giant with a column (gasLimbHaze.ts).
+  const limb = recipe ? gasLimbOptics(recipe) : null;
   if (recipe && gas) {
     const lines = [...gas.notes.recorded.map(n => 'Recorded: ' + n), ...gas.notes.derived.map(n => 'Derived: ' + n),
       ...gas.notes.illustrative.map(n => 'Illustrative: ' + n), ...gas.notes.unknown.map(n => 'Unknown: ' + n),
-      ...(recipe.layerScale < 1 ? ['Display: layer optical depths ×' + recipe.layerScale.toFixed(2) + ' so the layer supplies at most half of this family’s cloud albedo straight down (the cloud map is the nadir appearance).'] : [])];
+      ...(limb ? ['Display: at High with Atmospheres & clouds, the limb haze above the cloud tops is drawn by the same atmosphere shell as terrestrial worlds, from this giant\u2019s own column; '
+        + 'its thickness is shown at ' + (limb.displayScaleHeight * 100).toFixed(1) + '% of the radius per scale height'
+        + (limb.physicalScaleHeight !== undefined && limb.physicalScaleHeight < limb.displayScaleHeight
+          ? ' (\u00d7' + (limb.displayScaleHeight / limb.physicalScaleHeight).toFixed(0) + ' the hydrostatic scale height) so the limb is resolvable; vertical optical depth unchanged, limb optical depth lower than physical.'
+          : '.')] : []),
+      ...(recipe.layerScale < 1 ? ['Display: layer optical depths ×' + recipe.layerScale.toFixed(2) + ' so the layer supplies at most half of this giant’s mean cloud albedo straight down (the cloud map is the nadir appearance).'] : []),
+      ...(recipe.bake.layers?.style ? ['Illustrative: per-giant colours and cloud patterns are original procedural art within class appearance ranges' +
+        (recipe.bake.layers.style.groupSource === 'ladder' ? '; the number of colour groups follows the cloud-layer temperature bands published by the EDGGG community research (ed-ggg.github.io)' : '') +
+        '. Cloud-top relief and shadows are display-exaggerated and generated from the procedural map\u2019s cloud brightness (bright = higher), not measured heights.'] : [])];
     const summary = 'Journal-driven cloud art: band scale ×' + gas.circulation.jetRatio.toFixed(2) +
-      (recipe.optics ? ', limb layer from gravity ' + gas.facts.gravity!.toPrecision(3) + ' m/s²' : ', no limb layer (gravity unknown)') + '; storms and band layout illustrative.';
+      (recipe.optics ? ', limb layer from gravity ' + gas.facts.gravity!.toPrecision(3) + ' m/s²' : ', no limb layer (gravity unknown)') + '; colours, storms, band layout and relief illustrative.';
     notes.push({ id: 'gas-model', title: 'Gas giant model', summary, detail: lines.join('\n'), warning: !recipe.optics,
       chip: recipe.optics ? null : 'Gas column unknown',
       data: { 'gas-jets': gas.circulation.jetRatio.toFixed(3), 'gas-column': recipe.optics ? 'on' : 'none', 'gas-layer-scale': recipe.layerScale.toFixed(3) } });
+    // Issue #102: candidate condensate decks (assumed profile; not recorded).
+    const decks = recipe.decks;
+    if (decks) {
+      const deckLines = [...decks.notes.map(n => 'Assumption/derived: ' + n),
+        ...decks.decks.map(d => 'Candidate deck: ' + describeDeck(d)),
+        'Illustrative: particle sizes, sedimentation (f_sed ' + F_SED + ') and single-scattering albedos set the optical depths; the game records no clouds.',
+        'Separate from the seven Elite appearance layers, which are a game colour ladder rather than measured cloud levels.'];
+      notes.push({ id: 'gas-decks', title: 'Atmospheric structure (model)',
+        summary: decks.decks.length ? decks.decks.length + ' candidate condensate deck(s); reflecting level ' + decks.reflectingLevelBar.toPrecision(2) + ' bar (' + decks.reflectingSource + ').'
+          : 'No candidate condensate deck in the modelled range.',
+        detail: deckLines.join('\n'), warning: false, chip: null,
+        data: { 'gas-decks': String(decks.decks.length), 'gas-reflecting-bar': decks.reflectingLevelBar.toPrecision(3) } });
+    }
+  }
+  // Issue #102: GGG evidence is cheap arithmetic, shown at every quality level
+  // (Low draws no gas map, so the rendered-green lore line is omitted there).
+  const observed = lightingTree?.gasObservations?.find(item => item.bodyId === body.id) ?? null;
+  const listed = lightingTree?.gasCatalogue?.find(item => item.bodyId === body.id) ?? null;
+  const ggg = isRecordedGiant(body) || observed ? recipe?.ggg ?? gggEvidence(body, observed, listed) : null;
+  if (ggg && (ggg.verdict !== 'not-a-giant' || ggg.observation)) {
+    const p = ggg.prediction;
+    const gggLines = [...ggg.notes,
+      ...(p.ladder ? ['Model (' + p.version + '): float32 surface ' + p.ladder.temperatureK.toFixed(6) + ' K, density ' + p.ladder.densityKgM3.toFixed(1)
+        + ' kg/m³, step ' + p.ladder.stepK.toFixed(4) + ' K; rungs ' + p.ladder.rungs.map(r => r.toFixed(6)).join(', ') + ' K'
+        + (p.hit ? '; rung ' + (p.hit.rung + 1) + ' exactly on the ' + p.hit.crackK + ' K crack' : '') + '.'] : []),
+      ...(p.nudge && p.nudge !== 'none' ? ['A hidden random temperature adjustment ' + (p.nudge === 'always' ? 'always applies' : 'may apply') + ' at this temperature.'] : []),
+      ...(p.gravityResidual !== null ? ['Diagnostic: recorded gravity differs from MassEM/Radius by ' + (100 * p.gravityResidual).toPrecision(2) + '% (not used for classification).'] : []),
+      ...(ggg.observation ? ['Your observation: ' + (ggg.observation.observation === 'green' ? 'green' : 'not green') + ', updated ' + ggg.observation.updatedAt.slice(0, 10)
+        + (ggg.observation.note ? ' — ' + ggg.observation.note : '') + '. Local data, not a journal fact.'] : []),
+      ...(ggg.renderGreen && !plan.minimal ? ['Illustrative: green placement, coverage and localized bioluminescence follow fictional game lore (rare upper-cloud radioplankton); radiance and spectrum are unmeasured and uncalibrated.'] : []),
+      'Appearance rule researched and published by EDGGG (https://ed-ggg.github.io/edggg/); independent implementation. ' + GGG_CATALOGUE_STATUS];
+    notes.push({ id: 'ggg', title: 'Green Gas Giant evidence', summary: GGG_VERDICT_LABELS[ggg.verdict] + '.', detail: gggLines.join('\n'),
+      warning: ggg.verdict === 'conflict', chip: ggg.verdict === 'confirmed' ? 'Green (your observation)'
+      : ggg.verdict === 'catalogued' ? 'Green (EDGGG catalogue)' : ggg.verdict === 'predicted' ? 'Green (predicted)'
+        : ggg.verdict === 'candidate' ? 'Possible green' : ggg.verdict === 'conflict' ? 'Green evidence conflict' : null,
+      data: { 'ggg-verdict': ggg.verdict, 'ggg-status': p.status } });
   }
   return notes;
 }

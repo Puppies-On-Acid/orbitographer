@@ -342,12 +342,12 @@ function shaderFrom(kind: 'physical' | 'basic') {
 }
 
 test('GLSL mirrors the CPU reference constants', () => {
-  assert.match(ATMOSPHERE_FRAGMENT_LIBRARY, new RegExp(`#define ATMO_SAMPLES ${ATMOSPHERE_SAMPLES}\\b`));
+  assert.match(ATMOSPHERE_FRAGMENT_LIBRARY, /k < atmoSampleCount/);
   assert.match(ATMOSPHERE_FRAGMENT_LIBRARY, new RegExp(`#define ATMO_TAU_CAP ${TAU_CAP}\\.0\\b`));
   assert.match(ATMOSPHERE_FRAGMENT_LIBRARY, new RegExp(`#define ATMO_EXP_CAP ${EXP_CAP}\\.0\\b`));
   assert.match(ATMOSPHERE_FRAGMENT_LIBRARY, new RegExp(`#define ATMO_SHADOW_SOFTNESS ${SHADOW_SOFTNESS}\\b`));
   // Same structure: quadratic bunching, Chapman, shadow, phase constants 3/(16pi), 1/(4pi), 3/(8pi).
-  for (const fragment of ['float s = len * u * u, ds = len * 2.0 * u', 'atmoChapman', 'atmoLit', '0.0596831', '0.0795775', '0.1193662']) {
+  for (const fragment of ['u * u', 'ds = len * 2.0 * u / samples', 'atmoChapman', 'atmoLit', '0.0596831', '0.0795775', '0.1193662']) {
     assert.ok(ATMOSPHERE_FRAGMENT_LIBRARY.includes(fragment), fragment);
   }
   assert.doesNotMatch(ATMOSPHERE_FRAGMENT_LIBRARY, /\bhalf\b/, 'reserved GLSL word');
@@ -370,6 +370,7 @@ test('surface, cloud and shell patches hook Three.js shaders; airless materials 
     // Library is declared after the physical-light uniforms it reads.
     assert.ok(shader.fragmentShader.indexOf('uniform vec3 physicalLightFloor;') < shader.fragmentShader.indexOf('float atmoChapman'));
     assert.ok('atmoRayleigh' in shader.uniforms && 'physicalLightColor' in shader.uniforms);
+    assert.equal(shader.uniforms.atmoSampleCount.value, ATMOSPHERE_SAMPLES);
     assert.notEqual(material.customProgramCacheKey(), new THREE.MeshStandardMaterial().customProgramCacheKey());
   }
   // A planet without recorded atmosphere keeps the exact Priority 3.5 program.
@@ -420,10 +421,13 @@ test('orrery and inspector create, light and dispose the same atmosphere; BASE m
   assert.equal(surfaceRecipe(gas, classifyAppearance(gas), ADDRESS, 'm3-preview').atmosphere, null);
   const orrery = readFileSync(new URL('../src/rendering/OrreryScene.tsx', import.meta.url), 'utf8');
   const inspector = readFileSync(new URL('../src/rendering/BodyPreview3D.tsx', import.meta.url), 'utf8');
-  assert.match(orrery, /createAtmosphereShell\(optics, surface\.aerosol\)/);
+  // Terrestrial optics keep their aerosol; a gas giant's limb shell (Issue #102) has none.
+  assert.match(orrery, /createAtmosphereShell\(skyOptics, optics \? surface\.aerosol : null\)/);
+  assert.match(orrery, /const skyOptics = optics \?\? \(surface\.gas && atmosphereOn \? gasLimbOptics\(surface\.gas\) : null\);/);
   assert.match(orrery, /for \(const sky of atmosphereShells\) sky\.dispose\(\);/);
   assert.match(orrery, /sky\?\.updateLights\(set\)/);
-  assert.match(inspector, /createAtmosphereShell\(optics, surface\.aerosol\)/);
+  assert.match(inspector, /createAtmosphereShell\(skyOptics, optics \? surface\.aerosol : null\)/);
+  assert.match(inspector, /const skyOptics = optics \?\? \(planet && surface\.gas && atmosphereOn \? gasLimbOptics\(surface\.gas\) : null\);/);
   assert.match(inspector, /sky\?\.dispose\(\);/);
   assert.match(inspector, /sky\?\.updateLights\(set, rotation\)/);
   // The Priority 4 tinted limb is retired: exactly one rim.

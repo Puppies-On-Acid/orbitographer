@@ -44,7 +44,6 @@ export const RING_ATMOSPHERE_TRANSPORT = prefixReceiver(ATMOSPHERE_LIGHT_DECLARA
 #define ATMO_RING_PREFIX
 uniform int ringAtmosphereSlot;
 uniform bool ringAtmosphereDense;
-uniform int ringAtmosphereHalves;
 uniform vec3 ringAtmosphereAxis;
 uniform vec3 ringAtmosphereSpin;
 ` + ATMOSPHERE_FRAGMENT_LIBRARY.replace(/\bvarying (vec3|float) (vAtmo\w+);/g, '$1 $2;') + `
@@ -63,7 +62,6 @@ void ringAtmospherePrefix( vec3 P, out vec3 scatter, out vec3 transmission ) {
   if ( limit <= entry ) return;
   vAtmoAerosolAxis = ringAtmosphereAxis;
   vAtmoSpinAxis = ringAtmosphereSpin;
-  eclipseEvaluate( impact2 < 1.0 ? normalize( impact + 1e-6 * rd ) : impact );
   scatter = atmoSkyTo( q, rd, dot( P, rd ) / radius, limit, transmission );
   // The legacy Chapman column extends beyond the finite mesh. Taper that
   // residual tail as the sheet first enters the rendered shell.
@@ -107,7 +105,7 @@ export function createRingAtmosphereSlot(index: number, template: AtmosphereShel
   // and shape vectors in place before the ring pass.
   const bindings = Object.fromEntries(Object.entries(values).map(([name, uniform]) => [prefixReceiver(name), { value: uniform.value }]));
   const uniforms = {
-    ...bindings, ringAtmosphereSlot: { value: index }, ringAtmosphereDense: { value: false }, ringAtmosphereHalves: { value: 2 },
+    ...bindings, ringAtmosphereSlot: { value: index }, ringAtmosphereDense: { value: false },
     ringAtmosphereAxis: { value: new THREE.Vector3() }, ringAtmosphereSpin: { value: new THREE.Vector3() }
   };
   const matrix = new THREE.Matrix4();
@@ -124,6 +122,7 @@ export function createRingAtmosphereSlot(index: number, template: AtmosphereShel
       }
       bindings.ringAir_physicalLightCount.value = lights.physicalLightCount.value;
       bindings.ringAir_eclipseOccluderCount.value = lights.eclipseOccluderCount.value;
+      bindings.ringAir_eclipseAtmosphereScale.value = lights.eclipseAtmosphereScale.value;
       matrix.multiplyMatrices(view, shell.mesh.matrixWorld);
       uniforms.ringAtmosphereAxis.value.copy(atmosphere.atmoAerosolAxis.value).transformDirection(matrix);
       uniforms.ringAtmosphereSpin.value.setFromMatrixColumn(matrix, 1).normalize();

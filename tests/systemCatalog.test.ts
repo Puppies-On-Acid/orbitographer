@@ -43,7 +43,15 @@ test('opening and closing during indexing cannot suppress the committed refresh'
   assert.doesNotMatch(refreshEffect[1], /\bopen(?:Ref)?\b|preserveBrowsing/);
   assert.match(refreshEffect[1], /readSystemCatalogPrefix\(loadedCount,/);
   assert.match(picker, /scrollRef\.current\.scrollTop = savedScrollTopRef\.current;\s*\}\s*\}, \[open, page\]\);/);
-  assert.match(app, /await refreshCatalog\(\)[\s\S]*?report\.processedEvents > 0[\s\S]*?setCatalogRevision[\s\S]*?await getCurrentSystemAddress\(\)/);
+  // Issue #176: this used to match `await refreshCatalog() ... processedEvents > 0
+  // ... setCatalogRevision`, which still matched after a staleness `return false`
+  // was inserted between the import and the publication (the recurrence). The
+  // behaviour is now tested in tests/catalogRefresh.test.ts and natively
+  // (scripts/issue-176); this only pins that App's refresh uses that helper.
+  assert.match(app, /importAndPublish\(refreshCatalog, currentConnection, catalogPublisher\.publish\)/);
+  assert.match(app, /createCatalogPublisher\(\(\) => setCatalogRevision\(revision => revision \+ 1\)\)/);
+  assert.match(app, /connectionBusy\.current = busy;\s*catalogPublisher\.setBusy\(busy\);/);
+  assert.doesNotMatch(app, /await refreshCatalog\(\)/, 'every journal import goes through importAndPublish');
 
   const imported: SystemSearchPage = {
     items: [{ address: '18446744073709551610', name: 'New Reach', bodyCount: 1, updatedAt: '2026-11' }],

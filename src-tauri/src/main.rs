@@ -20,31 +20,139 @@
 mod background_tasks;
 mod catalog;
 mod data_storage;
+mod discovery;
+mod discovery_criteria;
+#[cfg(all(debug_assertions, feature = "issue130-research"))]
+mod issue130_research;
+mod material_cache;
+mod material_service;
+mod material_transport;
 mod records;
 mod system_records;
+#[cfg(windows)]
+mod uninstall_cleanup;
 use catalog::{ContentsFilter, ImportReport, SystemSearchPage, SystemSnapshot};
 use data_storage::{DataConnection, DataStorage};
-use std::{path::Path, sync::Arc};
+use std::{
+    path::Path,
+    sync::{Arc, Mutex, MutexGuard},
+};
 use tauri::Manager;
 
 struct AppState {
     storage: Arc<DataStorage>,
     background: background_tasks::BackgroundTasks,
+    refresh_gate: Arc<CatalogRefreshGate>,
+}
+
+/// A frontend request is not the lifetime of a native import: reloads and
+/// remounts can leave a blocking worker running after its caller disappears.
+/// Serialize native imports before opening SQLite, not by competing for its
+/// write lock. The guard remains with the blocking worker through settlement.
+#[derive(Default)]
+struct CatalogRefreshGate(Mutex<()>);
+
+impl CatalogRefreshGate {
+    fn lock(&self) -> Result<MutexGuard<'_, ()>, String> {
+        self.0.lock().map_err(|_| "Journal indexing state is unavailable.".into())
+    }
+    /// Short user edits never queue behind a long import.
+    fn try_lock(&self) -> Result<MutexGuard<'_, ()>, String> {
+        self.0.try_lock().map_err(|error| match error {
+            std::sync::TryLockError::WouldBlock => {
+                "The catalog is busy (journal indexing or another edit). Try again in a moment.".to_owned()
+            }
+            std::sync::TryLockError::Poisoned(_) => "Journal indexing state is unavailable.".to_owned(),
+        })
+    }
+}
+
+/// Capacity only, never current usage or shared video memory. No persistent
+/// hardware identifier is collected. Adapter selection is checked against the
+/// actual renderer on the frontend (DXGI enumeration alone cannot identify it).
+#[derive(serde::Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct HardwareCapacity {
+    installed_ram_bytes: Option<u64>,
+    adapters: Option<Vec<GraphicsCapacity>>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphicsCapacity {
+    vendor_id: u32,
+    device_id: u32,
+    dedicated_video_bytes: u64,
+}
+
+#[cfg(windows)]
+fn query_hardware_capacity() -> HardwareCapacity {
+    use windows::Win32::Graphics::Dxgi;
+    use windows::Win32::System::SystemInformation::GetPhysicallyInstalledSystemMemory;
+
+    let mut kib = 0u64;
+    // SAFETY: a valid writable u64 pointer for the documented Windows API.
+    let installed_ram_bytes = unsafe { GetPhysicallyInstalledSystemMemory(&mut kib) }
+        .ok()
+        .and_then(|_| kib.checked_mul(1024))
+        .filter(|bytes| *bytes > 0);
+    // SAFETY: the factory and adapter methods use owned COM handles and return
+    // initialized descriptors; no graphics device/context or raw pointer is retained.
+    let adapters = (|| -> Option<Vec<GraphicsCapacity>> {
+        let factory: Dxgi::IDXGIFactory1 = unsafe { Dxgi::CreateDXGIFactory1() }.ok()?;
+        let mut result = Vec::new();
+        for index in 0..64 {
+            let adapter = match unsafe { factory.EnumAdapters1(index) } {
+                Ok(adapter) => adapter,
+                Err(error) if error.code() == Dxgi::DXGI_ERROR_NOT_FOUND => return Some(result),
+                Err(_) => return None,
+            };
+            let desc = unsafe { adapter.GetDesc1() }.ok()?;
+            let excluded = (Dxgi::DXGI_ADAPTER_FLAG_SOFTWARE | Dxgi::DXGI_ADAPTER_FLAG_REMOTE).0 as u32;
+            if desc.Flags & excluded != 0 {
+                continue;
+            }
+            result.push(GraphicsCapacity {
+                vendor_id: desc.VendorId,
+                device_id: desc.DeviceId,
+                dedicated_video_bytes: desc.DedicatedVideoMemory as u64,
+            });
+        }
+        // Enumeration was incomplete, so never infer eligibility from a prefix.
+        None
+    })();
+    HardwareCapacity { installed_ram_bytes, adapters }
+}
+
+#[cfg(not(windows))]
+fn query_hardware_capacity() -> HardwareCapacity {
+    HardwareCapacity::default()
+}
+
+/// One read-only startup probe, independent of journal/catalog readiness.
+#[tauri::command]
+async fn get_hardware_capacity() -> Result<HardwareCapacity, String> {
+    tauri::async_runtime::spawn_blocking(query_hardware_capacity).await.map_err(|err| err.to_string())
 }
 
 /// Name/address search, optionally restricted (AND) by a journal-contents
 /// filter evaluated against the indexed facets of every cached body.
 #[tauri::command]
-fn search_systems(
+async fn search_systems(
     state: tauri::State<'_, AppState>,
     query: String,
     offset: i64,
     limit: i64,
     contents: Option<ContentsFilter>,
 ) -> Result<SystemSearchPage, String> {
-    state.storage.with_catalog(|active, _| {
-        catalog::search_systems(&active.database, &query, offset, limit, &contents.unwrap_or_default())
+    let storage = Arc::clone(&state.storage);
+    tauri::async_runtime::spawn_blocking(move || {
+        storage.with_catalog(|active, _| {
+            catalog::search_systems(&active.database, &query, offset, limit, &contents.unwrap_or_default())
+        })
     })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 /// One cached system with every body's merged Scan JSON and its recorded
@@ -52,6 +160,46 @@ fn search_systems(
 #[tauri::command]
 fn get_system(state: tauri::State<'_, AppState>, address: String) -> Result<SystemSnapshot, String> {
     state.storage.with_catalog(|active, _| catalog::get_system(&active.database, &address))
+}
+
+/// Reevaluate the displayed system without replacing its scene or camera state.
+#[tauri::command]
+async fn get_system_discoveries(
+    state: tauri::State<'_, AppState>,
+    address: String,
+    discovery_thresholds: discovery_criteria::Overrides,
+) -> Result<Vec<catalog::BodyMatch>, String> {
+    let storage = Arc::clone(&state.storage);
+    tauri::async_runtime::spawn_blocking(move || {
+        storage.with_catalog(|active, _| {
+            catalog::get_system_discoveries(&active.database, &address, &discovery_thresholds)
+        })
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// Issue #102: record (`observation` = `green`/`notGreen`) or retract
+/// (`null`) the user's own Green Gas Giant observation of one exact body.
+/// Local data only; journal facts are never modified.
+#[tauri::command]
+async fn edit_gas_giant_observation(
+    state: tauri::State<'_, AppState>,
+    address: String,
+    body_id: i64,
+    observation: Option<String>,
+    note: Option<String>,
+) -> Result<Vec<discovery::green_gas_giant::GasObservation>, String> {
+    let storage = Arc::clone(&state.storage);
+    let refresh_gate = state.refresh_gate.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _gate = refresh_gate.try_lock()?;
+        storage.with_catalog(|active, _| {
+            catalog::edit_gas_observation(&active.database, &address, body_id, observation.as_deref(), note.as_deref())
+        })
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 /// Indexed record families supported by actual local Scan measurements.
@@ -66,29 +214,64 @@ fn list_record_planet_classes(state: tauri::State<'_, AppState>) -> Result<Vec<S
     state.storage.with_catalog(|active, _| records::planet_classes(&active.database))
 }
 
-/// Top five record holders. Scope is all/planet/moon/star; one category is
-/// selected at a time and never requires fetching the entire scanned galaxy.
+/// One bounded page (at most `records::MAX_RECORD_PAGE` rows) of a record
+/// leaderboard with competition ranks for the complete filtered population.
+/// Scope is all/planet/moon/star; one category is selected at a time and the
+/// scanned galaxy is never fetched in one response. `async` runs the query on
+/// Tauri's worker pool, never the window's main (message-loop) thread.
 #[tauri::command]
-fn get_record_leaderboard(
+async fn get_record_leaderboard_page(
     state: tauri::State<'_, AppState>,
     metric: String,
     scope: String,
     planet_class: Option<String>,
     ascending: bool,
+    offset: i64,
+    limit: i64,
 ) -> Result<records::RecordLeaderboard, String> {
     state.storage.with_catalog(|active, _| {
-        records::leaderboard(&active.database, &metric, &scope, planet_class.as_deref(), ascending)
+        records::leaderboard_page(&active.database, &metric, &scope, planet_class.as_deref(), ascending, offset, limit)
     })
 }
 
-/// Per-body top-five personal badges. Never ships raw scans or a full catalog
+/// Issue #162 (UI-05): exact row position of one holder in a leaderboard
+/// population, so a badge can scroll its entry into view without fetching
+/// the leaderboard. Runs on Tauri's worker pool.
+#[tauri::command]
+async fn get_record_position(
+    state: tauri::State<'_, AppState>,
+    metric: String,
+    scope: String,
+    planet_class: Option<String>,
+    ascending: bool,
+    system_address: String,
+    body_id: i64,
+) -> Result<records::RecordPosition, String> {
+    state.storage.with_catalog(|active, _| {
+        records::record_position(
+            &active.database,
+            &metric,
+            &scope,
+            planet_class.as_deref(),
+            ascending,
+            &system_address,
+            body_id,
+        )
+    })
+}
+
+/// Per-body top-ten (competition rank) personal badges. Never ships raw scans or a full catalog
 /// across the Tauri boundary; exact SystemAddress remains a decimal string.
 #[tauri::command]
-fn get_system_record_badges(
+async fn get_system_record_badges(
     state: tauri::State<'_, AppState>,
     address: String,
+    mode: records::RecordBadgeMode,
 ) -> Result<Vec<records::BodyRecordBadge>, String> {
-    state.storage.with_catalog(|active, _| records::badges(&active.database, &address))
+    if matches!(mode, records::RecordBadgeMode::Off) {
+        return Ok(Vec::new());
+    }
+    state.storage.with_catalog(|active, _| records::badges(&active.database, &address, mode))
 }
 
 /// Decimal address of the system the journals last placed the player in, as of
@@ -168,7 +351,12 @@ async fn refresh_catalog(state: tauri::State<'_, AppState>) -> Result<ImportRepo
     // Initial historical import can be substantial; avoid blocking the UI thread.
     let storage = state.storage.clone();
     let activity = state.background.clone();
+    let refresh_gate = state.refresh_gate.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        // Wait on the application gate, not SQLite's bounded busy timeout.
+        // No storage lease or Activity mutation while waiting. Genuine
+        // external database contention still follows the existing error path.
+        let _refresh = refresh_gate.lock()?;
         storage.with_catalog(|active, journal| {
             let mut started = false;
             let result = catalog::import_journals_with_progress(&active.database, journal, &mut |progress| {
@@ -260,15 +448,64 @@ fn main_webview_navigation_allows_only_the_exact_application_origin() {
     }
 }
 
+/// Flush only the app's known browser preference keys on the next trusted
+/// launch after an explicit settings cleanup. The exploration connection stays.
+#[tauri::command]
+fn finish_uninstall_preferences(app: tauri::AppHandle, webview: tauri::Webview, acknowledge: bool) -> bool {
+    #[cfg(windows)]
+    {
+        if webview.label() != "main" || !webview.url().is_ok_and(|url| allowed_navigation(&url, tauri::is_dev())) {
+            return false;
+        }
+        let Some(materials) = app.try_state::<Arc<material_service::MaterialService>>() else { return false };
+        let config = materials.config_directory();
+        if !uninstall_cleanup::pending_reset(config) {
+            return false;
+        }
+        !acknowledge || uninstall_cleanup::acknowledge_reset(config).is_ok()
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, webview, acknowledge);
+        false
+    }
+}
+
 fn main() {
-    tauri::Builder::default()
-        .setup(|app| {
-            let storage = DataStorage::new(app.path().app_config_dir()?, app.path().app_data_dir()?)
-                .map_err(std::io::Error::other)?;
+    let context = tauri::generate_context!();
+    #[cfg(windows)]
+    if let Some(ok) = uninstall_cleanup::cleanup_mode(&context.config().identifier) {
+        std::process::exit(if ok { 0 } else { 1 });
+    }
+    let builder = tauri::Builder::default();
+    #[cfg(all(debug_assertions, feature = "issue130-research"))]
+    let (builder, context) = issue130_research::configure(builder, context).expect("configure isolated research");
+    let mut context = context;
+    let material_listener = cfg!(windows).then(|| material_service::BoundListener::bind(&mut context).ok()).flatten();
+    builder
+        .setup(move |app| {
+            #[cfg(all(debug_assertions, feature = "issue130-research"))]
+            issue130_research::start(app)?;
+            let profile_paths =
+                (app.path().app_config_dir()?, app.path().app_data_dir()?, app.path().app_local_data_dir()?);
+            #[cfg(all(debug_assertions, feature = "issue130-research"))]
+            let profile_paths = app.try_state::<issue130_research::Research>().map_or(profile_paths, |research| {
+                let profile = research.workspace().join("shipping-profile");
+                (profile.join("config"), profile.join("data"), profile.join("local"))
+            });
+            let (config_dir, data_dir, local_dir) = profile_paths;
+            let storage = DataStorage::new(config_dir.clone(), data_dir).map_err(std::io::Error::other)?;
             app.manage(AppState {
                 storage: Arc::new(storage),
                 background: background_tasks::BackgroundTasks::new(app.handle().clone()),
+                refresh_gate: Arc::new(CatalogRefreshGate::default()),
             });
+            let materials =
+                Arc::new(material_service::MaterialService::new(config_dir, local_dir, material_listener.as_ref()));
+            app.manage(materials.clone());
+            if let Some(listener) = material_listener {
+                listener.start(materials);
+            }
             let window = app
                 .config()
                 .app
@@ -291,22 +528,45 @@ fn main() {
                     }
                 }
             }
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                if let Some(materials) = window.try_state::<Arc<material_service::MaterialService>>() {
+                    materials.shutdown();
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             search_systems,
             get_system,
+            get_system_discoveries,
+            edit_gas_giant_observation,
             list_record_metrics,
             list_record_planet_classes,
-            get_record_leaderboard,
+            get_record_leaderboard_page,
+            get_record_position,
             get_system_record_badges,
             get_background_tasks,
             current_system_address,
             refresh_catalog,
             get_data_connection,
+            get_hardware_capacity,
             save_data_connection,
             cancel_data_connection_change,
-            browse_data_folder
+            browse_data_folder,
+            finish_uninstall_preferences,
+            material_service::material_cache_settings,
+            material_service::material_cache_capability,
+            material_service::material_cache_suspend,
+            #[cfg(all(debug_assertions, feature = "issue130-research"))]
+            issue130_research::issue130_stats,
+            #[cfg(all(debug_assertions, feature = "issue130-research"))]
+            issue130_research::issue130_write,
+            #[cfg(all(debug_assertions, feature = "issue130-research"))]
+            issue130_research::issue130_read,
+            #[cfg(all(debug_assertions, feature = "issue130-research"))]
+            issue130_research::issue130_engine_control,
+            #[cfg(all(debug_assertions, feature = "issue130-research"))]
+            issue130_research::issue130_material_config
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("failed to launch Orbitographer");
 }

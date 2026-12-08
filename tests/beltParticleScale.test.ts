@@ -10,7 +10,7 @@ import { buildHierarchy } from '../src/domain/hierarchy.ts';
 import { overviewCameraDistance } from '../src/domain/layoutMotion.ts';
 import { buildSystemDisplayScaleContext, mapParentOffset } from '../src/domain/visualScaleV2.ts';
 import type { RawScan, SystemSnapshot } from '../src/domain/types.ts';
-import { BELT_SPRITE_PX, BELT_VERTEX_SHADER, beltSpritePixels, createBeltBoundsGeometry, createBeltView } from '../src/rendering/asteroidBeltView.ts';
+import { BELT_SPRITE_PX, BELT_VERTEX_SHADER, beltSpritePixels, createBeltView } from '../src/rendering/asteroidBeltView.ts';
 
 /**
  * Regression (owner report 2026-11-19, REAL distance / REAL size): a wide,
@@ -76,8 +76,8 @@ test('sprite radius depends only on the SIZE mode: identical for narrow/wide and
   assert.equal(beltSpriteRadius('real', 0), 0);
   for (const mode of MODES) {
     const [a, b] = mappings(...mode);
-    const viewA = createBeltView(narrowInner, beltParticles(narrowInner), 1024, createBeltBoundsGeometry(), { x: 0, y: 0, z: 1 });
-    const viewB = createBeltView(wideOuter, beltParticles(wideOuter), 1024, createBeltBoundsGeometry(), { x: 0, y: 0, z: 1 });
+    const viewA = createBeltView(narrowInner, beltParticles(narrowInner), 1024, { x: 0, y: 0, z: 1 });
+    const viewB = createBeltView(wideOuter, beltParticles(wideOuter), 1024, { x: 0, y: 0, z: 1 });
     viewA.setDisplay(a, beltSpriteRadius(mode[1], mpu));
     viewB.setDisplay(b, beltSpriteRadius(mode[1], mpu));
     const scale = (v: typeof viewA) => (v.points.material as THREE.ShaderMaterial).uniforms.beltSpriteScale.value;
@@ -88,7 +88,9 @@ test('sprite radius depends only on the SIZE mode: identical for narrow/wide and
   }
   // Largest EXAG class stays below the smallest exaggerated planet radius.
   assert.ok(BELT_SPRITE.exaggeratedUnits * BELT_SIZES.sMax < 0.12);
-  assert.ok(BELT_VERTEX_SHADER.includes('float worldRadius = beltSpriteScale * look.x * ( 1.0 + 0.35 * beltHighlight );'));
+  // Issue #177: selection never enlarges particles.
+  assert.ok(BELT_VERTEX_SHADER.includes('float worldRadius = beltSpriteScale * look.x;'));
+  assert.ok(!BELT_VERTEX_SHADER.includes('beltHighlight'));
   assert.ok(BELT_VERTEX_SHADER.includes('float viewScale = isOrthographic ? length( modelMatrix[0].xyz ) : 1.0 / max( -mv.z, 1e-20 );'));
   assert.ok(BELT_VERTEX_SHADER.includes('float px = worldRadius * projectionMatrix[ 1 ][ 1 ] * beltViewportHeight * viewScale;'));
 });
@@ -144,7 +146,7 @@ test('narrow vs wide belts at the same distance from the camera draw identical s
   for (const mode of MODES) {
     const [a, b] = mappings(...mode);
     const views = [[narrowInner, a], [wideOuter, b]].map(([resolved, mapping]) => {
-      const view = createBeltView(resolved as typeof narrowInner, beltParticles(resolved as typeof narrowInner), 1024, createBeltBoundsGeometry(), { x: 0, y: 0, z: 1 });
+      const view = createBeltView(resolved as typeof narrowInner, beltParticles(resolved as typeof narrowInner), 1024, { x: 0, y: 0, z: 1 });
       view.setDisplay(mapping as BeltDisplayMapping, beltSpriteRadius(mode[1], mpu));
       return view;
     });

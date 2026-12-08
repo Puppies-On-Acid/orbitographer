@@ -17,6 +17,7 @@
  * degenerates.
  */
 import type { Zone } from './terrestrialLibrary.ts';
+import { ByteBudgetLru } from './byteBudgetCache.ts';
 import type { CloudBakeRecipe, ChemistryCloudBake } from './atmosphericClouds.ts';
 import type { Geography, Rgb, TerrestrialRecipe } from './terrestrialRecipe.ts';
 import type { LayerPattern, Lineaments } from './terrestrialGeology.ts';
@@ -55,6 +56,49 @@ export interface BaseMaps {
   albedo: Uint8Array; albedoChannels: number;
   normal: Uint8Array; normalChannels: number;
   roughness: Uint8Array; roughnessChannels: number;
+}
+
+/** Issue #149: approved input maps, not completed body bakes. Exact decoded
+ * byte accounting; a worker's serial bake owns the input until it finishes.
+ * The arrays are read-only by convention: bakeOverlay allocates its outputs.
+ */
+export const decodedBaseBytes = (maps: BaseMaps) =>
+  maps.albedo.byteLength + maps.normal.byteLength + maps.roughness.byteLength;
+
+export class DecodedBaseCache {
+  private readonly lru: ByteBudgetLru<string, BaseMaps>;
+  private generation = -1;
+  constructor(budgetBytes: number) {
+    this.lru = new ByteBudgetLru(budgetBytes, decodedBaseBytes);
+  }
+  get bytes(): number { return this.lru.bytes; }
+  get entries(): number { return this.lru.size; }
+  /** A newer Low-clear epoch invalidates prior inputs. A demoted/stale job
+   * can still finish, but cannot populate or reuse the newer epoch's cache. */
+  advance(generation: number): void {
+    if (generation > this.generation) {
+      this.lru.clear();
+      this.generation = generation;
+    }
+  }
+  async load(key: string, generation: number, decode: () => Promise<BaseMaps>):
+    Promise<{ maps: BaseMaps; hit: boolean; retained: boolean }> {
+    this.advance(generation);
+    const cached = generation === this.generation ? this.lru.get(key) : undefined;
+    if (cached) return { maps: cached, hit: true, retained: true };
+    const maps = await decode();
+    // Never retain a partial/malformed triple or one from an old epoch.
+    const { width, height, albedo, normal, roughness, albedoChannels, normalChannels, roughnessChannels } = maps;
+    const valid = Number.isSafeInteger(width) && width > 0 && Number.isSafeInteger(height) && height > 0 &&
+      [albedoChannels, normalChannels].every(n => n === 3 || n === 4) &&
+      [1, 2, 3, 4].includes(roughnessChannels) &&
+      albedo.byteLength === width * height * albedoChannels &&
+      normal.byteLength === width * height * normalChannels &&
+      roughness.byteLength === width * height * roughnessChannels;
+    if (!valid) throw new Error('Invalid decoded composite maps');
+    const retained = generation === this.generation && this.lru.set(key, maps);
+    return { maps, hit: false, retained };
+  }
 }
 
 export interface TerrestrialBake {

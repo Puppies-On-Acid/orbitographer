@@ -22,6 +22,7 @@ test('async maps retain filtering and cannot update a disposed view', async () =
   try {
     const live = createGasTexture(recipe, () => ready++, 16);
     const gone = createGasTexture(recipe, () => stale++, 4);
+    assert.deepEqual(gone.image.data, new Uint8Array([166, 142, 135, 255]), 'family mid-tone placeholder');
     gone.dispose();
     const tick = () => new Promise(resolve => setTimeout(resolve, 0));
     // First visit: the 512x256 preview of the same map arrives first...
@@ -43,8 +44,7 @@ test('async maps retain filtering and cannot update a disposed view', async () =
     assert.equal(live.generateMipmaps, true);
     assert.equal(live.colorSpace, THREE.SRGBColorSpace);
     assert.equal(live.userData.gasState, 'ready');
-    // The family mid-tone placeholder (not grey) shows until the map arrives.
-    assert.deepEqual([...(gone.image.data as Uint8Array)], [166, 142, 135, 255]);
+    assert.equal(gone.image.data, null, 'a disposed texture relinquishes its pixel reference');
     // A shown map is shared by key with other views / the next scene: no new job.
     assert.equal(liveGasBakes(), 1);
     let posted = 0; FakeWorker.instance.postMessage = () => { posted++; };
@@ -53,5 +53,6 @@ test('async maps retain filtering and cannot update a disposed view', async () =
     assert.equal(posted, 0);
     live.dispose();
     assert.equal(liveGasBakes(), 0, 'released on dispose');
+    assert.equal(shared.pixels.byteLength, 2048 * 1024 * 4, 'other owners retain the original buffer');
   } finally { globalThis.Worker = original; }
 });

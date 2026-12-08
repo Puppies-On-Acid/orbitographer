@@ -1,4 +1,5 @@
 import type { GalacticPositionRecord } from './galacticCoordinates.ts';
+import type { DiscoveryEvidence } from './discoveryEvidence.ts';
 
 export type BodyKind = 'Star' | 'Planet' | 'Barycentre' | 'Unknown';
 export type OrbitalQuality = 'full' | 'geometryOnly' | 'unknown';
@@ -15,6 +16,8 @@ export interface SystemSnapshot {
   address: string; // decimal string; never coerce a 64-bit system address to JS number
   name: string;
   bodies: BodyRecord[];
+  /** Native indexed discoveries; absent in synthetic previews. */
+  discoveryMatches?: BodyMatch[];
   /**
    * Journal-recorded Elite galactic StarPos (desktop catalog only). `null`
    * means no valid StarPos was recorded; synthetic demos omit it. Never
@@ -25,12 +28,43 @@ export interface SystemSnapshot {
   firstScanAt?: string | null;
   /** Latest observed Location/FSDJump visit; distinct from later Scan events. */
   lastVisitedAt?: string | null;
+  /** Issue #102: the user's own local giant observations (desktop catalog only). */
+  gasObservations?: GasObservation[];
+  /** Issue #102: EDGGG catalogue entries matched to bodies of this system (desktop catalog only). */
+  gasCatalogue?: GasCatalogueMatch[];
+}
+/** Issue #102: one bundled EDGGG catalogue entry matched natively to an exact
+ * scanned body (name + StarPos + class corroboration); see gasGiantEvidence.ts. */
+export interface GasCatalogueMatch {
+  bodyId: number;
+  number: number;
+  system: string;
+  body: string;
+  page: string;
+  /** `confirmed` (name, recorded StarPos and class corroborate), `unverified`
+   * (no recorded StarPos: shown, not counted) or `conflict` (contradictory or ambiguous). */
+  status: 'confirmed' | 'unverified' | 'conflict';
+  notes: string[];
+  attribution: string;
+}
+/** Issue #102: one local, editable Green Gas Giant observation of an exact
+ * body. User data, never a journal fact; see domain/gasGiantEvidence.ts. */
+export interface GasObservation {
+  bodyId: number;
+  bodyName: string | null;
+  observation: 'green' | 'notGreen';
+  note: string | null;
+  createdAt: string;
+  updatedAt: string;
+  /** The observed body is missing, renamed or no longer a giant. */
+  identityConflict: boolean;
 }
 /** A cached body that satisfied a contents filter (exact journal facet). */
 export interface BodyMatch {
   bodyId: number;
   bodyName: string;
   facet: string;
+  evidence?: DiscoveryEvidence[];
 }
 export interface SystemSummary {
   /** 64-bit SystemAddress as a decimal string; never convert to a JS number. */
@@ -58,8 +92,23 @@ export interface ImportReport {
   skippedJournalRecords?: number;
   deferredJournalFiles?: number;
   restartedJournalFiles?: number;
+  discoveryIndexRebuilt: boolean;
   /** Present only when the one-time historical coordinate backfill ran. */
   coordinateBackfill?: CoordinateBackfillReport;
+  /** Issue #178: the latest eligible planet/moon Scan read from appended
+   * journal lines (never from a replay or a re-read file). Committed when
+   * the report arrives; whether it is live activity is decided by the caller. */
+  latestPlanetScan?: LiveBodyScan;
+}
+
+/** Exact scanned-body identity; the 64-bit address stays decimal text. */
+export interface LiveBodyScan {
+  systemAddress: string;
+  bodyId: number;
+  /** The event's journal timestamp text as recorded (UTC; empty if absent). */
+  timestamp: string;
+  /** `Scan`, or `SAAScanComplete` (a completed surface mapping). */
+  event: 'Scan' | 'SAAScanComplete';
 }
 
 export interface DataConnection {
@@ -120,6 +169,10 @@ export interface BodyTree {
   address: string;
   name: string;
   nodes: Map<number, BodyNode>;
+  /** Issue #102: the user's local giant observations (desktop catalog only). */
+  gasObservations?: readonly GasObservation[];
+  /** Issue #102: catalogue matches of this system (desktop catalog only). */
+  gasCatalogue?: readonly GasCatalogueMatch[];
 }
 export const EMPTY: Vector3 = { x: 0, y: 0, z: 0 };
 
@@ -130,4 +183,15 @@ export function numberField(scan: RawScan, key: string): number | null {
 export function textField(scan: RawScan, key: string): string | null {
   const value = scan[key];
   return typeof value === 'string' && value.trim() ? value : null;
+}
+
+/** Native installed capacities; null means unavailable, never estimated. */
+export interface GraphicsCapacity {
+  vendorId: number;
+  deviceId: number;
+  dedicatedVideoBytes: number;
+}
+export interface HardwareCapacity {
+  installedRamBytes: number | null;
+  adapters: GraphicsCapacity[] | null;
 }

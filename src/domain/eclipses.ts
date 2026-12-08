@@ -115,11 +115,34 @@ export interface EclipseGeometry {
   masks: number[];
   /** Candidate occluders beyond the slot budget (smallest angular size dropped; disclosed). */
   dropped: number;
+  /** Additional compression if even the local spherical column would meet a solid. */
+  atmosphereScale?: number;
 }
 
 const sub = (a: Vector3, b: Vector3, scale: number) => ({ x: (a.x - b.x) / scale, y: (a.y - b.y) / scale, z: (a.z - b.z) / scale });
 const len = (v: { x: number; y: number; z: number }) => Math.hypot(v.x, v.y, v.z);
 const asinClamp = (x: number) => Math.asin(Math.min(1, Math.max(0, x)));
+
+/** Largest centred sphere clear of every resolved solid, including bodies
+ * behind the light sources and outside the limited eclipse slots. */
+function clearAtmosphereScale(receiver: EclipseBody, bodies: readonly EclipseBody[], atmosphereBound: number): number {
+  const radius = receiver.radiusM, nominal = radius * atmosphereBound;
+  let limit = nominal;
+  // Small margin for float32 positions and rotation in the shader.
+  const margin = 16 * 2 ** -23 * radius;
+  for (const other of bodies) {
+    if (other.id === receiver.id) continue;
+    const x = other.position.x - receiver.position.x;
+    const y = other.position.y - receiver.position.y;
+    const z = other.position.z - receiver.position.z;
+    const distance2 = x * x + y * y + z * z;
+    if (distance2 < (limit + other.radiusM + margin) ** 2) {
+      limit = Math.max(radius, Math.sqrt(distance2) - other.radiusM - margin);
+    }
+    if (limit === radius) return 0;
+  }
+  return (limit - radius) / (nominal - radius);
+}
 
 /**
  * Conservative test: can occluder O cover any part of source S as seen from
@@ -142,12 +165,13 @@ export function mayOcclude(s: EclipseSphere, o: EclipseSphere, bound: number): b
 /**
  * Eclipse geometry for one receiver and its display-light slots
  * (`slots[i]` = source BodyIDs of light slot i, exactly as in the display
- * light set). `bound` = receiver extent in receiver radii that will be shaded
- * (1 for a bare surface; larger for an atmosphere shell or rings).
+ * light set). `bound` is the surface/ring extent in receiver radii.
+ * `atmosphereBound` is the optional local optical volume. It can be
+ * compressed to the physical solid-body clearance independently of rings.
  * Returns null when the receiver is not a planet/moon or has no usable radius/position.
  */
 export function eclipseGeometry(receiverId: number, slots: readonly (readonly number[])[], bodies: readonly EclipseBody[],
-  bound = 1): EclipseGeometry | null {
+  bound = 1, atmosphereBound = 1): EclipseGeometry | null {
   const receiver = bodies.find(b => b.id === receiverId);
   if (!receiver || receiver.kind !== 'Planet') return null;
   const scale = receiver.radiusM, origin = receiver.position;
@@ -158,7 +182,11 @@ export function eclipseGeometry(receiverId: number, slots: readonly (readonly nu
     const star = byId.get(ids[0]);
     return star && star.kind === 'Star' ? sphere(star) : null;
   });
-  const reach = Math.max(1, Number.isFinite(bound) ? bound : 1);
+  const nominalAtmosphereRadius = atmosphereBound * scale;
+  const hasAtmosphere = Number.isFinite(nominalAtmosphereRadius) && nominalAtmosphereRadius > scale;
+  const atmosphereScale = hasAtmosphere ? clearAtmosphereScale(receiver, bodies, atmosphereBound) : 1;
+  const atmosphereReach = hasAtmosphere ? 1 + (atmosphereBound - 1) * atmosphereScale : 1;
+  const reach = Math.max(1, Number.isFinite(bound) ? bound : 1, atmosphereReach);
   // Candidate occluders: anything (except the receiver) that may cover any source.
   const candidates: { sphere: EclipseSphere; size: number }[] = [];
   for (const body of bodies) {
@@ -175,7 +203,8 @@ export function eclipseGeometry(receiverId: number, slots: readonly (readonly nu
     return mask;
   });
   return { version: ECLIPSE_MODEL_VERSION, receiverId, receiverRadiusM: scale, sources, occluders, masks,
-    dropped: Math.max(0, candidates.length - ECLIPSE_MAX_OCCLUDERS) };
+    dropped: Math.max(0, candidates.length - ECLIPSE_MAX_OCCLUDERS),
+    ...(atmosphereScale < 1 ? { atmosphereScale } : {}) };
 }
 
 // ---------------------------------------------------------------------------

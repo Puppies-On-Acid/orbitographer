@@ -5,10 +5,14 @@ import { DataConnectionStartup } from './ui/DataConnection.tsx';
 import { GasReview } from './ui/GasReview.tsx';
 import './ui/style.css';
 import { installContextMenuPolicy } from './ui/contextMenu.ts';
+import { installTooltips } from './ui/tooltips.ts';
 import { restoreViewPreferences } from './ui/viewPreferenceStorage.ts';
+import { clearRequestedViewPreferences } from './ui/installerPreferences.ts';
 
 // M5: no generic WebView2/browser context menu on non-editable app surfaces.
 installContextMenuPolicy();
+// Issue #162: one consistent, keyboard-accessible tooltip layer for the whole interface.
+installTooltips();
 
 // M3 Priority 3.5 physical lighting review: DEV-only, lazy, absent from dist.
 const LightingReview = import.meta.env.DEV ? React.lazy(() => import('./ui/LightingReview.tsx')) : null;
@@ -29,8 +33,9 @@ const params = new URLSearchParams(location.search);
 // v0.5.6: restore saved View Settings BEFORE the first render (the main app
 // only; DEV review routes keep the defaults for reproducible QA).
 const REVIEW_ROUTES = ['lighting-review', 'terrestrial-review', 'atmosphere-review', 'binary-review', 'ring-review', 'belt-review', 'gas-review'];
-if (!(import.meta.env.DEV && REVIEW_ROUTES.some(route => params.has(route)))) restoreViewPreferences();
-createRoot(root).render(
+void clearRequestedViewPreferences().then(() => {
+  if (!(import.meta.env.DEV && REVIEW_ROUTES.some(route => params.has(route)))) restoreViewPreferences();
+  createRoot(root).render(
   <React.StrictMode>
     {LightingReview && params.has('lighting-review')
         ? <React.Suspense fallback={<p>Loading lighting review…</p>}><LightingReview /></React.Suspense>
@@ -47,4 +52,5 @@ createRoot(root).render(
         : import.meta.env.DEV && params.has('gas-review') ? <GasReview />
         : <DataConnectionStartup render={initialConnection => <App initialConnection={initialConnection} />} />}
   </React.StrictMode>
-);
+  );
+});

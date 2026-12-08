@@ -22,7 +22,7 @@ import {
 } from '../src/rendering/asteroidBeltShading.ts';
 import type { BeltLightInputs } from '../src/rendering/asteroidBeltShading.ts';
 import {
-  BELT_FRAGMENT_SHADER, BELT_PROGRAM, BELT_SPRITE_PX, BELT_VERTEX_SHADER, createBeltBoundsGeometry, createBeltView, populationAlbedos
+  BELT_FRAGMENT_SHADER, BELT_PROGRAM, BELT_SPRITE_PX, BELT_VERTEX_SHADER, createBeltView, populationAlbedos
 } from '../src/rendering/asteroidBeltView.ts';
 
 const AU = 149_597_870_700, RSUN = 695_700_000;
@@ -239,7 +239,7 @@ test('belts orient onto the inferred ADR-0005 plane and keep its provenance', ()
   const plane = beltPlaneForHost(tree, 0, record);
   assert.equal(plane.basis, 'planetary-mean');
   assert.equal(plane.planetCount, 2);
-  const view = createBeltView(model().belts[1], beltParticles(model().belts[1]), 1024, createBeltBoundsGeometry(), plane.normal);
+  const view = createBeltView(model().belts[1], beltParticles(model().belts[1]), 1024, plane.normal);
   const up = new THREE.Vector3(0, 0, 1).applyQuaternion(view.group.quaternion);
   assert.ok(Math.abs(up.x - plane.normal.x) < 1e-9 && Math.abs(up.y - plane.normal.y) < 1e-9 && Math.abs(up.z - plane.normal.z) < 1e-9);
   const report = buildBodyReport(tree.nodes.get(0)!, tree);
@@ -362,7 +362,7 @@ test('GLSL mirrors the CPU reference and the display contract (pinned constants,
 test('the GPU view: one non-pickable, non-additive draw; mode changes rewrite uniforms only; LOD is bounded', () => {
   const b = model().belts[1];
   const particles = beltParticles(b);
-  const view = createBeltView(b, particles, 1024, createBeltBoundsGeometry(), { x: 0, y: 0, z: 1 });
+  const view = createBeltView(b, particles, 1024, { x: 0, y: 0, z: 1 });
   const material = view.points.material as THREE.ShaderMaterial;
   assert.equal(material.blending, THREE.NormalBlending);
   assert.equal(material.depthWrite, false);
@@ -390,9 +390,9 @@ test('the GPU view: one non-pickable, non-additive draw; mode changes rewrite un
   assert.ok(distant >= Math.min(particles.count, BELT_LOD.minCount) && distant < mid && mid <= near);
   assert.equal(near, particles.count);
   assert.equal(view.points.geometry.drawRange.count, near);
-  view.setSelected(true);
-  assert.equal(view.group.children.filter(c => c.visible).length, 3);
-  view.setSelected(false);
+  // Issue #177: no selection highlight API, outlines or extra children.
+  assert.equal('setSelected' in view, false);
+  assert.equal(view.group.children.length, 1);
   assert.equal(view.group.children.filter(c => c.visible).length, 1);
   view.dispose();
 });
@@ -511,7 +511,7 @@ test('missing or invalid host mass: stationary belt, explained, no invented peri
 
 test('motion never changes radial bounds or depends on scale mode; GPU path is uniforms only', () => {
   const b = model().belts[1];
-  const view = createBeltView(b, beltParticles(b), 1024, createBeltBoundsGeometry(), { x: 0, y: 0, z: 1 });
+  const view = createBeltView(b, beltParticles(b), 1024, { x: 0, y: 0, z: 1 });
   const uniforms = (view.points.material as THREE.ShaderMaterial).uniforms;
   const family = (metres: number) => 8 + 6 * Math.asinh(metres / 3e10);
   const base: BeltScaleContext = { hostKind: 'Star', distanceMode: 'logarithmic', sizeMode: 'exaggerated', hostDisplayRadius: 3, metresPerUnit: 4e9, hostRadiusM: RSUN, familyRadius: family };

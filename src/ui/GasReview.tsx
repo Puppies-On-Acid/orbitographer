@@ -11,6 +11,11 @@ export function GasReview() {
   const [gallery, setGallery] = useState(true);
   const [orrery, setOrrery] = useState(false);
   const [focus, setFocus] = useState(0);
+  // Oblique-view angle (camera from the light), same choices as the atmosphere review (limb A/B).
+  const [oblique, setOblique] = useState(65);
+  // Standard (original) vs High (m3-preview): the gas column and its limb shell exist only at High.
+  const [high, setHigh] = useState(false);
+  const mode = high ? 'm3-preview' : 'original';
   const tree = useMemo(() => buildHierarchy(gasReviewSystem(study, phase, variation)), [study, phase, variation]);
   const body = tree.nodes.get(GAS_REVIEW_BODY_IDS[variation])!;
   const alternateTree = useMemo(() => buildHierarchy(gasReviewSystem(study, phase, (variation + 1) % 3)), [study, phase, variation]);
@@ -34,18 +39,20 @@ export function GasReview() {
       <button onClick={() => setVariation((variation + 1) % 3)}>Variation {variation + 1}</button>
       <button onClick={() => setGallery(!gallery)} aria-pressed={gallery}>Compare variations</button>
       <button onClick={() => setOrrery(!orrery)} aria-pressed={orrery}>Orrery comparison</button>
+      <button onClick={() => setHigh(!high)} aria-pressed={high}>High quality</button>
+      {[20, 55, 65, 100, 160].map(a => <button key={a} aria-pressed={oblique === a} onClick={() => setOblique(a)}>{'View ' + a + '°'}</button>)}
     </div>
     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 24, flex: 1, minHeight: 0 }}>
       <div style={{ position: 'relative', minHeight: 400 }}>
         <h2>{orrery ? 'Orrery — drag / wheel to compare' : 'Daylight close-up — variation ' + (variation + 1)}</h2>
         {orrery ? <OrreryScene tree={tree} selectedId={body.id} warp={0} distanceMode="logarithmic" bodySizeMode="exaggerated"
-          showOrbitLines={false} showBodyLabels={false} surfaceMode="original" precisionPair={null}
+          showOrbitLines={false} showBodyLabels={false} surfaceMode={mode} precisionPair={null}
           focusToken={focus} resetTimeToken={0} seekRequest={seek} onSelect={() => setFocus(focus + 1)} onTime={() => {}} />
-          : <BodyPreview3D inlineModelNotes body={body} lightingTree={tree} reviewAngle={12} systemAddress={tree.address} surfaceMode="original"
+          : <BodyPreview3D inlineModelNotes body={body} lightingTree={tree} reviewAngle={12} systemAddress={tree.address} surfaceMode={mode}
               simTime={epoch} warp={0} onFocusBody={() => {}} />}
       </div>
       <div><h2>{gallery ? `Same environment — variation ${(variation + 1) % 3 + 1}` : 'Oblique close-up — day/night shading'}</h2>
-        <BodyPreview3D inlineModelNotes body={gallery ? alternate : body} lightingTree={gallery ? alternateTree : tree} reviewAngle={gallery ? 12 : 65} systemAddress={tree.address} surfaceMode="original"
+        <BodyPreview3D inlineModelNotes body={gallery ? alternate : body} lightingTree={gallery ? alternateTree : tree} reviewAngle={gallery ? 12 : oblique} systemAddress={tree.address} surfaceMode={mode}
           simTime={epoch} warp={0} onFocusBody={() => setFocus(focus + 1)} />
       </div>
     </div>

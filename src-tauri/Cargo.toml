@@ -1,6 +1,6 @@
 [package]
 name = "orbitographer"
-version = "0.6.0"
+version = "0.7.0"
 description = "An unofficial Elite Dangerous exploration orrery"
 authors = ["Orbitographer contributors"]
 edition = "2021"
@@ -18,9 +18,19 @@ rusqlite = { version = "0.41", features = ["bundled", "backup"] }
 dirs = "6"
 tempfile = "3.27"
 sha2 = "0.10"
+# Versions already pinned transitively. The material listener uses maintained HTTP framing.
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = { version = "0.1" }
+tokio = { version = "1", features = ["net", "time", "sync"] }
+getrandom = { version = "0.4" }
 
 [target.'cfg(windows)'.dependencies]
 rfd = { version = "0.16", default-features = false }
+# Already locked transitively via Tauri; only native capacity-query bindings.
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_Graphics_Dxgi", "Win32_System_SystemInformation", "Win32_Storage_FileSystem"] }
 
 [features]
 default = []
+issue130-research = []
+custom-protocol = ["tauri/custom-protocol"]

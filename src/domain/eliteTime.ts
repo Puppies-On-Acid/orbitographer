@@ -8,13 +8,21 @@
  * normalized to March 1. The game's own Feb 29 convention needs validation.
  */
 export const ELITE_YEAR_OFFSET = 1286;
+// Deliberately narrower than ECMAScript TimeClip. The largest UTC epoch is
+// below 2^52 milliseconds, leaving sub-millisecond binary64 spacing and
+// headroom for encounter midpoint arithmetic. This is not a guarantee of
+// accurate physical evolution of unchanged recorded orbits for millennia.
+export const MAX_ELITE_YEAR = 99_999;
+export const MIN_SIMULATION_UTC_MS = Date.UTC(-ELITE_YEAR_OFFSET, 0, 1);
+export const MAX_SIMULATION_UTC_MS = Date.UTC(MAX_ELITE_YEAR - ELITE_YEAR_OFFSET, 11, 31, 23, 59, 59, 999);
+
+export function isSupportedSimulationTime(utcMs: number): boolean {
+  return Number.isFinite(utcMs) && utcMs >= MIN_SIMULATION_UTC_MS && utcMs <= MAX_SIMULATION_UTC_MS;
+}
 const pad = (value: number, digits = 2): string => String(value).padStart(digits, '0');
 
 function parts(utcMs: number): Date | null {
-  const date = new Date(utcMs);
-  const year = date.getUTCFullYear() + ELITE_YEAR_OFFSET;
-  return Number.isFinite(utcMs) && Number.isFinite(date.getTime()) &&
-    year >= 0 && year <= 9999 ? date : null;
+  return isSupportedSimulationTime(utcMs) ? new Date(utcMs) : null;
 }
 
 export function formatEliteUtc(utcMs: number): string {
@@ -37,7 +45,7 @@ export function eliteTimeInput(utcMs: number): string {
 
 /** Parse the Elite year explicitly as UTC; browser-local time zones never enter. */
 export function parseEliteTimeInput(value: string): number | null {
-  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(value.trim());
+  const match = /^(\d{4}|[1-9]\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?$/.exec(value.trim());
   if (!match) return null;
   const year = Number(match[1]) - ELITE_YEAR_OFFSET;
   const month = Number(match[2]);
@@ -53,5 +61,5 @@ export function parseEliteTimeInput(value: string): number | null {
   if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 ||
       date.getUTCDate() !== day || date.getUTCHours() !== hour ||
       date.getUTCMinutes() !== minute || date.getUTCSeconds() !== second) return null;
-  return Number.isFinite(date.getTime()) ? date.getTime() : null;
+  return isSupportedSimulationTime(date.getTime()) ? date.getTime() : null;
 }

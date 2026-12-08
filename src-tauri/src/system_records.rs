@@ -7,10 +7,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde_json::Value;
 
-use crate::records::{RecordHolder, RecordLeaderboard};
+use crate::discovery::Kind;
+use crate::records::{rank_page, OrderedRow, RecordHolder, RecordLeaderboard};
 
 pub const DISTANCE_METRIC: &str = "system_distance_sol";
-const INDEX_VERSION: &str = "1";
+const INDEX_VERSION: &str = "2";
 
 fn inc(counts: &mut BTreeMap<&'static str, f64>, metric: &'static str, by: f64) {
     if by > 0.0 && by.is_finite() {
@@ -131,43 +132,47 @@ pub fn refresh(tx: &Transaction<'_>, address: &str) -> rusqlite::Result<()> {
     let mut counts = BTreeMap::<&'static str, f64>::new();
     let mut species = BTreeSet::<String>::new();
     let mut variants = BTreeSet::<String>::new();
-    let mut stmt = tx.prepare("SELECT kind,scan_json FROM bodies WHERE system_address=?1 ORDER BY body_id")?;
-    let rows = stmt.query_map([address], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
-    for result in rows {
-        let (kind, raw) = result?;
-        let Ok(scan) = serde_json::from_str::<Value>(&raw) else {
-            continue;
-        };
-        if value_str(&scan, "event") != Some("Scan") {
+    let mut fsd_materials = 0_u8;
+    // Reuse the same decoded system for counts and dependent geometry.
+    let bodies = crate::discovery::load_bodies(tx, address)?;
+    for body in &bodies {
+        let scan = &body.scan;
+        let kind = body.kind;
+        if value_str(scan, "event") != Some("Scan") {
             continue;
         }
-        if kind != "Star" && kind != "Planet" {
+        if !matches!(kind, Kind::Star | Kind::Planet) {
             continue;
         }
         inc(&mut counts, "system_scanned_bodies", 1.0);
-        if kind == "Star" {
+        if kind == Kind::Star {
             inc(&mut counts, "system_scanned_stars", 1.0);
             continue;
         }
         inc(&mut counts, "system_scanned_worlds", 1.0);
-        if satellite_host(&scan).is_some() {
+        if satellite_host(scan).is_some() {
             inc(&mut counts, "system_scanned_moons", 1.0);
-        } else if direct_star(&scan) {
+        } else if direct_star(scan) {
             inc(&mut counts, "system_scanned_planets", 1.0);
         }
-        if terraformable(&scan) {
+        if terraformable(scan) {
             inc(&mut counts, "system_terraformables", 1.0);
         }
-        if has_rings(&scan) {
+        if has_rings(scan) {
             inc(&mut counts, "system_ringed_worlds", 1.0);
         }
         if scan.get("Landable").and_then(Value::as_bool) == Some(true) {
             inc(&mut counts, "system_landable_worlds", 1.0);
+            fsd_materials |= crate::discovery::fsd_mask(scan);
         }
-        if volcanic(&scan) {
+        let guardian = crate::discovery::guardian_count(scan);
+        if (1..=1_000_000).contains(&guardian) {
+            inc(&mut counts, "system_guardian_signals", guardian as f64);
+        }
+        if volcanic(scan) {
             inc(&mut counts, "system_volcanic_worlds", 1.0);
         }
-        match value_str(&scan, "PlanetClass").unwrap_or("") {
+        match value_str(scan, "PlanetClass").unwrap_or("") {
             "Earthlike body" => inc(&mut counts, "system_earthlike_worlds", 1.0),
             "Water world" => inc(&mut counts, "system_water_worlds", 1.0),
             "Ammonia world" => inc(&mut counts, "system_ammonia_worlds", 1.0),
@@ -177,15 +182,15 @@ pub fn refresh(tx: &Transaction<'_>, address: &str) -> rusqlite::Result<()> {
             ("biological", "system_biological_worlds", "system_biological_signals"),
             ("geological", "system_geological_worlds", "system_geological_signals"),
         ] {
-            let n = signal_count(&scan, kind);
+            let n = signal_count(scan, kind);
             if n > 0.0 {
                 inc(&mut counts, bodies, 1.0);
                 inc(&mut counts, totals, n);
             }
         }
-        record_organics(&scan, &mut species, &mut variants);
+        record_organics(scan, &mut species, &mut variants);
     }
-    drop(stmt);
+    inc(&mut counts, "system_fsd_material_coverage", f64::from(fsd_materials.count_ones()));
     inc(&mut counts, "system_organic_species", species.len() as f64);
     inc(&mut counts, "system_organic_variants", variants.len() as f64);
     let moon_hosts: i64 = tx.query_row(
@@ -201,6 +206,7 @@ pub fn refresh(tx: &Transaction<'_>, address: &str) -> rusqlite::Result<()> {
             params![address, metric, value],
         )?;
     }
+    crate::discovery::refresh_relationship_records(tx, address, &bodies)?;
     Ok(())
 }
 /// One-time backfill on existing catalogs, versioned independently of physical
@@ -258,40 +264,70 @@ pub fn available(conn: &Connection) -> rusqlite::Result<Vec<(String, i64)>> {
     }
     Ok(items)
 }
-pub fn leaderboard(conn: &Connection, metric: &str, ascending: bool) -> Result<RecordLeaderboard, String> {
+/// One bounded, competition-ranked page of a system-level leaderboard.
+/// System records have no host body; navigation fits the whole system.
+pub fn leaderboard_page(
+    conn: &Connection,
+    metric: &str,
+    ascending: bool,
+    offset: i64,
+    limit: i64,
+) -> Result<RecordLeaderboard, String> {
+    let (start, window) = crate::records::page_window(offset, limit)?;
+    let system_row = |address: String, name: String, value: f64, key: f64| OrderedRow {
+        holder: RecordHolder {
+            system_address: address,
+            system_name: name.clone(),
+            body_id: None,
+            body_name: name,
+            body_scanned: false,
+            body_scope: "system".into(),
+            planet_class: None,
+            value,
+            rank: 0,
+            tied: false,
+        },
+        key,
+    };
     if metric == DISTANCE_METRIC {
+        // Always farthest first (the UI offers no reverse for this category).
+        // Ranks and ties use the exact squared distance the ORDER BY uses.
         let count: i64 = conn
             .query_row("SELECT COUNT(*) FROM system_coordinates WHERE conflict_detected=0", [], |row| row.get(0))
             .map_err(|e| e.to_string())?;
         let mut stmt = conn
             .prepare(
-                "SELECT c.system_address,s.name,
-               c.x*c.x + c.y*c.y + c.z*c.z AS distance_squared
-             FROM system_coordinates c JOIN systems s ON s.address=c.system_address
-             WHERE c.conflict_detected=0
-             ORDER BY distance_squared DESC,c.system_address ASC LIMIT 5",
+                "SELECT c.system_address,COALESCE(s.name,c.system_address),
+                    c.x*c.x + c.y*c.y + c.z*c.z AS distance_squared
+                 FROM system_coordinates c LEFT JOIN systems s ON s.address=c.system_address
+                 WHERE c.conflict_detected=0
+                 ORDER BY distance_squared DESC,c.system_address ASC LIMIT ?1 OFFSET ?2",
             )
             .map_err(|e| e.to_string())?;
-        let entries = stmt
-            .query_map([], |row| {
-                let address: String = row.get(0)?;
-                let name: String = row.get(1)?;
+        let rows = stmt
+            .query_map(params![window, start], |row| {
                 let square: f64 = row.get(2)?;
-                Ok(RecordHolder {
-                    system_address: address,
-                    system_name: name.clone(),
-                    body_id: None,
-                    body_name: name,
-                    body_scanned: false,
-                    body_scope: "system".into(),
-                    planet_class: None,
-                    value: square.max(0.0).sqrt(),
-                })
+                Ok(system_row(row.get(0)?, row.get(1)?, square.max(0.0).sqrt(), square))
             })
             .map_err(|e| e.to_string())?
             .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(|e| e.to_string())?;
-        return Ok(RecordLeaderboard { metric: metric.into(), qualifying_bodies: count, entries });
+        let entries = rank_page(offset, limit, rows, |key| {
+            conn.query_row(
+                "SELECT COUNT(*) FROM system_coordinates
+                 WHERE conflict_detected=0 AND x*x + y*y + z*z > ?1",
+                [key],
+                |row| row.get(0),
+            )
+            .map_err(|e| e.to_string())
+        })?;
+        return Ok(RecordLeaderboard {
+            metric: metric.into(),
+            qualifying_bodies: count,
+            offset,
+            generation: 0,
+            entries,
+        });
     }
     if !metric.starts_with("system_") {
         return Err("Invalid system record category".into());
@@ -299,33 +335,32 @@ pub fn leaderboard(conn: &Connection, metric: &str, ascending: bool) -> Result<R
     let count: i64 = conn
         .query_row("SELECT COUNT(*) FROM record_system_metrics WHERE metric=?1", [metric], |row| row.get(0))
         .map_err(|e| e.to_string())?;
-    let direction = if ascending { "ASC" } else { "DESC" };
+    let (direction, ahead) = if ascending { ("ASC", "<") } else { ("DESC", ">") };
     let sql = format!(
-        "SELECT r.system_address,s.name,r.value
-         FROM record_system_metrics r JOIN systems s ON s.address=r.system_address
-         WHERE r.metric=?1
-         ORDER BY r.value {direction},r.system_address ASC LIMIT 5"
+        "SELECT r.system_address,COALESCE(s.name,r.system_address),r.value
+         FROM (SELECT system_address,value FROM record_system_metrics WHERE metric=?1
+               ORDER BY value {direction},system_address ASC LIMIT ?2 OFFSET ?3) r
+         LEFT JOIN systems s ON s.address=r.system_address
+         ORDER BY r.value {direction},r.system_address ASC"
     );
     let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
-    let entries = stmt
-        .query_map([metric], |row| {
-            let address: String = row.get(0)?;
-            let name: String = row.get(1)?;
-            Ok(RecordHolder {
-                system_address: address,
-                system_name: name.clone(),
-                body_id: None,
-                body_name: name,
-                body_scanned: false,
-                value: row.get(2)?,
-                body_scope: "system".into(),
-                planet_class: None,
-            })
+    let rows = stmt
+        .query_map(params![metric, window, start], |row| {
+            let value: f64 = row.get(2)?;
+            Ok(system_row(row.get(0)?, row.get(1)?, value, value))
         })
         .map_err(|e| e.to_string())?
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(|e| e.to_string())?;
-    Ok(RecordLeaderboard { metric: metric.into(), qualifying_bodies: count, entries })
+    let entries = rank_page(offset, limit, rows, |key| {
+        conn.query_row(
+            &format!("SELECT COUNT(*) FROM record_system_metrics WHERE metric=?1 AND value{ahead}?2"),
+            params![metric, key],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())
+    })?;
+    Ok(RecordLeaderboard { metric: metric.into(), qualifying_bodies: count, offset, generation: 0, entries })
 }
 
 /// Tests deliberately use the in-memory journal catalog schema and do not
@@ -346,6 +381,7 @@ mod tests {
                PRIMARY KEY(system_address,moon_id)) WITHOUT ROWID;",
         )
         .unwrap();
+        crate::records::initialize_tables(&conn).unwrap();
         let tx = conn.transaction().unwrap();
         for (id, kind, scan) in [
             (0, "Star", serde_json::json!({"event":"Scan","StarType":"G"})),
@@ -437,7 +473,7 @@ mod tests {
             )
             .unwrap();
         }
-        let result = leaderboard(&conn, DISTANCE_METRIC, false).unwrap();
+        let result = leaderboard_page(&conn, DISTANCE_METRIC, false, 0, 5).unwrap();
         assert_eq!(result.qualifying_bodies, 2);
         assert_eq!(result.entries.len(), 2);
         assert_eq!(result.entries[0].system_name, "Farthest");

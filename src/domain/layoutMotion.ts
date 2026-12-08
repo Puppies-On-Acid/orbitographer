@@ -146,24 +146,6 @@ export function scanOverviewFlightDuration(travelSceneUnits: number): number {
     baselineCameraFlightDuration(travelSceneUnits)));
 }
 
-/**
- * Detect a newly observed, positionable star/planet, not a routine journal
- * rescan of an existing world. Unknown ephemerides do not trigger a fake fit.
- * Inferred parents becoming actual Scan records count as newly observed.
- */
-export function hasNewPositionedBody(
-  previous: BodyTree, next: BodyTree,
-  positioned: ReadonlyMap<number, Vector3 | null>
-): boolean {
-  for (const body of next.nodes.values()) {
-    if (body.inferred || (body.kind !== 'Star' && body.kind !== 'Planet') ||
-        !positioned.get(body.id)) continue;
-    const old = previous.nodes.get(body.id);
-    if (!old || old.inferred) return true;
-  }
-  return false;
-}
-
 /** Fit a spherical system envelope into both vertical and horizontal FOVs. */
 export function overviewCameraDistance(
   reach: number, verticalFovDegrees: number, viewportAspect: number

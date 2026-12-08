@@ -1,0 +1,1099 @@
+{
+ "schema": "ggg-catalogue-1",
+ "attribution": "Confirmed Green Gas Giant catalogue data: EDGGG (https://ed-ggg.github.io/edggg/)",
+ "permission": "Used with the EDGGG maintainer’s permission (2026-12-05); attribution to the site. Data only: no photographs, artwork or code.",
+ "source": {
+  "site": "https://ed-ggg.github.io/edggg/",
+  "repository": "https://github.com/ed-ggg/edggg",
+  "commit": "ac1c4498516560a8dd0348a2f650e7a141fe4d2a",
+  "retrievedAt": "2026-12-05T17:08:58Z",
+  "files": {
+   "resources/gggjson.json": "fc06c6e1ddbf71b16402750a769826e8afe033de1cb1da86170d88f4045ab560",
+   "planets/*/index.html (per-page sha256 list)": "1f183fe4e1c98f2aedd39ce81cc71742a25c3f67d89b0b53bec19043dc2adeea"
+  },
+  "pages": 72
+ },
+ "note": "Published values are as displayed by EDGGG (temperature K, mass Earth masses, radius km, rounded by the site). No SystemAddress or BodyID is published: Orbitographer resolves identities against the user’s own journals by exact name, corroborated by recorded StarPos and planet class.",
+ "entries": [
+  {
+   "number": 1,
+   "system": "Shaulai DL-P d5-274",
+   "body": "7",
+   "planetClass": "waterLife",
+   "starPos": [
+    -21382.65,
+    -0.84,
+    28866.6
+   ],
+   "temperatureK": 217.499985,
+   "massEM": 671.0673,
+   "radiusKm": 77074,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg1/"
+  },
+  {
+   "number": 2,
+   "system": "Blua Hypa HT-F d12-1226",
+   "body": "12",
+   "planetClass": "waterLife",
+   "starPos": [
+    -7010.28,
+    -184.62,
+    12817.6
+   ],
+   "temperatureK": 158,
+   "massEM": 5.4246,
+   "radiusKm": 15740,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg2/"
+  },
+  {
+   "number": 3,
+   "system": "Bleia Dryiae HF-W b35-1",
+   "body": "2",
+   "planetClass": "waterLife",
+   "starPos": [
+    -836.4,
+    -112.56,
+    4826.15
+   ],
+   "temperatureK": 176.666656,
+   "massEM": 763.0101,
+   "radiusKm": 77256,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg3/"
+  },
+  {
+   "number": 4,
+   "system": "Col 285 Sector VU-M c8-1",
+   "body": "4",
+   "planetClass": "ammoniaLife",
+   "starPos": [
+    138.34375,
+    264.71875,
+    -22.6875
+   ],
+   "temperatureK": 133.510468,
+   "massEM": 230.4359,
+   "radiusKm": 66744,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg4/"
+  },
+  {
+   "number": 5,
+   "system": "Eol Prou KW-L c8-32",
+   "body": "4",
+   "planetClass": "waterLife",
+   "starPos": [
+    -9581.68,
+    -932.21,
+    19788.59
+   ],
+   "temperatureK": 158,
+   "massEM": 389.0482,
+   "radiusKm": 74428,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg5/"
+  },
+  {
+   "number": 6,
+   "system": "Floasly TE-X d2-25",
+   "body": "B 1",
+   "planetClass": "gas3",
+   "starPos": [
+    -17387.15625,
+    -219.5,
+    14558
+   ],
+   "temperatureK": 610,
+   "massEM": 2053.4307,
+   "radiusKm": 72845,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg6/"
+  },
+  {
+   "number": 7,
+   "system": "Eafoff LN-Q d6-0",
+   "body": "1",
+   "planetClass": "gas1",
+   "starPos": [
+    8729,
+    1209,
+    -5599
+   ],
+   "temperatureK": 128.90947,
+   "massEM": 114.6215,
+   "radiusKm": 60188,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg7/"
+  },
+  {
+   "number": 8,
+   "system": "Dryooe Prou FF-Z d696",
+   "body": "5",
+   "planetClass": "waterLife",
+   "starPos": [
+    -9378,
+    -861,
+    20787
+   ],
+   "temperatureK": 176.666687,
+   "massEM": 4.3562,
+   "radiusKm": 21810,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg8/"
+  },
+  {
+   "number": 9,
+   "system": "Eimbaith LW-W e1-290",
+   "body": "7",
+   "planetClass": "waterGiant",
+   "starPos": [
+    -1421,
+    1618,
+    30063
+   ],
+   "temperatureK": 158,
+   "massEM": 23.5555,
+   "radiusKm": 18264,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg9/"
+  },
+  {
+   "number": 10,
+   "system": "Bleia Dryoae UV-C c29-52",
+   "body": "3",
+   "planetClass": "gas1",
+   "starPos": [
+    6607.96875,
+    -109.25,
+    5309.1875
+   ],
+   "temperatureK": 109.874001,
+   "massEM": 20.4406,
+   "radiusKm": 24617,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg10/"
+  },
+  {
+   "number": 11,
+   "system": "Boelts XH-C c29-854",
+   "body": "AB 1",
+   "planetClass": "gas2",
+   "starPos": [
+    -6571,
+    -233,
+    16823
+   ],
+   "temperatureK": 225.990601,
+   "massEM": 878.8597,
+   "radiusKm": 77048,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg11/"
+  },
+  {
+   "number": 12,
+   "system": "Gongae QW-L c24-0",
+   "body": "2",
+   "planetClass": "gas3",
+   "starPos": [
+    -383,
+    -101,
+    -8980
+   ],
+   "temperatureK": 640,
+   "massEM": 2226.2751,
+   "radiusKm": 72587,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg12/"
+  },
+  {
+   "number": 13,
+   "system": "Nyeajaae IT-M c9-19",
+   "body": "3",
+   "planetClass": "gas1",
+   "starPos": [
+    -3329,
+    -361,
+    7049
+   ],
+   "temperatureK": 135.434097,
+   "massEM": 362.599,
+   "radiusKm": 73738,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg13/"
+  },
+  {
+   "number": 14,
+   "system": "Eor Aowsy GR-W e1-1381",
+   "body": "AB 1",
+   "planetClass": "gas4",
+   "starPos": [
+    -5099.75,
+    141.25,
+    17269.78125
+   ],
+   "temperatureK": 1149.999878,
+   "massEM": 3749.6399,
+   "radiusKm": 64789,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg14/"
+  },
+  {
+   "number": 15,
+   "system": "Byoomao JC-B d1-3681",
+   "body": "3",
+   "planetClass": "gas3",
+   "starPos": [
+    -592.46875,
+    -58.65625,
+    24669.875
+   ],
+   "temperatureK": 700,
+   "massEM": 2175.3752,
+   "radiusKm": 72338,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg15/"
+  },
+  {
+   "number": 16,
+   "system": "Hypao Chraea VQ-T d4-8",
+   "body": "B 1",
+   "planetClass": "ammoniaLife",
+   "starPos": [
+    -28131.46875,
+    1034.53125,
+    32664.3125
+   ],
+   "temperatureK": 102.23452,
+   "massEM": 129.1025,
+   "radiusKm": 63452,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg16/"
+  },
+  {
+   "number": 17,
+   "system": "Byoomi XE-X d2-7844",
+   "body": "4",
+   "planetClass": "ammoniaLife",
+   "starPos": [
+    -1697.4375,
+    -195.03125,
+    24794.40625
+   ],
+   "temperatureK": 133.438171,
+   "massEM": 10.2565,
+   "radiusKm": 31990,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg17/"
+  },
+  {
+   "number": 18,
+   "system": "Cryaa Ain ZJ-R e4-4",
+   "body": "A 3",
+   "planetClass": "gas2",
+   "starPos": [
+    1101.84375,
+    2824,
+    15153.75
+   ],
+   "temperatureK": 157.798843,
+   "massEM": 30.5117,
+   "radiusKm": 44835,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg18/"
+  },
+  {
+   "number": 19,
+   "system": "Synookio EI-J d9-1",
+   "body": "7",
+   "planetClass": "gas1",
+   "starPos": [
+    -60.625,
+    384.25,
+    12546.75
+   ],
+   "temperatureK": 119.986717,
+   "massEM": 21.2161,
+   "radiusKm": 20796,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg19/"
+  },
+  {
+   "number": 20,
+   "system": "Squern AF-N c21-0",
+   "body": "4",
+   "planetClass": "gas1",
+   "starPos": [
+    13949,
+    -934.6875,
+    26758
+   ],
+   "temperatureK": 90.14109,
+   "massEM": 11.3108,
+   "radiusKm": 27124,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg20/"
+  },
+  {
+   "number": 21,
+   "system": "Praea Euq VP-M c21-1",
+   "body": "1",
+   "planetClass": "gas3",
+   "starPos": [
+    716.40625,
+    239.09375,
+    1166.25
+   ],
+   "temperatureK": 610,
+   "massEM": 2205.0381,
+   "radiusKm": 72669,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg21/"
+  },
+  {
+   "number": 22,
+   "system": "Wembaei UM-A b57-4",
+   "body": "1",
+   "planetClass": "gas3",
+   "starPos": [
+    -23334.28125,
+    -865.25,
+    24478.9375
+   ],
+   "temperatureK": 299.305664,
+   "massEM": 954.1045,
+   "radiusKm": 77557,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg22/"
+  },
+  {
+   "number": 23,
+   "system": "Syrive KR-W d1-144",
+   "body": "6",
+   "planetClass": "gas2",
+   "starPos": [
+    2877.84375,
+    59.6875,
+    54203.9375
+   ],
+   "temperatureK": 238.65065,
+   "massEM": 656.3364,
+   "radiusKm": 76603,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg23/"
+  },
+  {
+   "number": 24,
+   "system": "Flyue Bloae QN-Y c2-0",
+   "body": "C 1",
+   "planetClass": "gas2",
+   "starPos": [
+    -10844.1875,
+    -504.125,
+    47701.125
+   ],
+   "temperatureK": 213.91156,
+   "massEM": 593.7786,
+   "radiusKm": 76391,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg24/"
+  },
+  {
+   "number": 25,
+   "system": "Pru Thae BF-C c27-1",
+   "body": "1",
+   "planetClass": "gas2",
+   "starPos": [
+    9016.3125,
+    256.8125,
+    -1163.125
+   ],
+   "temperatureK": 217.87532,
+   "massEM": 412.2899,
+   "radiusKm": 74043,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg25/"
+  },
+  {
+   "number": 26,
+   "system": "Pheia Aewsy LV-Y d11",
+   "body": "B 4",
+   "planetClass": "gas1",
+   "starPos": [
+    1039.0625,
+    240.46875,
+    -7358.875
+   ],
+   "temperatureK": 126.062111,
+   "massEM": 212.0347,
+   "radiusKm": 67972,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg26/"
+  },
+  {
+   "number": 27,
+   "system": "Eodgorph LM-W e1-167",
+   "body": "BCD 8",
+   "planetClass": "gas3",
+   "starPos": [
+    -5923.46875,
+    97.8125,
+    10857.40625
+   ],
+   "temperatureK": 276.751648,
+   "massEM": 66.8083,
+   "radiusKm": 53855,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg27/"
+  },
+  {
+   "number": 28,
+   "system": "Slegi DH-J d10-27",
+   "body": "5",
+   "planetClass": "gas2",
+   "starPos": [
+    -1535.09375,
+    -128.28125,
+    -2699.6875
+   ],
+   "temperatureK": 206.818893,
+   "massEM": 41.959,
+   "radiusKm": 45085,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg28/"
+  },
+  {
+   "number": 29,
+   "system": "Boekh AO-H b27-33",
+   "body": "1",
+   "planetClass": "gas1",
+   "starPos": [
+    -10940.03125,
+    -598.8125,
+    16165.625
+   ],
+   "temperatureK": 117.776886,
+   "massEM": 491.4619,
+   "radiusKm": 75535,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg29/"
+  },
+  {
+   "number": 30,
+   "system": "Byoi Aewsy RZ-F d11-104",
+   "body": "1",
+   "planetClass": "waterLife",
+   "starPos": [
+    -5831.84375,
+    492.6875,
+    14029.84375
+   ],
+   "temperatureK": 176.666672,
+   "massEM": 587.8331,
+   "radiusKm": 76387,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg30/"
+  },
+  {
+   "number": 31,
+   "system": "Syrivu AN-M c7-2",
+   "body": "3",
+   "planetClass": "gas1",
+   "starPos": [
+    16353.15625,
+    118.625,
+    54298
+   ],
+   "temperatureK": 125.933167,
+   "massEM": 159.549,
+   "radiusKm": 65059,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg31/"
+  },
+  {
+   "number": 32,
+   "system": "Lysoovsky BH-L d8-26",
+   "body": "3",
+   "planetClass": "gas3",
+   "starPos": [
+    -6215,
+    461,
+    7362
+   ],
+   "temperatureK": 550,
+   "massEM": 1924.777,
+   "radiusKm": 73748,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg32/"
+  },
+  {
+   "number": 33,
+   "system": "Dryoea Prao FH-S d5-3063",
+   "body": "9",
+   "planetClass": "gas2",
+   "starPos": [
+    3448.3125,
+    -94.75,
+    21220.78125
+   ],
+   "temperatureK": 164.465302,
+   "massEM": 103.1566,
+   "radiusKm": 53166,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg33/"
+  },
+  {
+   "number": 34,
+   "system": "Noijo YG-T d4-97",
+   "body": "A 1",
+   "planetClass": "gas2",
+   "starPos": [
+    2537.09375,
+    2197.40625,
+    32665.84375
+   ],
+   "temperatureK": 160.396164,
+   "massEM": 291.4802,
+   "radiusKm": 72125,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg34/"
+  },
+  {
+   "number": 35,
+   "system": "Pro Flee UY-Q c18-0",
+   "body": "2",
+   "planetClass": "gas1",
+   "starPos": [
+    -38944.65625,
+    17.03125,
+    39415.4375
+   ],
+   "temperatureK": 129.582138,
+   "massEM": 130.6178,
+   "radiusKm": 64117,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg35/"
+  },
+  {
+   "number": 36,
+   "system": "Oochody AA-Y c17-1",
+   "body": "2",
+   "planetClass": "gas1",
+   "starPos": [
+    -3570.15625,
+    -141.71875,
+    -1566.90625
+   ],
+   "temperatureK": 137.307129,
+   "massEM": 3.8678,
+   "radiusKm": 18945,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg36/"
+  },
+  {
+   "number": 37,
+   "system": "Gludgoea AA-A e25",
+   "body": "ABCD 3",
+   "planetClass": "gas3",
+   "starPos": [
+    -3865.96875,
+    29.09375,
+    -4804.75
+   ],
+   "temperatureK": 580,
+   "massEM": 1663.3035,
+   "radiusKm": 74923,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg37/"
+  },
+  {
+   "number": 38,
+   "system": "Vegnao PA-S c6-43",
+   "body": "3",
+   "planetClass": "gas1",
+   "starPos": [
+    4059.59375,
+    927.25,
+    36366.375
+   ],
+   "temperatureK": 113.841248,
+   "massEM": 306.239,
+   "radiusKm": 72590,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg38/"
+  },
+  {
+   "number": 39,
+   "system": "Boelts QJ-Y d1-1149",
+   "body": "5",
+   "planetClass": "waterLife",
+   "starPos": [
+    -7538.34375,
+    -452.15625,
+    15799.40625
+   ],
+   "temperatureK": 176.666656,
+   "massEM": 19.0608,
+   "radiusKm": 28011,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg39/"
+  },
+  {
+   "number": 40,
+   "system": "Floawns FX-L b36-24",
+   "body": "1",
+   "planetClass": "ammoniaLife",
+   "starPos": [
+    1372.1875,
+    -1018.375,
+    15092.125
+   ],
+   "temperatureK": 121.179939,
+   "massEM": 450.1209,
+   "radiusKm": 75689,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg40/"
+  },
+  {
+   "number": 41,
+   "system": "Blaa Hype TF-V d3-144",
+   "body": "3",
+   "planetClass": "gas3",
+   "starPos": [
+    3895.5625,
+    -272.0625,
+    12128.1875
+   ],
+   "temperatureK": 370,
+   "massEM": 409.0508,
+   "radiusKm": 74817,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg41/"
+  },
+  {
+   "number": 42,
+   "system": "Thaileia PJ-O d7-74",
+   "body": "D 3",
+   "planetClass": "waterLife",
+   "starPos": [
+    718.0625,
+    -198,
+    4705.53125
+   ],
+   "temperatureK": 176.666641,
+   "massEM": 273.4926,
+   "radiusKm": 70644,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg42/"
+  },
+  {
+   "number": 43,
+   "system": "Dryooe Groa QX-F c16",
+   "body": "A 7",
+   "planetClass": "gas1",
+   "starPos": [
+    -19504.28125,
+    -53.0625,
+    30964.5
+   ],
+   "temperatureK": 120.72538,
+   "massEM": 83.1779,
+   "radiusKm": 57643,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg43/"
+  },
+  {
+   "number": 44,
+   "system": "Plieliae SM-C c29-11",
+   "body": "B 3",
+   "planetClass": "gas2",
+   "starPos": [
+    6116.34375,
+    -218,
+    9136.71875
+   ],
+   "temperatureK": 174.249985,
+   "massEM": 430.688,
+   "radiusKm": 74998,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg44/"
+  },
+  {
+   "number": 45,
+   "system": "Plaa Ain YH-G b13-0",
+   "body": "A 8",
+   "planetClass": "gas1",
+   "starPos": [
+    861.875,
+    497.71875,
+    9461.40625
+   ],
+   "temperatureK": 132.010391,
+   "massEM": 348.7041,
+   "radiusKm": 73563,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg45/"
+  },
+  {
+   "number": 46,
+   "system": "Graea Hypue BX-U b6-0",
+   "body": "AB 3",
+   "planetClass": "gas2",
+   "starPos": [
+    -868.5,
+    -534.3125,
+    13163.4375
+   ],
+   "temperatureK": 204.975662,
+   "massEM": 977.7632,
+   "radiusKm": 76278,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg46/"
+  },
+  {
+   "number": 47,
+   "system": "Pyroifoea SS-Y b15-0",
+   "body": "11",
+   "planetClass": "waterLife",
+   "starPos": [
+    3098.0625,
+    -1020.59375,
+    5677.1875
+   ],
+   "temperatureK": 176.666656,
+   "massEM": 570.8633,
+   "radiusKm": 76344,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg47/"
+  },
+  {
+   "number": 48,
+   "system": "Byoomao LY-G d11-9374",
+   "body": "A 4",
+   "planetClass": "gas3",
+   "starPos": [
+    -426.46875,
+    -351.9375,
+    25499.59375
+   ],
+   "temperatureK": 640,
+   "massEM": 2263.1943,
+   "radiusKm": 71709,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg48/"
+  },
+  {
+   "number": 49,
+   "system": "Flyiedge KA-V b8-5",
+   "body": "3",
+   "planetClass": "gas1",
+   "starPos": [
+    -3936.65625,
+    -158.59375,
+    8075.53125
+   ],
+   "temperatureK": 122.29538,
+   "massEM": 288.4954,
+   "radiusKm": 71704,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg49/"
+  },
+  {
+   "number": 50,
+   "system": "Ploi Thua AY-T b3-0",
+   "body": "2",
+   "planetClass": "ammoniaLife",
+   "starPos": [
+    -941.09375,
+    76.5,
+    -3543.09375
+   ],
+   "temperatureK": 107.355812,
+   "massEM": 485.3935,
+   "radiusKm": 75752,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg50/"
+  },
+  {
+   "number": 51,
+   "system": "Dryooe Flyou XS-Z c14-199",
+   "body": "4",
+   "planetClass": "gas1",
+   "starPos": [
+    -9042.4375,
+    -873.90625,
+    18789.75
+   ],
+   "temperatureK": 85.945335,
+   "massEM": 43.1285,
+   "radiusKm": 46983,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg51/"
+  },
+  {
+   "number": 52,
+   "system": "Blu Thua IS-B c13-6",
+   "body": "2",
+   "planetClass": "gas2",
+   "starPos": [
+    276.9375,
+    68.5,
+    2056.78125
+   ],
+   "temperatureK": 228.357773,
+   "massEM": 890.243,
+   "radiusKm": 76686,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg52/"
+  },
+  {
+   "number": 53,
+   "system": "Wregoe ND-Z d1-0",
+   "body": "C 7",
+   "planetClass": "gas1",
+   "starPos": [
+    547.96875,
+    1170.8125,
+    -847.28125
+   ],
+   "temperatureK": 83.943596,
+   "massEM": 28.4921,
+   "radiusKm": 34607,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg53/"
+  },
+  {
+   "number": 54,
+   "system": "Eos Aowsy FG-Y d747",
+   "body": "BC 4",
+   "planetClass": "gas1",
+   "starPos": [
+    35.59375,
+    -22.46875,
+    16959.63
+   ],
+   "temperatureK": 89.193558,
+   "massEM": 174.9452,
+   "radiusKm": 63590,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg54/"
+  },
+  {
+   "number": 55,
+   "system": "Braisoo HD-Q d6-11",
+   "body": "9",
+   "planetClass": "gas2",
+   "starPos": [
+    11899.90625,
+    -230.03125,
+    31540.125
+   ],
+   "temperatureK": 217.840744,
+   "massEM": 712.9198,
+   "radiusKm": 69977,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg55/"
+  },
+  {
+   "number": 56,
+   "system": "Eowyg Ail DR-V d2-0",
+   "body": "A 1",
+   "planetClass": "gas1",
+   "starPos": [
+    -17842.8125,
+    419.46875,
+    -11033.90625
+   ],
+   "temperatureK": 130,
+   "massEM": 23.3793,
+   "radiusKm": 22367,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg56/"
+  },
+  {
+   "number": 57,
+   "system": "Nyuena AC-B d14-245",
+   "body": "7",
+   "planetClass": "gas1",
+   "starPos": [
+    622.59375,
+    1936.6875,
+    27076
+   ],
+   "temperatureK": 130.000015,
+   "massEM": 18.1542,
+   "radiusKm": 17025,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg57/"
+  },
+  {
+   "number": 58,
+   "system": "Ploea Eurl KQ-B c27-7",
+   "body": "2",
+   "planetClass": "gas1",
+   "starPos": [
+    2741.09375,
+    141.59375,
+    128.5937
+   ],
+   "temperatureK": 100.046646,
+   "massEM": 49.248,
+   "radiusKm": 50329,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg58/"
+  },
+  {
+   "number": 59,
+   "system": "Phrio Hype BB-W e2-8",
+   "body": "12 a",
+   "planetClass": "gas3",
+   "starPos": [
+    4380.59375,
+    -145.875,
+    -6854.5625
+   ],
+   "temperatureK": 670,
+   "massEM": 1107.7173,
+   "radiusKm": 77486,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg59/"
+  },
+  {
+   "number": 60,
+   "system": "Shrogaae CW-L c8-87",
+   "body": "5",
+   "planetClass": "gas3",
+   "starPos": [
+    4205.03125,
+    336.625,
+    21087.6875
+   ],
+   "temperatureK": 640,
+   "massEM": 2617.6047,
+   "radiusKm": 70333,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg60/"
+  },
+  {
+   "number": 61,
+   "system": "Wredgo BQ-Y f0",
+   "body": "D 8 a",
+   "planetClass": "gas4",
+   "starPos": [
+    -12402.6875,
+    927.5,
+    -475.78125
+   ],
+   "temperatureK": 1150,
+   "massEM": 491.6725,
+   "radiusKm": 76225,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg61/"
+  },
+  {
+   "number": 62,
+   "system": "Phraa Eaec ER-I c11-1",
+   "body": "11",
+   "planetClass": "gas1",
+   "starPos": [
+    -1739.125,
+    -499.4375,
+    -4411.46875
+   ],
+   "temperatureK": 77.450478,
+   "massEM": 43.3447,
+   "radiusKm": 47203,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg62/"
+  },
+  {
+   "number": 63,
+   "system": "Juenoea JN-J d9-7667",
+   "body": "AB 5",
+   "planetClass": "gas2",
+   "starPos": [
+    -5838.4375,
+    -797.781,
+    26692.4375
+   ],
+   "temperatureK": 166.724182,
+   "massEM": 95.0729,
+   "radiusKm": 52542,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg63/"
+  },
+  {
+   "number": 64,
+   "system": "Aemonz UT-R d4-36",
+   "body": "10 a",
+   "planetClass": "waterLife",
+   "starPos": [
+    4283.46875,
+    -1050.0625,
+    33920.6875
+   ],
+   "temperatureK": 176.666702,
+   "massEM": 408.5326,
+   "radiusKm": 75063,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg64/"
+  },
+  {
+   "number": 65,
+   "system": "Systimbu WJ-R e4-720",
+   "body": "10",
+   "planetClass": "gas1",
+   "starPos": [
+    -595.4375,
+    -1012.28125,
+    27968.6875
+   ],
+   "temperatureK": 87.11924,
+   "massEM": 243.551,
+   "radiusKm": 60575,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg65/"
+  },
+  {
+   "number": 66,
+   "system": "Dryaa Blou ER-V d2-2967",
+   "body": "A 1",
+   "planetClass": "gas1",
+   "starPos": [
+    -2444.4,
+    -831.625,
+    28656.59
+   ],
+   "temperatureK": 91.617615,
+   "massEM": 283.8759,
+   "radiusKm": 67503,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg66/"
+  },
+  {
+   "number": 67,
+   "system": "Phraa Flya HY-S c20-59",
+   "body": "2",
+   "planetClass": "waterLife",
+   "starPos": [
+    1178,
+    -1370.125,
+    24161.468
+   ],
+   "temperatureK": 176.666687,
+   "massEM": 33.3058,
+   "radiusKm": 45965,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg67/"
+  },
+  {
+   "number": 68,
+   "system": "Eoch Flyuae IN-J d9-1112",
+   "body": "AB 5",
+   "planetClass": "waterLife",
+   "starPos": [
+    -8479.218,
+    -813.656,
+    17655.406
+   ],
+   "temperatureK": 158,
+   "massEM": 99.8333,
+   "radiusKm": 51620,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg68/"
+  },
+  {
+   "number": 69,
+   "system": "Blaa Phoe NP-T c5-198",
+   "body": "4",
+   "planetClass": "gas2",
+   "starPos": [
+    -6153,
+    -400.8125,
+    14563.875
+   ],
+   "temperatureK": 189.794601,
+   "massEM": 701.7453,
+   "radiusKm": 77175,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg69/"
+  },
+  {
+   "number": 70,
+   "system": "Phrio Phoea DM-U c19-5",
+   "body": "6",
+   "planetClass": "gas2",
+   "starPos": [
+    3903.718,
+    -130.343,
+    -4034.09
+   ],
+   "temperatureK": 208.526474,
+   "massEM": 765.2097,
+   "radiusKm": 76393,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg70/"
+  },
+  {
+   "number": 71,
+   "system": "M17 Sector CF-Y c1-23",
+   "body": "2",
+   "planetClass": "gas1",
+   "starPos": [
+    -933.68,
+    -1.81,
+    3862.5
+   ],
+   "temperatureK": 133.998352,
+   "massEM": 220.3668,
+   "radiusKm": 66636,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg71/"
+  },
+  {
+   "number": 72,
+   "system": "Cyoilz JM-N b26-0",
+   "body": "1",
+   "planetClass": "waterLife",
+   "starPos": [
+    -4435.37,
+    -148.812,
+    -6885.18
+   ],
+   "temperatureK": 242.000015,
+   "massEM": 1084.209,
+   "radiusKm": 77259,
+   "page": "https://ed-ggg.github.io/edggg/planets/ggg72/"
+  }
+ ]
+}
