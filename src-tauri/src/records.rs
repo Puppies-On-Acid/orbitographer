@@ -1,7 +1,8 @@
 //! Journal-grounded personal Galactic Records. Entirely local SQLite data;
 //! rank one unique SystemAddress (decimal TEXT) + BodyID, never scan events.
-use rusqlite::{params, Connection, OptionalExtension, Transaction};
-use serde::Serialize;
+use rusqlite::types::Value as SqlValue;
+use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -26,16 +27,40 @@ pub struct RecordHolder {
     pub value: f64,
     pub body_scope: String,
     pub planet_class: Option<String>,
+    /// Competition rank (1, 1, 3) across the complete filtered population.
+    pub rank: i64,
+    /// Another holder in the complete population shares this exact value.
+    pub tied: bool,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RecordLeaderboard {
     pub metric: String,
     pub qualifying_bodies: i64,
+    /// Row position of the first entry in the complete ordered population.
+    pub offset: i64,
+    /// Catalog record generation of the snapshot this page was read from.
+    /// Pages with different generations come from different database states
+    /// and must never be shown together.
+    pub generation: i64,
     pub entries: Vec<RecordHolder>,
 }
 
-/// One top-five record held by a real scanned body in this system.
+/// Where one holder sits in an ordered leaderboard population (Issue #162
+/// UI-05). `index` is its exact row position (rows ranked ahead of it plus
+/// earlier holders of the same value in the deterministic secondary order),
+/// not rank minus one; None when the holder no longer qualifies.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordPosition {
+    pub generation: i64,
+    pub total: i64,
+    pub index: Option<i64>,
+    pub rank: Option<i64>,
+    pub tied: bool,
+}
+
+/// One top-ten (competition rank) record held by a real scanned body in this system.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BodyRecordBadge {
@@ -44,6 +69,36 @@ pub struct BodyRecordBadge {
     pub rank: usize,
     pub value: f64,
     pub tied: bool,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RecordBadgeMode {
+    Notable,
+    All,
+    Unique,
+    Off,
+}
+
+impl RecordBadgeMode {
+    // Read one more holder than the cutoff to distinguish an oversized tie.
+    // All only needs to know whether the value is shared.
+    fn tie_probe_limit(self) -> Option<i64> {
+        match self {
+            Self::Notable => Some(11),
+            Self::All | Self::Unique => Some(2),
+            Self::Off => None,
+        }
+    }
+
+    fn includes(self, equal: i64) -> bool {
+        match self {
+            Self::Notable => equal <= 10,
+            Self::All => true,
+            Self::Unique => equal == 1,
+            Self::Off => false,
+        }
+    }
 }
 
 /// Rebuild once on upgrade from merged body Scans, not journal replay. Runtime
@@ -62,8 +117,6 @@ pub fn initialize_tables(conn: &Connection) -> rusqlite::Result<()> {
          ) WITHOUT ROWID;
          CREATE INDEX IF NOT EXISTS record_metrics_rank_idx
            ON record_metrics(metric,body_scope,planet_class,value DESC);
-         CREATE INDEX IF NOT EXISTS record_metrics_global_rank_idx
-           ON record_metrics(metric,value DESC,system_address,body_id);
          CREATE TABLE IF NOT EXISTS record_system_metrics (
            system_address TEXT NOT NULL,
            metric TEXT NOT NULL,
@@ -82,7 +135,7 @@ pub fn initialize_tables(conn: &Connection) -> rusqlite::Result<()> {
            ON record_moon_links(system_address,host_id);",
     )
 }
-const RECORD_INDEX_VERSION: &str = "2";
+const RECORD_INDEX_VERSION: &str = "3";
 
 pub fn backfill_with_progress(tx: &Transaction<'_>, progress: &mut dyn FnMut(u64, u64)) -> rusqlite::Result<bool> {
     let version: Option<String> = tx
@@ -97,6 +150,9 @@ pub fn backfill_with_progress(tx: &Transaction<'_>, progress: &mut dyn FnMut(u64
         progress(0, total);
     }
     tx.execute("DELETE FROM record_metrics", [])?;
+    // Relationship records share this table; a full body rebuild also
+    // invalidates system summaries before the import transaction publishes.
+    tx.execute("DELETE FROM settings WHERE key='record_system_counts_version'", [])?;
     tx.execute("DELETE FROM record_moon_links", [])?;
     // Stream existing bodies row by row instead of cloning the complete
     // owner's Scan JSON catalog into RAM during the one-time index migration.
@@ -267,6 +323,22 @@ pub fn update_body(tx: &Transaction<'_>, address: &str, id: i64, kind: &str, sca
         add("world_mass", mass, true);
         add("world_gravity", observed_number(scan, "SurfaceGravity"), true);
         add("world_pressure", observed_number(scan, "SurfacePressure"), true);
+        if scan["Landable"].as_bool() == Some(true) {
+            add("world_landable_radius", radius, true);
+            add("world_landable_gravity", observed_number(scan, "SurfaceGravity"), true);
+            add(
+                "world_landable_eccentricity",
+                observed_number(scan, "Eccentricity").filter(|e| (0.0..1.0).contains(e)),
+                false,
+            );
+        }
+        if scan["TidalLock"].as_bool() == Some(false) {
+            add("world_nonlocked_rotation_period", observed_number(scan, "RotationPeriod").map(f64::abs), true);
+        }
+        let guardian = crate::discovery::guardian_count(scan);
+        if (1..=1_000_000).contains(&guardian) {
+            add("world_guardian_signals", Some(guardian as f64), true);
+        }
         if let (Some(r), Some(period)) =
             (radius, observed_number(scan, "RotationPeriod").map(f64::abs).filter(|v| *v > 0.0))
         {
@@ -388,6 +460,40 @@ pub fn update_body(tx: &Transaction<'_>, address: &str, id: i64, kind: &str, sca
 
 /// Keep UI queries resilient while a journal refresh briefly holds the
 /// SQLite write transaction. WAL readers never need to replay journal data.
+/// Run one response's statements inside a single short-lived DEFERRED read
+/// transaction. In WAL mode the snapshot is taken by the first read and every
+/// later statement (counts, page rows, rank counts) sees the same committed
+/// database state, even when a journal import commits meanwhile. The
+/// transaction ends (read-only rollback) as soon as the response is built;
+/// no snapshot is held across a browsing session.
+pub(crate) fn read_snapshot<T>(path: &Path, read: impl FnOnce(&Connection) -> Result<T, String>) -> Result<T, String> {
+    let mut conn = open_read(path).map_err(|e| e.to_string())?;
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Deferred).map_err(|e| e.to_string())?;
+    let value = read(&tx)?;
+    tx.rollback().map_err(|e| e.to_string())?;
+    Ok(value)
+}
+
+/// Monotonic record generation (settings `record_generation`), bumped by the
+/// journal import in the same transaction that changes leaderboard inputs.
+pub fn record_generation(conn: &Connection) -> rusqlite::Result<i64> {
+    conn.query_row(
+        "SELECT COALESCE((SELECT CAST(value AS INTEGER) FROM settings WHERE key='record_generation'),0)",
+        [],
+        |row| row.get(0),
+    )
+}
+
+/// Advance the record generation inside an import's write transaction.
+pub fn bump_record_generation(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    tx.execute(
+        "INSERT INTO settings(key,value) VALUES('record_generation','1')
+         ON CONFLICT(key) DO UPDATE SET value=CAST(CAST(value AS INTEGER)+1 AS TEXT)",
+        [],
+    )?;
+    Ok(())
+}
+
 fn open_read(path: &Path) -> rusqlite::Result<Connection> {
     let conn = Connection::open(path)?;
     conn.busy_timeout(std::time::Duration::from_secs(10))?;
@@ -429,21 +535,148 @@ pub fn planet_classes(path: &Path) -> rusqlite::Result<Vec<String>> {
     Ok(classes)
 }
 
-/// A bounded and whitelisted leaderboard. 'moon_count' ranks host planets;
-/// all other categories rank one cached Scan per unique SystemAddress/BodyID.
-pub fn leaderboard(
-    path: &Path,
-    metric: &str,
-    scope: &str,
-    planet_class: Option<&str>,
-    ascending: bool,
-) -> Result<RecordLeaderboard, String> {
+/// Largest leaderboard page a caller may request. Pages are bounded so a
+/// galactic-scale catalog never crosses the Tauri boundary in one response.
+pub const MAX_RECORD_PAGE: i64 = 200;
+/// Body badges cover every holder whose competition rank is ten or better,
+/// including every body tied at tenth place.
+pub const BADGE_RANK_LIMIT: i64 = 10;
+
+/// One row of an ordered record population and its exact ordering key. The
+/// key is the value the SQL ORDER BY uses (for Sol distance, the squared
+/// distance), so tie detection matches the database ordering exactly.
+pub(crate) struct OrderedRow {
+    pub holder: RecordHolder,
+    pub key: f64,
+}
+
+/// Competition ranks (1, 1, 3, 4) for one page of a deterministically ordered
+/// population. `window` starts one row BEFORE `offset` when `offset > 0` and
+/// extends one row past the page, so ties are detected across page edges.
+/// `count_better` returns how many rows of the WHOLE population rank strictly
+/// ahead of a key; it is only needed when a page starts inside a tie group.
+pub(crate) fn rank_page(
+    offset: i64,
+    limit: i64,
+    window: Vec<OrderedRow>,
+    count_better: impl FnOnce(f64) -> Result<i64, String>,
+) -> Result<Vec<RecordHolder>, String> {
+    let lead = usize::from(offset > 0);
+    if window.len() <= lead {
+        return Ok(Vec::new());
+    }
+    let keys: Vec<f64> = window.iter().map(|row| row.key).collect();
+    let end = (lead + limit.max(0) as usize).min(window.len());
+    let mut count_better = Some(count_better);
+    let mut ranks: Vec<i64> = Vec::with_capacity(end - lead);
+    for index in lead..end {
+        let key = keys[index];
+        let previous = index.checked_sub(1).map(|i| keys[i]);
+        let rank = if index == lead {
+            if previous == Some(key) {
+                // The page begins inside a tie group: count the population ahead.
+                let count = count_better.take().expect("first row is ranked once");
+                1 + count(key)?
+            } else {
+                offset + 1
+            }
+        } else if previous == Some(key) {
+            *ranks.last().expect("previous rank on this page")
+        } else {
+            offset + (index - lead) as i64 + 1
+        };
+        ranks.push(rank);
+    }
+    let mut rows = window;
+    let mut ranked = Vec::with_capacity(ranks.len());
+    for (position, mut row) in rows.drain(lead..end).enumerate() {
+        let index = lead + position;
+        let key = keys[index];
+        let tied = (index > 0 && keys[index - 1] == key) || keys.get(index + 1) == Some(&key);
+        row.holder.rank = ranks[position];
+        row.holder.tied = tied;
+        ranked.push(row.holder);
+    }
+    Ok(ranked)
+}
+
+/// Validate a requested page. Offsets are row positions in the ordered
+/// population; the window query reads one row before and after the page.
+pub(crate) fn page_window(offset: i64, limit: i64) -> Result<(i64, i64), String> {
+    if !(1..=MAX_RECORD_PAGE).contains(&limit) {
+        return Err("Unsupported record page size".into());
+    }
+    if !(0..=i64::from(i32::MAX)).contains(&offset) {
+        return Err("Unsupported record page offset".into());
+    }
+    let start = (offset - 1).max(0);
+    Ok((start, limit + 1 + i64::from(offset > 0)))
+}
+
+fn validate_metric(metric: &str) -> Result<(), String> {
     if metric.len() > 64
         || metric.is_empty()
         || !metric.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
     {
         return Err("Unsupported record category".into());
     }
+    Ok(())
+}
+
+/// The WHERE clause for one body-metric population. Clauses are fixed SQL
+/// fragments; every user value is a bound parameter. Omitting unused filters
+/// (rather than `?='all' OR ...`) lets SQLite choose the matching rank index.
+fn body_population(metric: &str, scope: &str, class: &str) -> (String, Vec<SqlValue>) {
+    let mut binds = vec![SqlValue::Text(metric.into())];
+    let mut clause = String::from("metric=?1");
+    if scope != "all" {
+        binds.push(SqlValue::Text(scope.into()));
+        // Scope alone: the unary `+` keeps SQLite on the value-ordered page
+        // index (filtering inside it) instead of the (metric, body_scope,
+        // planet_class) index, which cannot provide value order and would sort
+        // the whole scope population for every page. Scope + class keeps that
+        // index, which is already ordered by value for an exact class.
+        let column = if class.is_empty() { "+body_scope" } else { "body_scope" };
+        clause.push_str(&format!(" AND {column}=?{}", binds.len()));
+    }
+    if !class.is_empty() {
+        binds.push(SqlValue::Text(class.into()));
+        clause.push_str(&format!(" AND planet_class=?{}", binds.len()));
+    }
+    (clause, binds)
+}
+
+/// Component scope/class is not a property of a pair. Do not allow an
+/// anchor's class or orbit category to silently redefine a pair population.
+fn pair_filter_allowed(metric: &str, scope: &str, class: &str) -> bool {
+    match metric {
+        "world_rel_binary_periapsis" | "world_rel_binary_radius_ratio" => scope == "all" && class.is_empty(),
+        "star_rel_binary_periapsis" | "star_rel_binary_radius_ratio" => {
+            matches!(scope, "all" | "star") && class.is_empty()
+        }
+        _ => true,
+    }
+}
+
+const MOON_HOSTS: &str = "WITH hosts AS (
+       SELECT system_address,host_id,COUNT(*) AS total FROM record_moon_links
+       GROUP BY system_address,host_id)";
+
+/// One bounded page of a whitelisted leaderboard with competition ranks for
+/// the complete filtered population. 'moon_count' ranks host planets, system
+/// categories rank systems, and all other categories rank one cached Scan per
+/// unique SystemAddress/BodyID. Secondary ordering is exact decimal-TEXT
+/// SystemAddress then BodyID, so equal values never shuffle between pages.
+pub fn leaderboard_page(
+    path: &Path,
+    metric: &str,
+    scope: &str,
+    planet_class: Option<&str>,
+    ascending: bool,
+    offset: i64,
+    limit: i64,
+) -> Result<RecordLeaderboard, String> {
+    validate_metric(metric)?;
     if !matches!(scope, "all" | "planet" | "moon" | "star") {
         return Err("Unsupported body scope".into());
     }
@@ -451,129 +684,387 @@ pub fn leaderboard(
     if class.len() > 100 {
         return Err("Planet class filter too long".into());
     }
-    let conn = open_read(path).map_err(|e| e.to_string())?;
+    page_window(offset, limit)?;
+    read_snapshot(path, |conn| {
+        // The first read takes the snapshot; everything below shares it.
+        let generation = record_generation(conn).map_err(|e| e.to_string())?;
+        let mut board = leaderboard_in(conn, metric, scope, class, ascending, offset, limit)?;
+        board.generation = generation;
+        Ok(board)
+    })
+}
+
+/// The statements of one leaderboard page, run on the caller's snapshot.
+pub(crate) fn leaderboard_in(
+    conn: &Connection,
+    metric: &str,
+    scope: &str,
+    class: &str,
+    ascending: bool,
+    offset: i64,
+    limit: i64,
+) -> Result<RecordLeaderboard, String> {
+    let (start, window) = page_window(offset, limit)?;
+    let empty =
+        || RecordLeaderboard { metric: metric.into(), qualifying_bodies: 0, offset, generation: 0, entries: vec![] };
+    if !pair_filter_allowed(metric, scope, class) {
+        return Ok(empty());
+    }
     if metric.starts_with("system_") {
-        if scope != "all" && scope != "system" {
-            return Ok(RecordLeaderboard { metric: metric.into(), qualifying_bodies: 0, entries: vec![] });
+        if scope != "all" {
+            return Ok(empty());
         }
-        return crate::system_records::leaderboard(&conn, metric, ascending);
+        return crate::system_records::leaderboard_page(conn, metric, ascending, offset, limit);
     }
     if metric == "moon_count" {
         if scope == "moon" || scope == "star" || !class.is_empty() {
-            return Ok(RecordLeaderboard { metric: metric.into(), qualifying_bodies: 0, entries: vec![] });
+            return Ok(empty());
         }
-        let count: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM (SELECT system_address,host_id FROM record_moon_links GROUP BY system_address,host_id)",
-            [], |row| row.get(0)
-        ).map_err(|e| e.to_string())?;
-        let mut stmt = conn
-            .prepare(
-                "SELECT h.system_address,s.name,h.host_id,
-                    COALESCE(b.name,'Unscanned host body '||h.host_id),
-                    COUNT(*) AS total, b.body_id IS NOT NULL
-             FROM record_moon_links h
-             JOIN systems s ON s.address=h.system_address
-             LEFT JOIN bodies b ON b.system_address=h.system_address AND b.body_id=h.host_id
-                AND b.kind='Planet' AND json_extract(b.scan_json,'$.event')='Scan'
-             GROUP BY h.system_address,h.host_id
-             ORDER BY total DESC,h.system_address ASC,h.host_id ASC LIMIT 5",
-            )
+        let count: i64 = conn
+            .query_row(&format!("{MOON_HOSTS} SELECT COUNT(*) FROM hosts"), [], |row| row.get(0))
             .map_err(|e| e.to_string())?;
-        let entries = stmt
-            .query_map([], |row| {
-                Ok(RecordHolder {
-                    system_address: row.get(0)?,
-                    system_name: row.get(1)?,
-                    body_id: Some(row.get(2)?),
-                    body_name: row.get(3)?,
-                    value: row.get::<_, i64>(4)? as f64,
-                    body_scanned: row.get::<_, i64>(5)? != 0,
-                    body_scope: "planet".into(),
-                    planet_class: None,
+        let mut stmt = conn
+            .prepare(&format!(
+                "{MOON_HOSTS}
+                 SELECT h.system_address,COALESCE(s.name,h.system_address),h.host_id,
+                    COALESCE(b.name,'Unscanned host body '||h.host_id),h.total,b.body_id IS NOT NULL
+                 FROM (SELECT * FROM hosts ORDER BY total DESC,system_address ASC,host_id ASC
+                       LIMIT ?1 OFFSET ?2) h
+                 LEFT JOIN systems s ON s.address=h.system_address
+                 LEFT JOIN bodies b ON b.system_address=h.system_address AND b.body_id=h.host_id
+                    AND b.kind='Planet' AND json_extract(b.scan_json,'$.event')='Scan'
+                 ORDER BY h.total DESC,h.system_address ASC,h.host_id ASC"
+            ))
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![window, start], |row| {
+                let total = row.get::<_, i64>(4)? as f64;
+                Ok(OrderedRow {
+                    holder: RecordHolder {
+                        system_address: row.get(0)?,
+                        system_name: row.get(1)?,
+                        body_id: Some(row.get(2)?),
+                        body_name: row.get(3)?,
+                        value: total,
+                        body_scanned: row.get::<_, i64>(5)? != 0,
+                        body_scope: "planet".into(),
+                        planet_class: None,
+                        rank: 0,
+                        tied: false,
+                    },
+                    key: total,
                 })
             })
             .map_err(|e| e.to_string())?
             .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(|e| e.to_string())?;
-        return Ok(RecordLeaderboard { metric: metric.into(), qualifying_bodies: count, entries });
+        let entries = rank_page(offset, limit, rows, |key| {
+            conn.query_row(&format!("{MOON_HOSTS} SELECT COUNT(*) FROM hosts WHERE total>?1"), [key], |row| row.get(0))
+                .map_err(|e| e.to_string())
+        })?;
+        return Ok(RecordLeaderboard {
+            metric: metric.into(),
+            qualifying_bodies: count,
+            offset,
+            generation: 0,
+            entries,
+        });
     }
-    let params = params![metric, scope, class];
-    let predicate = "r.metric=?1 AND (?2='all' OR r.body_scope=?2)
-        AND (?3='' OR r.planet_class=?3)";
+    let (filter, binds) = body_population(metric, scope, class);
     let count: i64 = conn
-        .query_row(&format!("SELECT COUNT(*) FROM record_metrics r WHERE {predicate}"), params, |row| row.get(0))
+        .query_row(
+            &format!("SELECT COUNT(*) FROM record_metrics WHERE {filter}"),
+            rusqlite::params_from_iter(binds.iter()),
+            |row| row.get(0),
+        )
         .map_err(|e| e.to_string())?;
-    // SQL direction is a fixed literal, never untrusted string interpolation.
-    let direction = if ascending { "ASC" } else { "DESC" };
+    // SQL direction and comparison are fixed literals, never interpolated input.
+    let (direction, ahead) = if ascending { ("ASC", "<") } else { ("DESC", ">") };
+    let next = binds.len() + 1;
     let sql = format!(
-        "SELECT r.system_address,s.name,r.body_id,b.name,r.value,r.body_scope,r.planet_class
-         FROM record_metrics r JOIN systems s ON s.address=r.system_address
-         JOIN bodies b ON b.system_address=r.system_address AND b.body_id=r.body_id
-         WHERE {predicate}
-         ORDER BY r.value {direction},r.system_address ASC,r.body_id ASC LIMIT 5"
+        "SELECT r.system_address,COALESCE(s.name,r.system_address),r.body_id,
+            COALESCE(b.name,'Body '||r.body_id),r.value,m.body_scope,m.planet_class
+         FROM (SELECT system_address,body_id,value FROM record_metrics
+               WHERE {filter}
+               ORDER BY value {direction},system_address ASC,body_id ASC
+               LIMIT ?{next} OFFSET ?{}) r
+         -- The paging scan stays index-only; the remaining columns are read
+         -- by primary key for the page's rows only.
+         JOIN record_metrics m ON m.system_address=r.system_address AND m.body_id=r.body_id AND m.metric=?1
+         LEFT JOIN systems s ON s.address=r.system_address
+         LEFT JOIN bodies b ON b.system_address=r.system_address AND b.body_id=r.body_id
+         ORDER BY r.value {direction},r.system_address ASC,r.body_id ASC",
+        next + 1
     );
+    let mut page_binds = binds.clone();
+    page_binds.push(SqlValue::Integer(window));
+    page_binds.push(SqlValue::Integer(start));
     let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
-    let entries = stmt
-        .query_map(params![metric, scope, class], |row| {
-            Ok(RecordHolder {
-                system_address: row.get(0)?,
-                system_name: row.get(1)?,
-                body_id: Some(row.get(2)?),
-                body_name: row.get(3)?,
-                value: row.get(4)?,
-                body_scope: row.get(5)?,
-                planet_class: row.get(6)?,
-                body_scanned: true,
+    let rows = stmt
+        .query_map(rusqlite::params_from_iter(page_binds.iter()), |row| {
+            let value: f64 = row.get(4)?;
+            Ok(OrderedRow {
+                holder: RecordHolder {
+                    system_address: row.get(0)?,
+                    system_name: row.get(1)?,
+                    body_id: Some(row.get(2)?),
+                    body_name: row.get(3)?,
+                    value,
+                    body_scope: row.get(5)?,
+                    planet_class: row.get(6)?,
+                    body_scanned: true,
+                    rank: 0,
+                    tied: false,
+                },
+                key: value,
             })
         })
         .map_err(|e| e.to_string())?
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(|e| e.to_string())?;
-    Ok(RecordLeaderboard { metric: metric.into(), qualifying_bodies: count, entries })
+    let entries = rank_page(offset, limit, rows, |key| {
+        let mut better = binds.clone();
+        better.push(SqlValue::Real(key));
+        conn.query_row(
+            &format!("SELECT COUNT(*) FROM record_metrics WHERE {filter} AND value{ahead}?{}", better.len()),
+            rusqlite::params_from_iter(better.iter()),
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())
+    })?;
+    Ok(RecordLeaderboard { metric: metric.into(), qualifying_bodies: count, offset, generation: 0, entries })
 }
 
-/// Only fetch the first five indexed holders of each available body metric.
-/// This runs on system switch (or a new journal revision), never per frame.
-pub fn badges(path: &Path, address: &str) -> rusqlite::Result<Vec<BodyRecordBadge>> {
-    let conn = open_read(path)?;
-    let mut categories = conn.prepare("SELECT DISTINCT metric FROM record_metrics ORDER BY metric")?;
-    let metrics = categories.query_map([], |row| row.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+/// Locate one body's entry in a body-metric or moon-host leaderboard without
+/// reading any page: three indexed counts on one read snapshot.
+pub fn record_position(
+    path: &Path,
+    metric: &str,
+    scope: &str,
+    planet_class: Option<&str>,
+    ascending: bool,
+    system_address: &str,
+    body_id: i64,
+) -> Result<RecordPosition, String> {
+    validate_metric(metric)?;
+    if !matches!(scope, "all" | "planet" | "moon" | "star") {
+        return Err("Unsupported body scope".into());
+    }
+    let class = planet_class.unwrap_or("");
+    if class.len() > 100 || system_address.len() > 32 || !system_address.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("Unsupported record position request".into());
+    }
+    read_snapshot(path, |conn| {
+        let generation = record_generation(conn).map_err(|e| e.to_string())?;
+        position_in(conn, metric, scope, class, ascending, system_address, body_id)
+            .map(|mut position| {
+                position.generation = generation;
+                position
+            })
+            .map_err(|e| e.to_string())
+    })
+}
+
+pub(crate) fn position_in(
+    conn: &Connection,
+    metric: &str,
+    scope: &str,
+    class: &str,
+    ascending: bool,
+    address: &str,
+    id: i64,
+) -> rusqlite::Result<RecordPosition> {
+    let missing = |total| RecordPosition { generation: 0, total, index: None, rank: None, tied: false };
+    if !pair_filter_allowed(metric, scope, class) || metric.starts_with("system_") {
+        return Ok(missing(0));
+    }
+    if metric == "moon_count" {
+        if scope == "moon" || scope == "star" || !class.is_empty() {
+            return Ok(missing(0));
+        }
+        let total: i64 = conn.query_row(&format!("{MOON_HOSTS} SELECT COUNT(*) FROM hosts"), [], |row| row.get(0))?;
+        let value: Option<i64> = conn
+            .query_row(
+                &format!("{MOON_HOSTS} SELECT total FROM hosts WHERE system_address=?1 AND host_id=?2"),
+                params![address, id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(value) = value else { return Ok(missing(total)) };
+        let better: i64 =
+            conn.query_row(&format!("{MOON_HOSTS} SELECT COUNT(*) FROM hosts WHERE total>?1"), [value], |row| {
+                row.get(0)
+            })?;
+        let before: i64 = conn.query_row(
+            &format!(
+                "{MOON_HOSTS} SELECT COUNT(*) FROM hosts WHERE total=?1
+                 AND (system_address<?2 OR (system_address=?2 AND host_id<?3))"
+            ),
+            params![value, address, id],
+            |row| row.get(0),
+        )?;
+        let equal: i64 =
+            conn.query_row(&format!("{MOON_HOSTS} SELECT COUNT(*) FROM hosts WHERE total=?1"), [value], |row| {
+                row.get(0)
+            })?;
+        return Ok(RecordPosition {
+            generation: 0,
+            total,
+            index: Some(better + before),
+            rank: Some(better + 1),
+            tied: equal > 1,
+        });
+    }
+    let (filter, binds) = body_population(metric, scope, class);
+    let count = |extra: &str, more: &[SqlValue]| -> rusqlite::Result<i64> {
+        let mut all = binds.clone();
+        let mut clause = extra.to_string();
+        for (index, value) in more.iter().enumerate() {
+            clause = clause.replace(&format!("${}", index + 1), &format!("?{}", all.len() + 1));
+            all.push(value.clone());
+        }
+        conn.query_row(
+            &format!("SELECT COUNT(*) FROM record_metrics WHERE {filter}{clause}"),
+            rusqlite::params_from_iter(all.iter()),
+            |row| row.get(0),
+        )
+    };
+    let total = count("", &[])?;
+    let mut own = binds.clone();
+    own.push(SqlValue::Text(address.into()));
+    own.push(SqlValue::Integer(id));
+    let value: Option<f64> = conn
+        .query_row(
+            &format!(
+                "SELECT value FROM record_metrics WHERE {filter} AND system_address=?{} AND body_id=?{}",
+                own.len() - 1,
+                own.len()
+            ),
+            rusqlite::params_from_iter(own.iter()),
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(value) = value else { return Ok(missing(total)) };
+    let ahead = if ascending { "<" } else { ">" };
+    let better = count(&format!(" AND value{ahead}$1"), &[SqlValue::Real(value)])?;
+    let before = count(
+        " AND value=$1 AND (system_address<$2 OR (system_address=$2 AND body_id<$3))",
+        &[SqlValue::Real(value), SqlValue::Text(address.into()), SqlValue::Integer(id)],
+    )?;
+    let equal = count(" AND value=$1", &[SqlValue::Real(value)])?;
+    Ok(RecordPosition { generation: 0, total, index: Some(better + before), rank: Some(better + 1), tied: equal > 1 })
+}
+
+/// Ranking direction of a body metric's badges (unchanged from the top-five
+/// badges): lowest-value records include closest approaches and shortest periods.
+fn badge_ascending(metric: &str) -> bool {
+    matches!(
+        metric,
+        "star_abs_magnitude"
+            | "world_nonlocked_rotation_period"
+            | "world_rel_ring_width_min"
+            | "star_rel_ring_width_min"
+            | "world_rel_parent_ratio"
+            | "star_rel_parent_ratio"
+            | "world_rel_ring_clearance"
+            | "star_rel_ring_clearance"
+            | "world_rel_belt_clearance"
+            | "star_rel_belt_clearance"
+            | "world_rel_binary_periapsis"
+            | "star_rel_binary_periapsis"
+    )
+}
+
+/// Top-ten competition-ranked badges for the bodies of ONE system. Ranks use
+/// the complete population of each metric (planets and moons combined, as
+/// before; stellar metrics are separate categories), so every body tied at
+/// tenth place qualifies even when the tie extends past ten rows. Runs on a
+/// system switch or a new journal revision, never per frame.
+pub fn badges(path: &Path, address: &str, mode: RecordBadgeMode) -> Result<Vec<BodyRecordBadge>, String> {
+    if matches!(mode, RecordBadgeMode::Off) {
+        return Ok(Vec::new());
+    }
+    read_snapshot(path, |conn| badges_in(conn, address, mode).map_err(|e| e.to_string()))
+}
+
+/// Badge statements on the caller's snapshot (thresholds, membership and
+/// rank counts all see the same database state).
+pub(crate) fn badges_in(
+    conn: &Connection,
+    address: &str,
+    mode: RecordBadgeMode,
+) -> rusqlite::Result<Vec<BodyRecordBadge>> {
+    let Some(tie_probe_limit) = mode.tie_probe_limit() else {
+        return Ok(Vec::new());
+    };
+    // One primary-key prefix scan for this system's indexed values.
+    let mut own = conn.prepare("SELECT metric,body_id,value FROM record_metrics WHERE system_address=?1")?;
+    let mut by_metric: std::collections::BTreeMap<String, Vec<(i64, f64)>> = std::collections::BTreeMap::new();
+    for row in own.query_map([address], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?, row.get(2)?)))? {
+        let (metric, id, value) = row?;
+        by_metric.entry(metric).or_default().push((id, value));
+    }
     let mut result = Vec::new();
-    for metric in metrics {
-        let direction = if metric == "star_abs_magnitude" { "ASC" } else { "DESC" };
-        let sql = format!(
-            "SELECT system_address,body_id,value FROM record_metrics
-             WHERE metric=?1 ORDER BY value {direction},system_address ASC,body_id ASC LIMIT 5"
-        );
-        let mut stmt = conn.prepare(&sql)?;
-        let entries = stmt
-            .query_map([metric.as_str()], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?, row.get::<_, f64>(2)?))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        for (index, (system, id, value)) in entries.iter().enumerate() {
-            if system != address {
+    let mut equal_count =
+        conn.prepare("SELECT COUNT(*) FROM (SELECT 1 FROM record_metrics WHERE metric=?1 AND value=?2 LIMIT ?3)")?;
+    for (metric, rows) in by_metric {
+        let ascending = badge_ascending(&metric);
+        let (direction, ahead) = if ascending { ("ASC", "<") } else { ("DESC", ">") };
+        // The tenth-ranked row's value: anything at least as good ranks <= 10.
+        let tenth: Option<f64> = conn
+            .query_row(
+                &format!(
+                    "SELECT value FROM record_metrics WHERE metric=?1 ORDER BY value {direction} LIMIT 1 OFFSET ?2"
+                ),
+                params![metric, BADGE_RANK_LIMIT - 1],
+                |row| row.get(0),
+            )
+            .optional()?;
+        for (id, value) in rows {
+            let qualifies = match tenth {
+                None => true,
+                Some(limit) if ascending => value <= limit,
+                Some(limit) => value >= limit,
+            };
+            if !qualifies {
                 continue;
             }
-            let rank = entries.iter().position(|(_, _, v)| v == value).unwrap_or(index) + 1;
-            let tied = entries.iter().filter(|(_, _, v)| v == value).count() > 1;
-            result.push(BodyRecordBadge { body_id: *id, metric: metric.clone(), rank, value: *value, tied });
+            let equal: i64 = equal_count.query_row(params![metric, value, tie_probe_limit], |row| row.get(0))?;
+            if !mode.includes(equal) {
+                continue;
+            }
+            let better: i64 = conn.query_row(
+                &format!("SELECT COUNT(*) FROM record_metrics WHERE metric=?1 AND value{ahead}?2"),
+                params![metric, value],
+                |row| row.get(0),
+            )?;
+            result.push(BodyRecordBadge {
+                body_id: id,
+                metric: metric.clone(),
+                rank: (better + 1) as usize,
+                value,
+                tied: equal > 1,
+            });
         }
     }
-    // Rank the moon-host category too. A host with no
-    // physical Scan may appear in a leaderboard, but has no body-list badge.
-    let mut stmt = conn.prepare(
-        "SELECT h.system_address,h.host_id,COUNT(*) AS n
-         FROM record_moon_links h GROUP BY h.system_address,h.host_id
-         ORDER BY n DESC,h.system_address ASC,h.host_id ASC LIMIT 5",
-    )?;
+    // Rank the moon-host category too. A host with no physical Scan may appear
+    // in a leaderboard, but has no body-list badge.
+    let tenth: Option<i64> = conn
+        .query_row(
+            &format!("{MOON_HOSTS} SELECT total FROM hosts ORDER BY total DESC LIMIT 1 OFFSET ?1"),
+            [BADGE_RANK_LIMIT - 1],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let mut stmt = conn.prepare(&format!(
+        "{MOON_HOSTS} SELECT host_id,total FROM hosts WHERE system_address=?1 AND total>=?2 ORDER BY host_id"
+    ))?;
     let hosts = stmt
-        .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?, row.get::<_, i64>(2)?)))?
+        .query_map(params![address, tenth.unwrap_or(0)], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    for (index, (system, id, count)) in hosts.iter().enumerate() {
-        if system != address {
-            continue;
-        }
+    let mut host_equal_count =
+        conn.prepare(&format!("{MOON_HOSTS} SELECT COUNT(*) FROM (SELECT 1 FROM hosts WHERE total=?1 LIMIT ?2)"))?;
+    for (id, count) in hosts {
         let scanned: i64 = conn.query_row(
             "SELECT COUNT(*) FROM bodies WHERE system_address=?1 AND body_id=?2
              AND kind='Planet' AND json_extract(scan_json,'$.event')='Scan'",
@@ -583,22 +1074,74 @@ pub fn badges(path: &Path, address: &str) -> rusqlite::Result<Vec<BodyRecordBadg
         if scanned == 0 {
             continue;
         }
-        let rank = hosts.iter().position(|(_, _, v)| v == count).unwrap_or(index) + 1;
+        let equal: i64 = host_equal_count.query_row(params![count, tie_probe_limit], |row| row.get(0))?;
+        if !mode.includes(equal) {
+            continue;
+        }
+        let better: i64 =
+            conn.query_row(&format!("{MOON_HOSTS} SELECT COUNT(*) FROM hosts WHERE total>?1"), [count], |row| {
+                row.get(0)
+            })?;
         result.push(BodyRecordBadge {
-            body_id: *id,
+            body_id: id,
             metric: "moon_count".into(),
-            rank,
-            value: *count as f64,
-            tied: hosts.iter().filter(|(_, _, v)| v == count).count() > 1,
+            rank: (better + 1) as usize,
+            value: count as f64,
+            tied: equal > 1,
         });
     }
     result.sort_by(|a, b| a.body_id.cmp(&b.body_id).then(a.rank.cmp(&b.rank)).then(a.metric.cmp(&b.metric)));
     Ok(result)
 }
 
+/// Version of the ranking index that serves leaderboard pages.
+const RANK_INDEX_VERSION: &str = "1";
+
+/// Build the leaderboard page index once, inside the import transaction that
+/// already reports background progress. Startup never builds it inline (the
+/// connection initializer no longer creates the superseded global index);
+/// until it exists pages remain correct but may scan more rows. Returns true
+/// when the index was (re)built now. Measured on a 3.0 M-row owner catalog
+/// copy: 3.3 s once, +59 MB net, every 100-row page <= 39 ms at any depth.
+pub fn ensure_rank_indexes(tx: &Transaction<'_>, progress: &mut dyn FnMut()) -> rusqlite::Result<bool> {
+    let version: Option<String> = tx
+        .query_row("SELECT value FROM settings WHERE key='record_rank_index_version'", [], |row| row.get(0))
+        .optional()?;
+    if version.as_deref() == Some(RANK_INDEX_VERSION) {
+        return Ok(false);
+    }
+    progress();
+    // One covering index serves unfiltered, scope-only, class-only and combined
+    // pages index-only (filters are evaluated inside the index while it is read
+    // in value order). It supersedes the former global rank index, so it costs
+    // roughly the added scope/class columns, not a second copy of every key.
+    tx.execute_batch(
+        "CREATE INDEX IF NOT EXISTS record_metrics_page_idx
+           ON record_metrics(metric,value DESC,body_scope,planet_class);
+         DROP INDEX IF EXISTS record_metrics_global_rank_idx;",
+    )?;
+    tx.execute(
+        "INSERT INTO settings(key,value) VALUES('record_rank_index_version',?1)
+         ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        [RANK_INDEX_VERSION],
+    )?;
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use RecordBadgeMode::{All, Notable, Off, Unique};
+
+    fn leaderboard(
+        path: &Path,
+        metric: &str,
+        scope: &str,
+        class: Option<&str>,
+        ascending: bool,
+    ) -> Result<RecordLeaderboard, String> {
+        leaderboard_page(path, metric, scope, class, ascending, 0, 5)
+    }
 
     fn fixture() -> (std::path::PathBuf, Connection) {
         let id = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
@@ -618,6 +1161,155 @@ mod tests {
         )
         .unwrap();
         update_body(tx, address, id, kind, &scan).unwrap();
+    }
+
+    #[test]
+    fn discovery_records_are_threshold_independent_and_refresh_dependent_rows() {
+        use serde_json::json;
+        let (file, mut conn) = fixture();
+        let address = "18446744073709551610";
+        let tx = conn.transaction().unwrap();
+        body(
+            &tx,
+            address,
+            "QA",
+            2,
+            "QA 2",
+            "Planet",
+            json!({
+                "event":"Scan","BodyName":"QA 2","Radius":100,"Landable":true,
+                "SurfaceGravity":9.80665,"TidalLock":false,"RotationPeriod":-86400,
+                "SemiMajorAxis":10000,"Eccentricity":0.0,"Parents":[{"Planet":1}],
+                "Materials":{"carbon":1,"vanadium":2},
+                "FSSSignals":[{"Type":"$SAA_SignalType_Guardian;","Count":2}],
+                "SAAObservations":[{"BodyName":"QA 2","Signals":[{"Type":"Guardian","Count":2}]}]
+            }),
+        );
+        crate::system_records::refresh(&tx, address).unwrap();
+        let value = |id: i64, metric: &str| -> Option<f64> {
+            tx.query_row(
+                "SELECT value FROM record_metrics WHERE system_address=?1 AND body_id=?2 AND metric=?3",
+                params![address, id, metric],
+                |row| row.get(0),
+            )
+            .optional()
+            .unwrap()
+        };
+        let count = |metric: &str| -> Option<f64> {
+            tx.query_row(
+                "SELECT value FROM record_system_metrics WHERE system_address=?1 AND metric=?2",
+                params![address, metric],
+                |row| row.get(0),
+            )
+            .optional()
+            .unwrap()
+        };
+        assert_eq!(value(2, "world_landable_radius"), Some(100.0));
+        assert_eq!(value(2, "world_landable_gravity"), Some(9.80665));
+        assert_eq!(value(2, "world_landable_eccentricity"), Some(0.0));
+        assert_eq!(value(2, "world_nonlocked_rotation_period"), Some(86400.0));
+        assert_eq!(value(2, "world_guardian_signals"), Some(2.0));
+        assert_eq!(count("system_guardian_signals"), Some(2.0));
+        assert_eq!(count("system_fsd_material_coverage"), Some(2.0));
+        assert_eq!(value(2, "world_rel_parent_ratio"), None);
+        body(
+            &tx,
+            address,
+            "QA",
+            1,
+            "QA 1",
+            "Planet",
+            json!({
+                "event":"Scan","Radius":1000,"Rings":[{"Name":"QA A Ring","InnerRad":2000,"OuterRad":3000},
+                {"Name":"QA B Ring","InnerRad":4000,"OuterRad":4500}]
+            }),
+        );
+        crate::system_records::refresh(&tx, address).unwrap();
+        assert_eq!(value(2, "world_rel_parent_ratio"), Some(10.0));
+        assert_eq!(value(2, "world_rel_ring_clearance"), Some(5400.0));
+        assert_eq!(value(1, "world_rel_ring_width_max"), Some(1.0));
+        assert_eq!(value(1, "world_rel_ring_width_min"), Some(0.5));
+        body(&tx, address, "QA", 1, "QA 1", "Planet", json!({"event":"Scan","Radius":1000,"Rings":[]}));
+        crate::system_records::refresh(&tx, address).unwrap();
+        assert_eq!(value(2, "world_rel_ring_clearance"), None);
+        assert_eq!(value(1, "world_rel_ring_width_min"), None);
+        body(
+            &tx,
+            address,
+            "QA",
+            2,
+            "QA 2",
+            "Planet",
+            json!({
+                "event":"Scan","Radius":100,"Landable":false,"TidalLock":true,
+                "Materials":{"carbon":1},"FSSSignals":[{"Type":"Guardian artifact","Count":7}]
+            }),
+        );
+        crate::system_records::refresh(&tx, address).unwrap();
+        assert_eq!(value(2, "world_landable_radius"), None);
+        assert_eq!(value(2, "world_nonlocked_rotation_period"), None);
+        assert_eq!(value(2, "world_guardian_signals"), None);
+        assert_eq!(value(2, "world_rel_parent_ratio"), None);
+        assert_eq!(count("system_fsd_material_coverage"), None);
+        tx.commit().unwrap();
+        drop(conn);
+        let _ = std::fs::remove_file(file);
+    }
+
+    #[test]
+    fn discovery_record_migration_rebuilds_pair_ranks_and_navigation_once() {
+        use serde_json::json;
+        let (file, mut conn) = fixture();
+        let tx = conn.transaction().unwrap();
+        let addresses = ["18446744073709551610", "18446744073709551611", "18446744073709551612"];
+        for (address, axis) in addresses.into_iter().zip([100000.0, 100000.0, 200000.0]) {
+            for (id, mean) in [(1, 0.0), (2, 180.0)] {
+                body(
+                    &tx,
+                    address,
+                    "Binary",
+                    id,
+                    "Component",
+                    "Planet",
+                    json!({
+                        "event":"Scan","Radius":1000,"MassEM":1.0,"SemiMajorAxis":axis,
+                        "Eccentricity":0.0,"OrbitalPeriod":10000,"OrbitalInclination":0,
+                        "AscendingNode":0,"Periapsis":0,"MeanAnomaly":mean,
+                        "MeanAnomalyTimestamp":"2026-12-03T00:00:00Z","Parents":[{"Null":0}]
+                    }),
+                );
+            }
+        }
+        tx.execute_batch(
+            "INSERT OR REPLACE INTO settings(key,value) VALUES('record_metrics_version','2'),
+              ('record_system_counts_version','1');",
+        )
+        .unwrap();
+        assert!(backfill_with_progress(&tx, &mut |_, _| {}).unwrap());
+        crate::system_records::backfill_with_progress(&tx, &mut |_, _| {}).unwrap();
+        assert!(!backfill_with_progress(&tx, &mut |_, _| {}).unwrap());
+        crate::system_records::backfill_with_progress(&tx, &mut |_, _| {}).unwrap();
+        let metric = "world_rel_binary_periapsis";
+        for (offset, rank, tied) in [(0, 1, true), (1, 1, true), (2, 3, false)] {
+            let board = leaderboard_in(&tx, metric, "all", "", true, offset, 1).unwrap();
+            assert_eq!(board.qualifying_bodies, 3);
+            assert_eq!(board.entries[0].system_address, addresses[offset as usize]);
+            assert_eq!(board.entries[0].body_id, Some(1));
+            assert_eq!(board.entries[0].rank, rank);
+            assert_eq!(board.entries[0].tied, tied);
+        }
+        let position = position_in(&tx, metric, "all", "", true, addresses[1], 1).unwrap();
+        assert_eq!(position.index, Some(1));
+        assert_eq!(position.rank, Some(1));
+        assert!(position.tied);
+        assert_eq!(position_in(&tx, metric, "all", "", true, addresses[1], 2).unwrap().rank, None);
+        assert_eq!(leaderboard_in(&tx, metric, "moon", "", true, 0, 1).unwrap().qualifying_bodies, 0);
+        let badges = badges_in(&tx, addresses[0], All).unwrap();
+        assert!(badges.iter().any(|b| b.metric == metric && b.body_id == 1 && b.rank == 1 && b.tied));
+        assert!(!badges.iter().any(|b| b.metric == metric && b.body_id == 2));
+        tx.commit().unwrap();
+        drop(conn);
+        let _ = std::fs::remove_file(file);
     }
 
     #[test]
@@ -641,16 +1333,16 @@ mod tests {
             );
         }
         tx.commit().unwrap();
-        let first = badges(&file, "9007199254740993").unwrap();
+        let first = badges(&file, "9007199254740993", All).unwrap();
         let tied = first.iter().find(|item| item.metric == "world_temperature").unwrap();
         assert_eq!(tied.rank, 1);
         assert!(tied.tied);
-        let third = badges(&file, "9007199254740995").unwrap();
+        let third = badges(&file, "9007199254740995", All).unwrap();
         let below = third.iter().find(|item| item.metric == "world_temperature").unwrap();
         assert_eq!(below.rank, 3);
         assert!(!below.tied);
         assert_eq!(below.body_id, 3);
-        assert!(badges(&file, "9").unwrap().is_empty());
+        assert!(badges(&file, "9", All).unwrap().is_empty());
         drop(conn);
         let _ = std::fs::remove_file(file);
     }
@@ -670,9 +1362,15 @@ mod tests {
         let Some(address) = address else {
             return;
         };
-        let start = std::time::Instant::now();
-        let rows = badges(&path, &address).unwrap();
-        println!("Record badge query: {} badges in {} ms on a catalog copy", rows.len(), start.elapsed().as_millis());
+        benchmark_badge_modes(&path, &address);
+    }
+
+    fn benchmark_badge_modes(path: &Path, address: &str) {
+        for (label, mode) in [("All", All), ("Notable", Notable), ("Unique", Unique)] {
+            let start = std::time::Instant::now();
+            let rows = badges(path, address, mode).unwrap();
+            println!("{label} badge query: {} badges in {:.1} ms", rows.len(), start.elapsed().as_secs_f64() * 1000.0);
+        }
     }
 
     #[test]
@@ -909,6 +1607,487 @@ mod tests {
         assert_eq!(ranked.entries[0].system_address, "10", "ties sort by exact decimal TEXT deterministically");
         let ascending = leaderboard(&file, "world_temperature", "all", None, true).unwrap();
         assert_eq!(ascending.entries[0].system_address, "11");
+        drop(conn);
+        let _ = std::fs::remove_file(file);
+    }
+    /// Issue #162 fixture: `values[i]` becomes the SurfaceTemperature of body
+    /// 1 in system "9007199254741000+i" (exact decimal TEXT beyond 2^53).
+    fn temperature_population(values: &[f64]) -> (std::path::PathBuf, Connection) {
+        let (file, mut conn) = fixture();
+        let tx = conn.transaction().unwrap();
+        for (index, temperature) in values.iter().enumerate() {
+            let address = (9007199254741000_u64 + index as u64).to_string();
+            body(
+                &tx,
+                &address,
+                &format!("Ranked {index}"),
+                1,
+                &format!("Ranked {index} 1"),
+                "Planet",
+                serde_json::json!({
+                  "event":"Scan","PlanetClass":if index % 2 == 0 { "Rocky body" } else { "Icy body" },
+                  "Parents":[{"Star":0}],"SurfaceTemperature":temperature
+                }),
+            );
+        }
+        tx.commit().unwrap();
+        (file, conn)
+    }
+
+    /// Reference competition ranks computed over the COMPLETE list.
+    fn reference_ranks(values: &[f64]) -> Vec<(i64, bool)> {
+        values
+            .iter()
+            .map(|value| {
+                let better = values.iter().filter(|other| *other > value).count() as i64;
+                let equal = values.iter().filter(|other| *other == value).count();
+                (better + 1, equal > 1)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn paged_leaderboards_cover_every_record_once_with_ranks_across_page_edges() {
+        // Tie groups straddle page boundaries of 4: positions 2-5, 7-8 and 11-13.
+        let values = [900.0, 800.0, 700.0, 700.0, 700.0, 700.0, 650.0, 600.0, 600.0, 550.0, 500.0, 400.0, 400.0, 400.0];
+        let (file, conn) = temperature_population(&values);
+        let mut sorted = values.to_vec();
+        sorted.sort_by(|a, b| b.partial_cmp(a).unwrap());
+        let expected = reference_ranks(&sorted);
+        let mut seen = Vec::new();
+        let mut offset = 0;
+        loop {
+            let page = leaderboard_page(&file, "world_temperature", "all", None, false, offset, 4).unwrap();
+            assert_eq!(page.qualifying_bodies, values.len() as i64);
+            assert_eq!(page.offset, offset);
+            if page.entries.is_empty() {
+                break;
+            }
+            for (index, entry) in page.entries.iter().enumerate() {
+                let position = offset as usize + index;
+                assert_eq!(entry.value, sorted[position]);
+                assert_eq!((entry.rank, entry.tied), expected[position], "position {position}");
+                seen.push((entry.system_address.clone(), entry.body_id));
+            }
+            offset += page.entries.len() as i64;
+        }
+        assert_eq!(seen.len(), values.len(), "no skipped rows");
+        let unique: std::collections::BTreeSet<_> = seen.iter().cloned().collect();
+        assert_eq!(unique.len(), values.len(), "no duplicate rows between pages");
+        // Equal values keep a deterministic exact-TEXT secondary order.
+        let ties: Vec<_> = seen[2..6].iter().map(|(address, _)| address.clone()).collect();
+        let mut ordered = ties.clone();
+        ordered.sort();
+        assert_eq!(ties, ordered);
+        // A page that starts in the middle of a tie group still ranks from the full population.
+        let middle = leaderboard_page(&file, "world_temperature", "all", None, false, 4, 3).unwrap();
+        assert_eq!(
+            middle.entries.iter().map(|e| (e.rank, e.tied)).collect::<Vec<_>>(),
+            vec![(3, true), (3, true), (7, false)]
+        );
+        // Ascending ranking reuses the same competition rules.
+        let low = leaderboard_page(&file, "world_temperature", "all", None, true, 0, 4).unwrap();
+        assert_eq!(low.entries.iter().map(|e| e.rank).collect::<Vec<_>>(), vec![1, 1, 1, 4]);
+        // Filters rank only their own population; offsets past the end are empty.
+        let rocky = leaderboard_page(&file, "world_temperature", "all", Some("Rocky body"), false, 0, 50).unwrap();
+        assert_eq!(rocky.qualifying_bodies, 7);
+        assert_eq!(rocky.entries.len(), 7);
+        assert!(rocky.entries.iter().all(|e| e.planet_class.as_deref() == Some("Rocky body")));
+        assert!(leaderboard_page(&file, "world_temperature", "all", None, false, 99, 10).unwrap().entries.is_empty());
+        // Bounded requests only.
+        assert!(leaderboard_page(&file, "world_temperature", "all", None, false, 0, 0).is_err());
+        assert!(leaderboard_page(&file, "world_temperature", "all", None, false, 0, MAX_RECORD_PAGE + 1).is_err());
+        assert!(leaderboard_page(&file, "world_temperature", "all", None, false, -1, 10).is_err());
+        drop(conn);
+        let _ = std::fs::remove_file(file);
+    }
+
+    #[test]
+    fn badges_include_every_tie_at_tenth_and_exclude_rank_eleven() {
+        // Ranks: 1..8 unique, then four bodies tied at 9 (all <= 10), then rank 13.
+        let values = [990.0, 980.0, 970.0, 960.0, 950.0, 940.0, 930.0, 920.0, 900.0, 900.0, 900.0, 900.0, 100.0];
+        let (file, conn) = temperature_population(&values);
+        let badge = |index: usize| {
+            badges(&file, &(9007199254741000_u64 + index as u64).to_string(), All)
+                .unwrap()
+                .into_iter()
+                .find(|badge| badge.metric == "world_temperature")
+        };
+        let first = badge(0).unwrap();
+        assert_eq!((first.rank, first.tied), (1, false));
+        for index in 8..12 {
+            let tied = badge(index).expect("every body tied at ninth/tenth place qualifies");
+            assert_eq!((tied.rank, tied.tied), (9, true));
+        }
+        assert!(badge(12).is_none(), "rank 13 is outside the top ten");
+        drop(conn);
+        let _ = std::fs::remove_file(file);
+
+        // An eleventh distinct value is excluded; a tie AT tenth is included.
+        let values = [20.0, 19.0, 18.0, 17.0, 16.0, 15.0, 14.0, 13.0, 12.0, 11.0, 11.0, 10.0];
+        let (file, conn) = temperature_population(&values);
+        let rank_of = |index: usize, mode| {
+            badges(&file, &(9007199254741000_u64 + index as u64).to_string(), mode)
+                .unwrap()
+                .into_iter()
+                .find(|badge| badge.metric == "world_temperature")
+                .map(|badge| (badge.rank, badge.tied))
+        };
+        for mode in [All, Notable] {
+            assert_eq!(rank_of(9, mode), Some((10, true)));
+            assert_eq!(rank_of(10, mode), Some((10, true)));
+        }
+        assert_eq!(rank_of(9, Unique), None);
+        for mode in [All, Notable, Unique] {
+            assert_eq!(rank_of(11, mode), None, "competition rank 12");
+        }
+        drop(conn);
+        let _ = std::fs::remove_file(file);
+
+        let values: Vec<_> = (1..=11).rev().map(f64::from).collect();
+        let (file, conn) = temperature_population(&values);
+        for mode in [All, Notable, Unique] {
+            let read = |address| badges(&file, address, mode).unwrap();
+            assert!(read("9007199254741009").iter().any(|b| b.metric == "world_temperature" && b.rank == 10));
+            assert!(!read("9007199254741010").iter().any(|b| b.metric == "world_temperature"));
+        }
+        drop(conn);
+        let _ = std::fs::remove_file(file);
+    }
+
+    #[test]
+    fn badge_modes_count_exact_values_across_scopes_and_systems() {
+        let (file, mut conn) = fixture();
+        let tx = conn.transaction().unwrap();
+        ensure_rank_indexes(&tx, &mut || {}).unwrap();
+        for (metric, holders) in [
+            ("star_abs_magnitude", 1),
+            ("world_temperature", 2),
+            ("atmo_hydrogen", 10),
+            ("solid_metal", 11),
+            ("atmo_nitrogen", 10_000),
+        ] {
+            let mut insert = tx.prepare("INSERT INTO record_metrics VALUES(?1,7,?2,100.0,?3,?4)").unwrap();
+            for i in 0..holders {
+                let address = (18446744073709540000_u64 + i).to_string();
+                let (scope, class) = match (metric, i) {
+                    ("star_abs_magnitude", _) => ("star", None),
+                    (_, 0) => ("planet", Some("Rocky body")),
+                    _ => ("moon", Some("Icy body")),
+                };
+                insert.execute(params![address, metric, scope, class]).unwrap();
+            }
+        }
+        tx.commit().unwrap();
+        let read = |mode| {
+            badges(&file, "18446744073709540000", mode)
+                .unwrap()
+                .into_iter()
+                .map(|b| {
+                    assert_eq!((b.body_id, b.rank, b.value), (7, 1, 100.0));
+                    (b.metric, b.tied)
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            read(All),
+            [
+                ("atmo_hydrogen".into(), true),
+                ("atmo_nitrogen".into(), true),
+                ("solid_metal".into(), true),
+                ("star_abs_magnitude".into(), false),
+                ("world_temperature".into(), true),
+            ]
+        );
+        assert_eq!(
+            read(Notable),
+            [("atmo_hydrogen".into(), true), ("star_abs_magnitude".into(), false), ("world_temperature".into(), true),]
+        );
+        assert_eq!(read(Unique), [("star_abs_magnitude".into(), false)]);
+        let neighbor = badges(&file, "18446744073709540001", All).unwrap();
+        assert_eq!(neighbor.len(), 4, "neighbor address reuses BodyID but has a different metric set");
+        assert!(badges(&file.with_extension("does-not-exist"), "18446744073709540000", Off).unwrap().is_empty());
+        let plan: String = conn
+            .query_row(
+                "EXPLAIN QUERY PLAN SELECT 1 FROM record_metrics WHERE metric=?1 AND value=?2 LIMIT ?3",
+                params!["atmo_nitrogen", 100.0, 11],
+                |row| row.get(3),
+            )
+            .unwrap();
+        assert!(
+            plan.contains("COVERING INDEX record_metrics_page_idx") && plan.contains("metric=? AND value=?"),
+            "{plan}"
+        );
+        drop(conn);
+        let _ = std::fs::remove_file(file);
+    }
+
+    #[test]
+    fn moon_badges_use_complete_host_population_and_require_an_exact_scanned_host() {
+        let (file, mut conn) = fixture();
+        let tx = conn.transaction().unwrap();
+        let scanned = "18446744073709550000";
+        body(&tx, scanned, "Scanned", 1, "Scanned 1", "Planet", serde_json::json!({"event":"Scan"}));
+        let add_host = |address: &str, host: i64, moons: i64| {
+            for moon in 0..moons {
+                tx.execute("INSERT INTO record_moon_links VALUES(?1,?2,?3)", params![address, host * 10 + moon, host])
+                    .unwrap();
+            }
+        };
+        add_host(scanned, 1, 2);
+        add_host(scanned, 2, 3);
+        tx.commit().unwrap();
+        let read = |mode| {
+            let rows = badges(&file, scanned, mode).unwrap();
+            assert!(rows.iter().all(|b| b.metric == "moon_count" && b.body_id == 1 && b.rank == 2));
+            rows
+        };
+        assert!(!read(Unique)[0].tied);
+        for i in 1..=10 {
+            let other = (18446744073709550000_u64 + i).to_string();
+            conn.execute("INSERT INTO record_moon_links VALUES(?1,10,1),(?1,11,1)", [other]).unwrap();
+            if i == 1 {
+                assert!(read(Unique).is_empty());
+            }
+            if i == 9 {
+                assert!(read(Notable)[0].tied);
+            }
+        }
+        assert!(read(Notable).is_empty());
+        assert!(read(All)[0].tied);
+        assert!(badges(&file, "18446744073709550001", All).unwrap().is_empty());
+        drop(conn);
+        let _ = std::fs::remove_file(file);
+    }
+
+    #[test]
+    fn rank_index_migration_serves_filtered_pages_without_full_sorts() {
+        let (file, mut conn) = temperature_population(&[1.0, 2.0, 3.0]);
+        let tx = conn.transaction().unwrap();
+        let mut calls = 0;
+        assert!(ensure_rank_indexes(&tx, &mut || calls += 1).unwrap());
+        assert!(!ensure_rank_indexes(&tx, &mut || calls += 1).unwrap(), "built once per version");
+        tx.commit().unwrap();
+        assert_eq!(calls, 1);
+        for (scope, class) in [("all", ""), ("planet", ""), ("all", "Rocky body"), ("moon", "Icy body")] {
+            let (filter, mut binds) = body_population("world_temperature", scope, class);
+            binds.push(SqlValue::Integer(10));
+            binds.push(SqlValue::Integer(0));
+            let next = binds.len() - 1;
+            let sql = format!(
+                "EXPLAIN QUERY PLAN SELECT system_address,body_id,value FROM record_metrics WHERE {filter}
+                 ORDER BY value DESC,system_address ASC,body_id ASC LIMIT ?{next} OFFSET ?{}",
+                next + 1
+            );
+            let mut stmt = conn.prepare(&sql).unwrap();
+            let plan = stmt
+                .query_map(rusqlite::params_from_iter(binds.iter()), |row| row.get::<_, String>(3))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap()
+                .join(" | ");
+            assert!(plan.contains("USING") && plan.contains("INDEX"), "{scope}/{class}: {plan}");
+            assert!(!plan.contains("USE TEMP B-TREE FOR ORDER BY"), "{scope}/{class}: {plan}");
+        }
+        drop(conn);
+        let _ = std::fs::remove_file(file);
+    }
+
+    #[test]
+    #[ignore = "Optional owner-copy benchmark; requires ORBITOGRAPHER_RECORDS_BENCH_DB"]
+    fn benchmark_record_pages_on_catalog_copy() {
+        let path = std::path::PathBuf::from(
+            std::env::var("ORBITOGRAPHER_RECORDS_BENCH_DB")
+                .expect("Set ORBITOGRAPHER_RECORDS_BENCH_DB to an isolated copy"),
+        );
+        let time = |label: &str, run: &mut dyn FnMut() -> usize| {
+            let start = std::time::Instant::now();
+            let rows = run();
+            println!("{label}: {rows} rows in {:.1} ms", start.elapsed().as_secs_f64() * 1000.0);
+        };
+        let rows: i64 = Connection::open(&path)
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM record_metrics", [], |row| row.get(0))
+            .unwrap();
+        println!("record_metrics rows: {rows}");
+        for (metric, scope, class) in [
+            ("world_temperature", "all", None),
+            ("world_temperature", "moon", None),
+            ("world_radius", "planet", Some("Icy body")),
+            ("world_radius", "all", Some("High metal content body")),
+            ("moon_count", "all", None),
+            ("system_scanned_bodies", "all", None),
+            ("system_distance_sol", "all", None),
+            ("world_landable_radius", "all", None),
+            ("world_landable_gravity", "moon", None),
+            ("world_landable_eccentricity", "all", None),
+            ("world_nonlocked_rotation_period", "all", None),
+            ("world_rel_ring_width_max", "all", None),
+            ("world_rel_ring_width_min", "all", None),
+            ("world_rel_parent_ratio", "all", None),
+            ("world_rel_ring_clearance", "all", None),
+            ("world_rel_belt_clearance", "all", None),
+            ("world_rel_binary_periapsis", "all", None),
+            ("world_rel_binary_radius_ratio", "all", None),
+            ("world_rel_irradiation_ratio", "all", None),
+            ("star_rel_ring_width_max", "star", None),
+            ("star_rel_ring_width_min", "star", None),
+            ("star_rel_parent_ratio", "star", None),
+            ("star_rel_ring_clearance", "star", None),
+            ("star_rel_belt_clearance", "star", None),
+            ("star_rel_binary_periapsis", "star", None),
+            ("star_rel_binary_radius_ratio", "star", None),
+            ("world_guardian_signals", "all", None),
+            ("system_guardian_signals", "all", None),
+            ("system_fsd_material_coverage", "all", None),
+        ] {
+            let ascending = badge_ascending(metric);
+            let first = leaderboard_page(&path, metric, scope, class, ascending, 0, 100).unwrap();
+            let total = first.qualifying_bodies;
+            for offset in [0, total / 2, (total - 100).max(0)] {
+                time(&format!("{metric}/{scope}/{class:?} offset {offset} of {total}"), &mut || {
+                    leaderboard_page(&path, metric, scope, class, ascending, offset, 100).unwrap().entries.len()
+                });
+            }
+        }
+        let address: String = Connection::open(&path)
+            .unwrap()
+            .query_row(
+                "SELECT system_address FROM record_metrics GROUP BY system_address ORDER BY COUNT(*) DESC LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        println!("Badge queries for the system with the most indexed values:");
+        benchmark_badge_modes(&path, &address);
+    }
+    /// Issue #162 F03: a journal commit between the statements of one response
+    /// (count, page rows, rank counts) must not leak into that response.
+    #[test]
+    fn one_response_reads_one_snapshot_despite_a_concurrent_commit() {
+        let values = [500.0, 400.0, 400.0, 300.0];
+        let (file, conn) = temperature_population(&values);
+        // Moon-host and system-level inputs too.
+        conn.execute_batch(
+            "INSERT INTO record_moon_links(system_address,moon_id,host_id) VALUES('9007199254741000',50,1),('9007199254741001',51,1);
+             INSERT INTO record_system_metrics(system_address,metric,value) VALUES('9007199254741000','system_scanned_bodies',4);",
+        )
+        .unwrap();
+        let mut reader = Connection::open(&file).unwrap();
+        let snapshot = reader.transaction_with_behavior(TransactionBehavior::Deferred).unwrap();
+        let generation = record_generation(&snapshot).unwrap();
+        // Another connection commits a new leader in every population.
+        let mut writer = Connection::open(&file).unwrap();
+        let tx = writer.transaction().unwrap();
+        body(
+            &tx,
+            "9007199254742000",
+            "New",
+            1,
+            "New 1",
+            "Planet",
+            serde_json::json!({"event":"Scan","PlanetClass":"Rocky body","Parents":[{"Star":0}],"SurfaceTemperature":900.0}),
+        );
+        tx.execute_batch(
+            "INSERT INTO record_moon_links(system_address,moon_id,host_id) VALUES('9007199254742000',60,1),('9007199254742000',61,1),('9007199254742000',62,1);
+             INSERT INTO record_system_metrics(system_address,metric,value) VALUES('9007199254742000','system_scanned_bodies',99);",
+        )
+        .unwrap();
+        bump_record_generation(&tx).unwrap();
+        tx.commit().unwrap();
+        // Every statement in the open snapshot still sees the old state.
+        let old = leaderboard_in(&snapshot, "world_temperature", "all", "", false, 0, 2).unwrap();
+        assert_eq!(old.qualifying_bodies, 4);
+        assert_eq!(
+            old.entries.iter().map(|e| (e.value, e.rank, e.tied)).collect::<Vec<_>>(),
+            vec![(500.0, 1, false), (400.0, 2, true)]
+        );
+        let mid = leaderboard_in(&snapshot, "world_temperature", "all", "", false, 2, 2).unwrap();
+        assert_eq!(
+            mid.entries.iter().map(|e| (e.rank, e.tied)).collect::<Vec<_>>(),
+            vec![(2, true), (4, false)],
+            "tie spans the page edge"
+        );
+        let moons = leaderboard_in(&snapshot, "moon_count", "all", "", false, 0, 10).unwrap();
+        assert_eq!(moons.qualifying_bodies, 2);
+        let systems = leaderboard_in(&snapshot, "system_scanned_bodies", "all", "", false, 0, 10).unwrap();
+        assert_eq!(systems.qualifying_bodies, 1);
+        assert!(
+            badges_in(&snapshot, "9007199254742000", Notable).unwrap().is_empty(),
+            "badge thresholds share the snapshot"
+        );
+        assert_eq!(record_generation(&snapshot).unwrap(), generation);
+        drop(snapshot);
+        // A new response sees the commit, with a newer generation and
+        // competition ranks recomputed over the new population.
+        let new = leaderboard_page(&file, "world_temperature", "all", None, false, 0, 4).unwrap();
+        assert_eq!(new.generation, generation + 1);
+        assert_eq!(new.qualifying_bodies, 5);
+        assert_eq!(new.entries.iter().map(|e| e.rank).collect::<Vec<_>>(), vec![1, 2, 3, 3]);
+        assert_eq!(leaderboard_page(&file, "moon_count", "all", None, false, 0, 10).unwrap().entries[0].value, 3.0);
+        assert_eq!(
+            leaderboard_page(&file, "system_scanned_bodies", "all", None, false, 0, 10).unwrap().qualifying_bodies,
+            2
+        );
+        let badge = badges(&file, "9007199254742000", Notable).unwrap();
+        assert!(badge.iter().any(|b| b.metric == "world_temperature" && b.rank == 1));
+        drop(conn);
+        let _ = std::fs::remove_file(file);
+    }
+    /// Issue #162 UI-05: badge navigation finds the holder's exact row, not
+    /// rank minus one, matching the page order (ties, filters, moon hosts).
+    #[test]
+    fn record_position_matches_page_order_for_ties_and_filters() {
+        // Ranks 1, 2, 2, 2, 5: the third tied holder is row 3 but rank 2.
+        let values = [900.0, 800.0, 800.0, 800.0, 700.0];
+        let (file, conn) = temperature_population(&values);
+        let page = leaderboard_page(&file, "world_temperature", "all", None, false, 0, 10).unwrap();
+        for (row, entry) in page.entries.iter().enumerate() {
+            let at = record_position(&file, "world_temperature", "all", None, false, &entry.system_address, 1).unwrap();
+            assert_eq!(at.index, Some(row as i64), "row of {}", entry.system_address);
+            assert_eq!((at.rank, at.tied), (Some(entry.rank), entry.tied));
+            assert_eq!(at.total, 5);
+        }
+        assert_eq!(page.entries[3].rank, 2, "row 3 has rank 2: rank-1 would point at the wrong row");
+        // Ascending direction and a class filter (odd rows are Icy bodies).
+        let ascending = leaderboard_page(&file, "world_temperature", "all", None, true, 0, 10).unwrap();
+        let last = &ascending.entries[4];
+        assert_eq!(
+            record_position(&file, "world_temperature", "all", None, true, &last.system_address, 1).unwrap().index,
+            Some(4)
+        );
+        let icy = leaderboard_page(&file, "world_temperature", "all", Some("Icy body"), false, 0, 10).unwrap();
+        for (row, entry) in icy.entries.iter().enumerate() {
+            let at =
+                record_position(&file, "world_temperature", "all", Some("Icy body"), false, &entry.system_address, 1)
+                    .unwrap();
+            assert_eq!(at.index, Some(row as i64));
+        }
+        // A holder outside the filtered population, or no longer recorded, is stale.
+        assert_eq!(
+            record_position(&file, "world_temperature", "all", Some("Icy body"), false, "9007199254741000", 1)
+                .unwrap()
+                .index,
+            None
+        );
+        assert_eq!(
+            record_position(&file, "world_temperature", "all", None, false, "9007199254741000", 99).unwrap().index,
+            None
+        );
+        assert!(record_position(&file, "world_temperature", "all", None, false, "9007'; --", 1).is_err());
+        // Moon hosts: two hosts tied on two moons.
+        conn.execute_batch(
+            "INSERT INTO record_moon_links(system_address,moon_id,host_id) VALUES
+               ('9007199254741000',50,1),('9007199254741000',51,1),
+               ('9007199254741001',52,1),('9007199254741001',53,1),
+               ('9007199254741002',54,1);",
+        )
+        .unwrap();
+        let hosts = leaderboard_page(&file, "moon_count", "all", None, false, 0, 10).unwrap();
+        for (row, entry) in hosts.entries.iter().enumerate() {
+            let at = record_position(&file, "moon_count", "all", None, false, &entry.system_address, 1).unwrap();
+            assert_eq!((at.index, at.rank, at.tied), (Some(row as i64), Some(entry.rank), entry.tied));
+        }
         drop(conn);
         let _ = std::fs::remove_file(file);
     }

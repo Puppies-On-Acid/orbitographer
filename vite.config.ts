@@ -1,5 +1,6 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+
 // M3 P9 Phase C2: planetary-nebula interiors are the production consumer of
 // the nebula Web Worker and the single EDAstro catalogue asset, so the C1
 // production stub alias was removed (see ADR-0030).

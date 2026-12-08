@@ -306,11 +306,13 @@ export function displayLightSet(
  * gain, key and exposure are untouched: the shader multiplies each source by
  * its own visible fraction, so an eclipse can never pump exposure.
  * `bodies` = `eclipseBodies(tree, physical)` for the SAME UTC; `bound` = the
- * receiver's shaded extent in its radii (atmosphere top, ring outer edge).
+ * receiver's surface/ring extent in its radii. The independently bounded
+ * atmosphere can reduce its local support when a physical solid is close.
  */
-export function withEclipses(set: DisplayLightSet, receiverId: number, bodies: readonly EclipseBody[] | null, bound = 1): DisplayLightSet {
+export function withEclipses(set: DisplayLightSet, receiverId: number, bodies: readonly EclipseBody[] | null,
+  bound = 1, atmosphereBound = 1): DisplayLightSet {
   if (!bodies || !set.lights.length) return set.eclipse === undefined ? set : { ...set, eclipse: null };
-  const eclipse = eclipseGeometry(receiverId, set.lights.map(light => light.sourceIds), bodies, bound);
+  const eclipse = eclipseGeometry(receiverId, set.lights.map(light => light.sourceIds), bodies, bound, atmosphereBound);
   return { ...set, eclipse: eclipse && eclipse.masks.some(mask => mask !== 0) ? eclipse : null };
 }
 

@@ -378,6 +378,9 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 - xxHash32-style mixing: Yann Collet. The coordinate hashes in
   src/domain/planetaryRings.ts and src/domain/asteroidBelts.ts use recognizable
   xxHash32 constants and mixing operations, not a full xxHash implementation.
+  The lattice hashes in src/domain/gasAppearance.ts, src/domain/stellarSurface.ts
+  and src/rendering/gasGpuPrototype.ts multiply by two of the same xxHash32
+  prime constants.
   Retain the upstream BSD 2-Clause notice conservatively.
   https://github.com/Cyan4973/xxHash/blob/v0.8.3/LICENSE
 
@@ -408,16 +411,39 @@ ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-1.7 Small GLSL noise helper — provenance follow-up
+1.7 Inigo Quilez — GLSL value-noise hash (MIT)
 The skyHash and youngHash helpers in src/rendering/blackHoleLens.ts and
-src/rendering/youngStarEnvironment.ts match a small hash credited to Inigo
-Quilez in the Godot sky shader demo. The matching original shader's specific
-licence has not been established. The owner confirms the larger Orbitographer
-rendering systems were independently authored; this finding is limited to the
-helper, not those systems as a whole. No new licence grant is asserted for it.
-Reference: https://github.com/godotengine/godot-demo-projects/blob/master/3d/sky_shaders/sky_volumetric_clouds.gdshader
-Original reference cited by that demo: https://www.shadertoy.com/view/4sfGzS
-Further review is required before treating this helper's provenance as closed.`;
+src/rendering/youngStarEnvironment.ts reproduce the 3D value-noise hash from
+Inigo Quilez's Shadertoy shader 4sfGzS, whose header carries the MIT licence
+below (original header verified on 2026-12-07). The Godot sky shader demo
+reproduces the same hash with a credit to Inigo Quilez. The surrounding
+Orbitographer rendering systems were independently authored; this notice
+covers the hash.
+Source: https://www.shadertoy.com/view/4sfGzS
+Also credited in: https://github.com/godotengine/godot-demo-projects/blob/master/3d/sky_shaders/sky_volumetric_clouds.gdshader
+
+The MIT License
+Copyright © 2013 Inigo Quilez
+https://www.youtube.com/c/InigoQuilez
+https://iquilezles.org/
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.`;
 
 function attributions() {
   const apache = readFileSync(path.join(repoRoot, 'licenses', 'Apache-2.0.txt'), 'utf8').replace(/\r\n/g, '\n').trim();
@@ -451,6 +477,12 @@ PART 1 - DATA, ASSETS AND ADAPTED LOGIC
 ${apache}
 
 ${ADAPTED_CODE_NOTICES}
+
+1.8 EDGGG - confirmed Green Gas Giant catalogue data
+    The confirmed Green Gas Giant catalogue bundled with the application is
+    derived from the EDGGG catalogue (https://ed-ggg.github.io/edggg/) and used
+    with the EDGGG maintainer's permission, with attribution to the site. Only
+    catalogue data is included: no EDGGG photographs, artwork or source code.
 `;
 }
 
@@ -503,6 +535,11 @@ export function noticesText(all) {
     out += 'MPL 2.0 licence: https://www.mozilla.org/en-US/MPL/2.0/\n';
   }
   out += renderGroup('Cargo runtime crates (' + cargo.length + ')', cargo);
+  const installerNotice = path.join(repoRoot, 'src-tauri', 'installer', 'TAURI-TEMPLATE-LICENSE.txt');
+  if (existsSync(installerNotice)) {
+    out += '\n\nTAURI NSIS INSTALLER TEMPLATE (Tauri CLI 2.12.4, MIT)\n\n' +
+      readFileSync(installerNotice, 'utf8').trim() + '\n';
+  }
   return out.replace(/\n{4,}/g, '\n\n\n') + '\n\nPART 4 - ORBITOGRAPHER GNU GPLv3-ONLY APPLICATION LICENSE\n' + readFileSync(path.join(repoRoot, 'LICENSE'), 'utf8');
 }
 

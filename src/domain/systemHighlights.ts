@@ -1,92 +1,95 @@
-import type { SystemSnapshot, BodyRecord } from './types.ts';
-import { numberField, textField } from './types.ts';
+import type { SystemSnapshot, BodyMatch } from './types.ts';
+import { textField } from './types.ts';
+import { discoveryCriterion, discoveryDetail } from './discoveryCriteria.ts';
+import type { DiscoveryGroup } from './discoveryCriteria.ts';
+import type { DiscoveryOverrides } from './discoveryPreferences.ts';
+import type { DiscoveryEvidence } from './discoveryEvidence.ts';
 
 export interface SystemHighlight {
   key: string;
   title: string;
   detail: string;
-  bodyId: number;
-  group: 'Records' | 'Exploration';
+  bodyId: number | null;
+  bodyName?: string;
+  group: DiscoveryGroup;
+  facet?: string;
+  evidence?: DiscoveryEvidence;
+  names?: ReadonlyMap<number, string>;
 }
 
-function recorded(body: BodyRecord): boolean {
-  return body.scan.event === 'Scan' && (body.kind === 'Star' || body.kind === 'Planet');
-}
-function immediatePlanetHost(body: BodyRecord): number | null {
-  const parents = body.scan.Parents;
-  if (!Array.isArray(parents)) return null;
-  for (const entry of parents) {
-    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null;
-    const pairs = Object.entries(entry);
-    if (pairs.length !== 1) return null;
-    const [kind,id] = pairs[0];
-    if (kind === 'Null') continue;
-    return kind === 'Planet' && Number.isSafeInteger(id) && id !== body.id ? id as number : null;
-  }
-  return null;
-}
-const nameOrId = (body: BodyRecord) => body.name || 'Body ' + body.id;
+export const DISCOVERY_GROUPS = ['Exploration', 'Interesting Quirks'] as const;
 
-/** One system, computed only when system data changes (never every frame).
- * No unscanned body may become a record holder or a false negative.
- */
-export function systemHighlights(system: SystemSnapshot): SystemHighlight[] {
-  const bodies = system.bodies.filter(recorded);
+/** Shared view of native indexed matches. System discoveries have no body target. */
+export function indexedDiscoveries(
+  system: SystemSnapshot, matches: readonly BodyMatch[] = system.discoveryMatches ?? [], overrides: DiscoveryOverrides = {}
+): SystemHighlight[] {
+  const byId = new Map(system.bodies.filter(body => body.scan.event === 'Scan'
+    && (body.kind === 'Star' || body.kind === 'Planet')).map(body => [body.id, body]));
+  const names = new Map(system.bodies.map(body => [body.id, body.name || 'Body ' + body.id]));
+  const seen = new Set<string>();
   const result: SystemHighlight[] = [];
-  const add = (title: string, body: BodyRecord, detail: string, group: SystemHighlight['group']) =>
-    result.push({ key:title+':'+body.id, title, bodyId:body.id, detail:nameOrId(body)+' · '+detail,group });
-  const worlds = bodies.filter(b=>b.kind==='Planet');
-  const stars = bodies.filter(b=>b.kind==='Star');
-  function extreme(key: string,label: string,group: readonly BodyRecord[], highest: boolean, unit: string) {
-    const candidates = group.map(body=>({body,v:numberField(body.scan,key)}))
-      .filter((row):row is {body:BodyRecord;v:number}=>row.v!==null && Number.isFinite(row.v) && row.v>0);
-    candidates.sort((a,b)=>highest?b.v-a.v:a.v-b.v);
-    if(candidates.length<2 || candidates[0].v===candidates[1].v) return;
-    add(label,candidates[0].body,candidates[0].v.toLocaleString('en-US',{maximumFractionDigits:2})+' '+unit+' (among '+candidates.length+' recorded)', 'Records');
+  for (const match of matches) {
+    const criterion = discoveryCriterion(match.facet);
+    const body = byId.get(match.bodyId);
+    if (!criterion || !body) continue;
+    const bodyId = criterion.scope === 'system' ? null : body.id;
+    for (const evidence of match.evidence?.length ? match.evidence : [undefined]) {
+      const pair = evidence?.pair;
+      const key = match.facet + ':' + bodyId + (pair ? ':' + pair.join('/') : '');
+      if (seen.has(key)) continue;
+      seen.add(key);
+      result.push({ key, title: criterion.label, bodyId, group: criterion.group,
+        bodyName: bodyId === null ? undefined : body.name || 'Body ' + body.id,
+        detail: discoveryDetail(criterion, overrides), facet: match.facet, evidence, names });
+    }
   }
-  extreme('SurfaceTemperature','Hottest recorded world',worlds,true,'K');
-  extreme('SurfaceTemperature','Coldest recorded world',worlds,false,'K');
-  extreme('Radius','Largest recorded world',worlds,true,'m radius');
-  extreme('SurfaceGravity','Highest recorded surface gravity',worlds,true,'m/s²');
-  extreme('SurfacePressure','Highest recorded atmospheric pressure',worlds,true,'Pa');
-  extreme('StellarMass','Most massive recorded star',stars,true,'solar masses');
+  return result;
+}
 
-  const moons = new Map<number,Set<number>>();
-  for(const world of worlds){
-    const parent = immediatePlanetHost(world);
-    if(parent===null)continue;
-    const set=moons.get(parent)??new Set<number>();
-    set.add(world.id);
-    moons.set(parent,set);
-  }
-  const knownHosts = [...moons].map(([id,children])=>({
-    body:worlds.find(b=>b.id===id),count:children.size
-  })).filter((x):x is {body:BodyRecord;count:number}=>!!x.body)
-    .sort((a,b)=>b.count-a.count||a.body.id-b.body.id);
-  if(knownHosts.length && knownHosts[0].count>0) {
-    add('Most recorded moons',knownHosts[0].body,
-      knownHosts[0].count+' scanned moons (journal coverage may be incomplete)', 'Records');
-  }
+export function bodyDiscoveries(discoveries: readonly SystemHighlight[], bodyId: number | null): SystemHighlight[] {
+  return bodyId === null ? [] : discoveries.filter(item => item.bodyId === bodyId);
+}
 
-  for(const body of worlds){
+/** Include the existing journal exploration summaries in the system overview. */
+export function systemHighlights(system: SystemSnapshot, discoveries = indexedDiscoveries(system)): SystemHighlight[] {
+  const result: SystemHighlight[] = [];
+  const worlds = system.bodies.filter(body => body.kind === 'Planet' && body.scan.event === 'Scan');
+  for (const body of worlds) {
+    const add = (title: string, detail: string) => result.push({
+      key: title + ':' + body.id, title, detail, bodyId: body.id,
+      bodyName: body.name || 'Body ' + body.id, group: 'Exploration'
+    });
     const state=(textField(body.scan,'TerraformState')??'').toLowerCase();
     if(state==='terraformable'||state==='candidate for terraforming') {
-      add('Terraformable candidate',body,'journal-confirmed', 'Exploration');
+      add('Terraformable candidate','Recorded terraforming candidate');
     }
     const volcanism=textField(body.scan,'Volcanism');
     if(volcanism && !/^(none|no volcanism)$/i.test(volcanism)){
-      add('Recorded volcanism',body,volcanism,'Exploration');
+      add('Recorded volcanism',volcanism);
     }
     const observations=body.scan.OrganicObservations;
     if(Array.isArray(observations) && observations.length){
-      add('Organic specimens',body,observations.length+' recorded observations','Exploration');
+      add('Organic specimens',observations.length+' recorded observations');
     }
     const fss=body.scan.FSSSignals;
     if(Array.isArray(fss)&&fss.some(signal=>
       signal&&typeof signal==='object'&&
       /biological/i.test(String(signal.Type_Localised??signal.Type??'')))){
-      add('Biological signals',body,'recorded in journal','Exploration');
+      add('Biological signals','Recorded in journal');
     }
+  }
+  const pairs = new Set<string>();
+  for (const item of discoveries) {
+    const pair = item.evidence?.pair;
+    if (!pair) {
+      result.push(item);
+      continue;
+    }
+    const key = item.facet + ':pair:' + pair.join('/');
+    if (pairs.has(key)) continue;
+    pairs.add(key);
+    result.push({ ...item, key, bodyId: pair[0],
+      bodyName: pair.map(id => item.names?.get(id) ?? 'Body ' + id).join(' + ') });
   }
   return result;
 }

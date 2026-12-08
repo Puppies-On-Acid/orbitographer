@@ -3,7 +3,9 @@ import { STELLAR_MATERIAL_VERSION, STELLAR_PROFILES } from '../domain/materialCa
 import type { StellarFamily } from '../domain/materialCatalog.ts';
 import { STELLAR_MAP_WIDTH, STELLAR_MAP_HEIGHT } from '../domain/stellarSurface.ts';
 import type { StellarRecipe } from '../domain/stellarAppearance.ts';
-import { requestStellarBake } from './stellarTextureCache.ts';
+import { releaseStellarBake, requestStellarBake, retainStellarBake } from './stellarTextureCache.ts';
+import { stellarTextureKey } from '../domain/stellarAppearance.ts';
+import { canLookUpMaterials, terrainResearch } from './terrestrialPersistence.ts';
 import { BAKE_PRIORITY, bakeRequestOptions } from './bakeScheduler.ts';
 import type { BakePolicy, BakePriority } from './bakeScheduler.ts';
 import { stellarActivity, stellarEffectRecipe, whiteDwarfPulsation } from '../domain/stellarEffects.ts';
@@ -21,7 +23,7 @@ import type { DisplayLightSet } from './lightingDisplay.ts';
  * black holes need no bake and are ready at once.
  */
 export function createStellarTexture(recipe: StellarRecipe, ready: () => void, maxAnisotropy: number,
-  priority: BakePriority | BakePolicy = BAKE_PRIORITY.scene): THREE.DataTexture {
+  priority: BakePriority | BakePolicy = BAKE_PRIORITY.scene, firstDraw?: AbortSignal): THREE.DataTexture {
   // Placeholder until the bake arrives. A = 0: no heat (L/T/Y) and no spots
   // (B-M dwarfs); other families ignore A.
   const texture = new THREE.DataTexture(new Uint8Array([190, 60, 128, recipe.brownDwarf || isDwarfFamily(recipe.family) ? 0 : 255]), 1, 1, THREE.RGBAFormat);
@@ -39,18 +41,26 @@ export function createStellarTexture(recipe: StellarRecipe, ready: () => void, m
   texture.userData.stellarState = noBake ? 'ready' : 'generating';
   texture.userData.bakeMs = 0;
   if (noBake) return texture;
-  let disposed = false;
+  if (terrainResearch) texture.userData.issue130Stellar = true;
+  const key = stellarTextureKey(recipe);
+  let disposed = false, retained = false;
   // Disposing the texture withdraws this request: a still-queued bake that
   // no other view wants is dropped (bakeScheduler.ts).
   const request = new AbortController();
-  const onDispose = () => { disposed = true; request.abort(); };
+  const onDispose = () => {
+    disposed = true;
+    request.abort();
+    if (retained) { retained = false; releaseStellarBake(key); }
+    texture.image.data = null;
+  };
   texture.addEventListener('dispose', onDispose);
-  void requestStellarBake(recipe, bakeRequestOptions(priority, request.signal)).then(bake => {
+  void requestStellarBake(recipe, bakeRequestOptions(priority, request.signal), firstDraw).then(bake => {
     if (disposed) return;
     texture.removeEventListener('dispose', onDispose);
     texture.dispose(); // release 1x1 allocation before changing dimensions
     texture.addEventListener('dispose', onDispose);
     texture.image = { data: bake.pixels, width: STELLAR_MAP_WIDTH, height: STELLAR_MAP_HEIGHT };
+    if (terrainResearch || canLookUpMaterials()) { retainStellarBake(key, bake); retained = true; }
     texture.userData.stellarState = 'ready';
     texture.userData.bakeMs = bake.milliseconds;
     texture.needsUpdate = true; ready();

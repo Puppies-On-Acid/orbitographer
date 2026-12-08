@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RING_DISPLAY_EXPONENT } from '../domain/displayScale.ts';
+import { ATMOSPHERE_PROGRAM } from './atmosphereShader.ts';
 import type { AtmosphereShell } from './atmosphereMaterial.ts';
 import {
   createRingAtmosphereMask, createRingAtmosphereSlot, RING_ATMOSPHERE_BLEND, RING_ATMOSPHERE_MASK, RING_ATMOSPHERE_TRANSPORT
@@ -290,7 +291,7 @@ export function createRingMaterial(shared: RingUniforms, lights: ReturnType<type
     fragment = replaceOnce(fragment, '#include <colorspace_fragment>', RING_BLEND_FRAGMENT + (slot ? RING_ATMOSPHERE_BLEND : ''));
     shader.fragmentShader = fragment;
   };
-  material.customProgramCacheKey = () => RING_PROGRAM + (slot ? ':gas-prefix' : mask ? ':gas-mask' : '');
+  material.customProgramCacheKey = () => RING_PROGRAM + (slot ? ':gas-prefix:' + ATMOSPHERE_PROGRAM : mask ? ':gas-mask' : '');
   // A flat, double-sided annulus needs only one submission per optical layer.
   if (mask) material.forceSinglePass = true;
   material.userData.ringSide = side;

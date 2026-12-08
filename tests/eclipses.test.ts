@@ -12,6 +12,10 @@ import { createPhysicalLightUniforms, writePhysicalLights } from '../src/renderi
 import { ECLIPSE_FRAGMENT_LIBRARY } from '../src/rendering/eclipseShader.ts';
 import { DEMO_SYSTEMS } from '../src/domain/demoGallery.ts';
 import type { BodyRecord, RawScan, Vector3 } from '../src/domain/types.ts';
+import { assessAtmosphere, atmospherePhysicalRadius, MAX_LOCAL_ATMOSPHERE_ALTITUDE, usesCompactAtmosphere } from '../src/domain/atmosphereOptics.ts';
+import type { AtmosphereOptics } from '../src/domain/atmosphereOptics.ts';
+import { aerosolPhase, aerial, integrateSegment, opticalDepthToSpace, rayleighPhase, sunTransmittance } from '../src/domain/atmosphereScattering.ts';
+import type { StarLight, Vec3 } from '../src/domain/atmosphereScattering.ts';
 
 const AU = SOLAR_REFERENCE.astronomicalUnitM, RSUN = SOLAR_REFERENCE.radiusM;
 type V = Vector3;
@@ -334,12 +338,156 @@ test('synthetic eclipse demo produces moon, planet and moon-on-moon eclipses', (
   for (const pair of ['planet-on-moon', 'moon-on-planet', 'moon-on-moon']) assert.ok(pairs.has(pair), 'demo shows ' + pair);
 });
 
-test('eclipseVisible has exactly one call site per program (D3D11 compile size guard)', async () => {
+test('atmosphere adds one uniform-bounded eclipse call site (D3D11 compile size guard)', async () => {
   const { ATMOSPHERE_FRAGMENT_LIBRARY } = await import('../src/rendering/atmosphereShader.ts');
   const { RING_FRAGMENT_LIBRARY } = await import('../src/rendering/ringMaterial.ts');
   const count = (text: string) => text.split('eclipseVisible(').length - 1;
   // Definition + the single call inside eclipseEvaluate.
   assert.equal(count(ECLIPSE_FRAGMENT_LIBRARY), 2);
-  assert.equal(count(ATMOSPHERE_FRAGMENT_LIBRARY), 0, 'atmosphere reads eclipseVis[ i ]');
+  assert.equal(count(ATMOSPHERE_FRAGMENT_LIBRARY), 1, 'one call site for both transport kernels');
+  assert.match(ATMOSPHERE_FRAGMENT_LIBRARY, /k < atmoSampleCount/);
+  assert.match(ATMOSPHERE_FRAGMENT_LIBRARY, /i < physicalLightCount/);
+  assert.doesNotMatch(ATMOSPHERE_FRAGMENT_LIBRARY, /eclipseVis\[/);
   assert.equal(count(RING_FRAGMENT_LIBRARY.replace(ECLIPSE_FRAGMENT_LIBRARY, '')), 0, 'rings read eclipseVis[ i ]');
+});
+
+const atmosphericStar = { id: 1, x: 55, y: 0, z: 100, radius: .9 };
+const atmosphericMoon = { id: 2, x: 3.97, y: 0, z: 8, radius: .145 };
+const zenith: Vec3 = [0, 0, 1];
+const starDir = unit(atmosphericStar);
+const beam: StarLight = { towardStar: [starDir.x, 0, starDir.z], irradiance: [1, 1, 1] };
+
+function atmosphericColumn(transport: 'dilute' | 'dense'): AtmosphereOptics {
+  const o = assessAtmosphere({
+    BodyID: 0, BodyName: 'Synthetic eclipse receiver', PlanetClass: 'Rocky body',
+    Atmosphere: 'Carbon dioxide atmosphere', AtmosphereType: 'CarbonDioxide',
+    AtmosphereComposition: [{ Name: 'CarbonDioxide', Percent: 100 }], SurfaceGravity: 3,
+    SurfacePressure: transport === 'dense' ? 8e6 : 2e4, SurfaceTemperature: 1200, Radius: 5e6
+  })?.optics;
+  assert.ok(o);
+  return { ...o, physicalScaleHeight: .024, displayScaleHeight: .04, hazeScaleHeight: .028, topAltitude: .180,
+    transport: transport === 'dense' ? 'dense' : undefined };
+}
+
+// Uniform midpoint integration in altitude, with exact 3D ray/sphere
+// blocking on the apparent stellar cap. The transport model is held fixed.
+function independentAtmosphericGreen(o: AtmosphereOptics, moon?: EclipseSphere): number {
+  const dz = o.topAltitude / 240;
+  let result = 0;
+  const phaseR = rayleighPhase(-beam.towardStar[2]), phaseA = aerosolPhase(-beam.towardStar[2], o.hazeG);
+  for (let h = dz / 2; h < o.topAltitude; h += dz) {
+    const p: Vec3 = [0, 0, 1 + h];
+    const z = 1 + h * .024 / .04; // Independent physical altitude mapping for this fixture.
+    const visible = moon ? bruteVisible(v(0, 0, z), atmosphericStar, [moon], 48) : 1;
+    const t = Math.max(0, (h - .85 * o.topAltitude) / (.15 * o.topAltitude));
+    const fade = 1 - t * t * (3 - 2 * t);
+    const r = o.rayleighTau[1] * Math.exp(-h / o.displayScaleHeight) / o.displayScaleHeight;
+    const a = o.hazeTau[1] * o.hazeAlbedo[1] * Math.exp(-h / o.hazeScaleHeight) / o.hazeScaleHeight;
+    const single = (r * phaseR + a * phaseA) * sunTransmittance(o, p, beam.towardStar)[1];
+    const multiple = (r + a) * o.multipleScattering[1] * beam.towardStar[2] / (4 * Math.PI);
+    result += visible * fade * (single + multiple) * Math.exp(-opticalDepthToSpace(o, 1 + h, 1)[1]) * dz;
+  }
+  return result;
+}
+
+test('dense and dilute columns integrate the finite disc at their scattering altitudes', t => {
+  const g = geometry(atmosphericStar, [atmosphericMoon]);
+  assert.equal(bruteVisible(v(0, 0, 1), atmosphericStar, [atmosphericMoon]), 0);
+  const referenceHigh = bruteVisible(v(0, 0, 1.108), atmosphericStar, [atmosphericMoon]);
+  assert.ok(referenceHigh > .25 && referenceHigh < .95, String(referenceHigh));
+  for (const transport of ['dense', 'dilute'] as const) {
+    const o = atmosphericColumn(transport);
+    const on = aerial(o, zenith, zenith, 8, [{ ...beam, eclipse: { geometry: g, slot: 0 } }]);
+    const off = aerial(o, zenith, zenith, 8, [beam]);
+    assert.deepEqual(on.transmittance, off.transmittance);
+    const expected = independentAtmosphericGreen(o, atmosphericMoon) / independentAtmosphericGreen(o);
+    const actual = on.inscatter[1] / off.inscatter[1];
+    const tolerance = transport === 'dense' ? .025 : .003;
+    assert.ok(expected > 2 * tolerance, `${transport} reference must distinguish the baseline's zero (${expected})`);
+    assert.ok(Math.abs(expected - actual) < tolerance, `${transport} reference ${expected} vs 12 samples ${actual}`);
+    t.diagnostic(`${transport} green eclipse/clear ratio: ${actual.toFixed(5)} versus ${expected.toFixed(5)} (3D reference)`);
+  }
+});
+
+test('a totally blocked star does not attenuate an unobscured companion or alter an opaque ray limit', () => {
+  const o = atmosphericColumn('dense');
+  const g = geometry(atmosphericStar, [{ ...atmosphericMoon, radius: 1 }]);
+  const companion: StarLight = { towardStar: [0, 0, 1], irradiance: [.4, .2, .1] };
+  const observed = (distance: number, lights: readonly StarLight[]) =>
+    integrateSegment(o, zenith, zenith, distance, zenith, [0, 0, 0], lights);
+  const blocked = { ...beam, eclipse: { geometry: g, slot: 0 } };
+  assert.deepEqual(observed(o.topAltitude, [blocked]), [0, 0, 0]);
+  for (const distance of [o.topAltitude, .10]) {
+    assert.deepEqual(observed(distance, [blocked, companion]), observed(distance, [companion]));
+  }
+  assert.ok(observed(.10, [companion])[1] < observed(o.topAltitude, [companion])[1]);
+});
+
+test('eclipse altitude is invariant for the same physical layer drawn at different thicknesses', () => {
+  const o = atmosphericColumn('dense');
+  const r = atmospherePhysicalRadius(o, 1 + 3 * o.displayScaleHeight);
+  const enlarged = { ...o, displayScaleHeight: .07, topAltitude: .18 * .07 / .04 };
+  assert.ok(Math.abs(r - 1.072) < 1e-12);
+  assert.ok(Math.abs(atmospherePhysicalRadius(enlarged, 1 + 3 * enlarged.displayScaleHeight) - r) < 1e-12);
+  assert.equal(atmospherePhysicalRadius(o, 1), 1);
+  const { physicalScaleHeight: _unavailable, ...proxy } = o;
+  assert.equal(atmospherePhysicalRadius({ ...proxy, topAltitude: .10 }, 1.1), 1.1);
+  assert.ok(usesCompactAtmosphere(proxy));
+});
+
+test('extended water and methane columns cannot invent a shadow from a neighboring body', () => {
+  const receiver: EclipseBody = { id: 1, kind: 'Planet', radiusM: 700_000, position: v(0, 0, 0) };
+  const body = (id: number, kind: EclipseBody['kind'], x: number, z: number, r: number): EclipseBody =>
+    ({ id, kind, position: v(x * receiver.radiusM, 0, z * receiver.radiusM), radiusM: r * receiver.radiusM });
+  const star = body(2, 'Star', 0, 530_000, 1200);
+  const companion = body(3, 'Planet', 3.4, .85, .84);
+  const bodies = [receiver, star, companion];
+  for (const gas of ['Water', 'Methane']) {
+    const air = assessAtmosphere({
+      PlanetClass: 'Rocky body', Atmosphere: 'thick ' + gas + ' atmosphere', AtmosphereType: gas,
+      Radius: receiver.radiusM, SurfaceGravity: .81, SurfaceTemperature: 795, SurfacePressure: 2.3e6,
+      AtmosphereComposition: [{ Name: gas, Percent: 100 }]
+    });
+    assert.ok(air?.optics && air.facts.scaleHeightM);
+    const o = air.optics;
+    assert.ok(usesCompactAtmosphere(o));
+    const top = atmospherePhysicalRadius(o, 1 + o.topAltitude);
+    assert.ok(Math.abs(top - (1 + MAX_LOCAL_ATMOSPHERE_ALTITUDE)) < 1e-12);
+    assert.ok(air.facts.scaleHeightM / receiver.radiusM > .6);
+    const oldTop = 1 + o.topAltitude * o.physicalScaleHeight! / o.displayScaleHeight;
+    const old = eclipseGeometry(1, [[2]], bodies, oldTop)!;
+    const fixed = eclipseGeometry(1, [[2]], bodies, 1, top)!;
+    const neighborCenter = scale(companion.position, 1 / receiver.radiusM);
+    assert.ok(norm(neighborCenter) < oldTop);
+    assert.equal(eclipseVisibleFraction(old, 0, neighborCenter), 0);
+    assert.deepEqual(fixed.masks, [0]);
+    // Even the widest source ray is far from the sibling across the supported
+    // spherical volume. Check actual ray-sphere hits independently of culling.
+    const source = { ...scale(star.position, 1 / receiver.radiusM), id: 2, radius: 1200 };
+    const sibling = { ...neighborCenter, id: 3, radius: .84 };
+    assert.equal(bruteVisible(scale(unit(neighborCenter), top), source, [sibling]), 1);
+    const point: Vec3 = [0, 0, 1];
+    const light: StarLight = { towardStar: point, irradiance: [1, 1, 1] };
+    assert.deepEqual(aerial(o, point, point, 7, [{ ...light, eclipse: { geometry: fixed, slot: 0 } }]),
+      aerial(o, point, point, 7, [light]));
+
+    const aligned = body(3, 'Planet', 0, 3.4, .84);
+    const eclipse = eclipseGeometry(1, [[2]], [receiver, star, aligned], 1, top)!;
+    assert.equal(eclipseVisibleFraction(eclipse, 0, v(0, 0, top)), 0);
+  }
+});
+
+test('physical clearance shrinks only the air support, preserving opaque and ring eclipse geometry', () => {
+  const receiver: EclipseBody = { id: 1, kind: 'Planet', radiusM: 1, position: v(0, 0, 0) };
+  const star: EclipseBody = { id: 2, kind: 'Star', radiusM: 1, position: v(0, 0, 100) };
+  const close: EclipseBody = { id: 3, kind: 'Planet', radiusM: .25, position: v(0, 0, 1.28) };
+  const ringOnly: EclipseBody = { id: 4, kind: 'Planet', radiusM: .4, position: v(2, 0, 3) };
+  const top = 1 + MAX_LOCAL_ATMOSPHERE_ALTITUDE;
+  const g = eclipseGeometry(1, [[2]], [receiver, star, close, ringOnly], 2.5, top)!;
+  const cappedRadius = 1 + (top - 1) * g.atmosphereScale!;
+  assert.ok(cappedRadius < 1.03 && cappedRadius > 1.02999, String(cappedRadius));
+  assert.equal(eclipseVisibleFraction(g, 0, v(0, 0, cappedRadius)), 0);
+  assert.ok(g.occluders.some(o => o.id === ringOnly.id));
+  const touching = { ...close, position: v(0, 0, 1.25) };
+  assert.equal(eclipseGeometry(1, [[2]], [receiver, star, touching], 1, top)?.atmosphereScale, 0);
 });

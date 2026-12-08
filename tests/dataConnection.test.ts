@@ -12,13 +12,14 @@ test('the main workspace starts only after native configuration, and browser dem
   assert.match(startup, /if \(!desktop \|\| connection\?\.configured\) return render\(connection\);/);
   assert.match(app, /window\.setInterval\(\(\) => void refresh\(\), 6000\)/);
   assert.match(app, /if \(!desktop \|\| connectionBusy\.current\) return Promise\.resolve\(false\)/);
-  assert.match(native, /\.setup\(\|app\| \{\s*let storage = DataStorage::new/);
+  const setup = native.match(/\.setup\(move \|app\| \{([\s\S]*?)\}\)\s*\.on_window_event/)?.[1] ?? '';
+  assert.match(setup, /let storage = DataStorage::new[\s\S]*?app\.manage\(AppState \{[\s\S]*?\.build\(\)\?/);
   assert.doesNotMatch(native, /catalog::initialize|create_dir_all/);
 });
 
 test('every catalog IPC command uses the native readiness and relocation gate', () => {
   for (const command of ['search_systems', 'get_system', 'list_record_metrics', 'list_record_planet_classes',
-    'get_record_leaderboard', 'get_system_record_badges', 'current_system_address', 'get_background_tasks', 'refresh_catalog']) {
+    'get_record_leaderboard_page', 'get_system_record_badges', 'current_system_address', 'get_background_tasks', 'refresh_catalog']) {
     const body = native.split(`fn ${command}(`)[1]?.split('#[tauri::command]')[0];
     assert.ok(body?.includes('with_catalog('), command);
   }

@@ -123,7 +123,7 @@ test('default OFF, ref-driven toggle (no scene rebuild), lens untouched, labelle
   assert.match(store, /\(\) => false\)/, 'server snapshot OFF');
   const scene = readFileSync(new URL('../src/rendering/OrreryScene.tsx', import.meta.url), 'utf8');
   assert.match(scene, /interactionsRef\.current = stellarInteractions/);
-  const deps = scene.match(/\}, \[tree, schematicLayout, webglGeneration[^\]]+\]\)/)?.[0];
+  const deps = scene.match(/\}\), \[tree, schematicLayout, webglGeneration[^\]]+\]\)/)?.[0];
   assert.ok(deps, 'scene effect dependencies found');
   assert.doesNotMatch(deps, /stellarInteractions/, 'toggle is not an effect dependency');
   assert.match(scene, /interactionOverlay\?\.dispose\(\)/);

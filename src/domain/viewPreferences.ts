@@ -25,6 +25,7 @@ import type { CameraRotationMode } from './orbitNavigation.ts';
  * schema version or malformed JSON restores the defaults.
  */
 import type { WorkspaceView } from './systemMap.ts';
+import { RECORD_BADGE_MODES, type RecordBadgeMode } from './galacticRecords.ts';
 
 export const VIEW_PREFERENCES_VERSION = 1;
 export const VIEW_PREFERENCES_KEY = 'orbitographer.viewPreferences';
@@ -35,6 +36,9 @@ export interface ViewPreferences {
   readonly bodySizeMode: BodySizeMode;
   readonly showOrbitLines: boolean;
   readonly recordedDataOnly: boolean;
+  /** Issue #178: select newly scanned or mapped planets/moons for the inspector (never moves the camera). */
+  readonly autoInspectScans: boolean;
+  readonly recordBadgeMode: RecordBadgeMode;
   readonly showBodyLabels: boolean;
   readonly showMapBodyLabels: boolean;
   readonly cameraRotation: CameraRotationMode;
@@ -56,7 +60,8 @@ export interface ViewPreferences {
 
 /** The application defaults (identical to every store's own default). */
 export const DEFAULT_VIEW_PREFERENCES: ViewPreferences = Object.freeze({
-  workspaceView: 'orrery', distanceMode: 'logarithmic', bodySizeMode: 'exaggerated', showOrbitLines: true, showBodyLabels: false, showMapBodyLabels: true, recordedDataOnly: false, cameraRotation: 'unrestricted',
+  workspaceView: 'orrery', distanceMode: 'logarithmic', bodySizeMode: 'exaggerated', showOrbitLines: true, showBodyLabels: false, showMapBodyLabels: true, recordedDataOnly: false, autoInspectScans: true, cameraRotation: 'unrestricted',
+  recordBadgeMode: 'notable',
   textureQuality: DEFAULT_TEXTURE_QUALITY, planetDisplayMode: 'exploration', atmosphericDetail: DEFAULT_ATMOSPHERIC_DETAIL,
   brownDwarfEnhanced: false, youngStarEnvironment: false, evolvedStarEnvironment: false, compactStarEffects: false, stellarInteractions: false,
   skyMode: 'galactic', skyQuality: 'enhanced', nebulaVisibility: 'natural', nebulaPreviews: 'illustrative',
@@ -65,6 +70,7 @@ export const DEFAULT_VIEW_PREFERENCES: ViewPreferences = Object.freeze({
 
 const ENUMS: { readonly [K in keyof ViewPreferences]?: readonly string[] } = {
   workspaceView: ['orrery', 'system-map'], cameraRotation: ['unrestricted', 'restricted'],
+  recordBadgeMode: RECORD_BADGE_MODES,
   distanceMode: ['logarithmic', 'linear'], bodySizeMode: ['exaggerated', 'real'], textureQuality: TEXTURE_QUALITIES,
   planetDisplayMode: ['exploration', 'physical'], atmosphericDetail: ['natural', 'enhanced'], skyMode: ['galactic', 'classic', 'off'], skyQuality: ['basic', 'enhanced'],
   nebulaVisibility: ['natural', 'enhanced'], nebulaPreviews: ['illustrative', 'established']

@@ -8,11 +8,14 @@ import {
 } from '../domain/catalogContents.ts';
 import type { ContentsCriterion, ContentsMatchMode } from '../domain/catalogContents.ts';
 import type { SystemSearchPage, SystemSummary } from '../domain/types.ts';
+import { discoveryCriterion, discoveryDetail } from '../domain/discoveryCriteria.ts';
+import type { DiscoveryOverrides } from '../domain/discoveryPreferences.ts';
+import { DiscoveryCriteriaEditor } from './DiscoveryCriteriaEditor.tsx';
 import { searchSystems } from '../services/catalog.ts';
 
 const PAGE_SIZE = 60;
 const EMPTY_PAGE: SystemSearchPage = { items: [], total: 0, nextOffset: null };
-const SECTION_HEADINGS = { stars: 'STARS', planets: 'PLANETS & MOONS', characteristics: 'CHARACTERISTICS' } as const;
+const SECTION_HEADINGS = { stars: 'Stars', planets: 'Planets & moons', characteristics: 'Characteristics', discoveries: 'Discoveries' } as const;
 
 type Props = {
   desktop: boolean;
@@ -20,6 +23,8 @@ type Props = {
   activeName: string;
   catalogRevision: number;
   onSelect: (address: string) => void;
+  discoveryThresholds: DiscoveryOverrides;
+  onDiscoveryThresholds: (next: DiscoveryOverrides) => void;
 };
 
 /** "Col 285 Sector AB-C d1 A" in system "Col 285 Sector AB-C d1" -> "A". */
@@ -28,7 +33,9 @@ function bodyLabel(bodyName: string, systemName: string): string {
 }
 function matchText(item: SystemSummary): string | null {
   if (!item.matches?.length) return null;
-  const shown = item.matches.map(match => bodyLabel(match.bodyName, item.name) + ': ' + facetLabel(match.facet));
+  const shown = item.matches.map(match => discoveryCriterion(match.facet)?.scope === 'system'
+    ? facetLabel(match.facet) + ' (system)'
+    : bodyLabel(match.bodyName, item.name) + ': ' + facetLabel(match.facet));
   const more = (item.matchCount ?? shown.length) - shown.length;
   return shown.join(' · ') + (more > 0 ? ' · +' + more + ' more' : '');
 }
@@ -43,7 +50,9 @@ function matchText(item: SystemSummary): string | null {
  * selected stellar/planetary classes or characteristics. Synthetic demo
  * systems are not journal data and are hidden while it is active.
  */
-export function SystemPicker({ desktop, activeAddress, activeName, catalogRevision, onSelect }: Props) {
+export function SystemPicker({
+  desktop, activeAddress, activeName, catalogRevision, onSelect, discoveryThresholds, onDiscoveryThresholds
+}: Props) {
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
   const [page, setPage] = useState<SystemSearchPage>(EMPTY_PAGE);
@@ -54,12 +63,14 @@ export function SystemPicker({ desktop, activeAddress, activeName, catalogRevisi
   const [criteria, setCriteria] = useState<string[]>([]);
   const [matchMode, setMatchMode] = useState<ContentsMatchMode>('all');
   const [filterOpen, setFilterOpen] = useState(false);
+  const [editingCriteria, setEditingCriteria] = useState(false);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(
     () => new Set(['main-sequence', 'wolf-rayet', 'planet-classes', 'characteristics']));
   const rootRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const filterButtonRef = useRef<HTMLButtonElement>(null);
   const filterPanelRef = useRef<HTMLDivElement>(null);
+  const discoveryCriteriaButton = useRef<HTMLButtonElement>(null);
   const sequenceRef = useRef(0);
   const pagingRef = useRef(false);
   const savedScrollTopRef = useRef(0);
@@ -68,7 +79,8 @@ export function SystemPicker({ desktop, activeAddress, activeName, catalogRevisi
   const searchKeyRef = useRef('');
   const loadedRevisionRef = useRef<number | null>(null);
   const search = query.trim();
-  const contents = useMemo(() => contentsQuery(criteria, matchMode), [criteria, matchMode]);
+  const contents = useMemo(() => contentsQuery(criteria, matchMode, discoveryThresholds),
+    [criteria, matchMode, discoveryThresholds]);
   // Stable dependency for the search effect (the object identity changes).
   const contentsKey = contents ? JSON.stringify(contents) : '';
   const filtering = contents !== null;
@@ -97,6 +109,10 @@ export function SystemPicker({ desktop, activeAddress, activeName, catalogRevisi
     setCriteria(current => current.includes(id) ? current.filter(entry => entry !== id) : [...current, id]);
   };
   const clearContents = () => setCriteria([]);
+  const closeCriteria = () => {
+    setEditingCriteria(false);
+    window.requestAnimationFrame(() => discoveryCriteriaButton.current?.focus());
+  };
   const closeFilter = (refocus: boolean) => {
     setFilterOpen(false);
     if (refocus) filterButtonRef.current?.focus();
@@ -128,6 +144,7 @@ export function SystemPicker({ desktop, activeAddress, activeName, catalogRevisi
   useEffect(() => {
     // Keyboard users land inside the filter dialog when it opens.
     if (filterOpen) filterPanelRef.current?.querySelector<HTMLElement>('input:checked, button')?.focus();
+    else setEditingCriteria(false);
   }, [filterOpen]);
 
   useLayoutEffect(() => {
@@ -211,21 +228,45 @@ export function SystemPicker({ desktop, activeAddress, activeName, catalogRevisi
 
   const chip = (criterion: ContentsCriterion, any = false) => {
     const pressed = criteria.includes(criterion.id);
-    return <button key={criterion.id} type="button" aria-pressed={pressed} title={criterion.title}
+    const discovery = discoveryCriterion(criterion.id);
+    return <button key={criterion.id} type="button" aria-pressed={pressed}
+      title={discovery ? discoveryDetail(discovery, discoveryThresholds) : criterion.title}
       className={'contents-chip' + (pressed ? ' active' : '') + (any ? ' any' : '')}
       onClick={() => toggleCriterion(criterion.id)}>{criterion.label}</button>;
   };
-  const modeWord = matchMode === 'all' ? 'all' : 'any';
+  const sameBody = matchMode === 'sameBody';
+  const modeWord = matchMode === 'any' ? 'any' : 'all';
   const firstPageLoading = loading && page.items.length === 0;
 
   return <div className="system-picker" ref={rootRef}>
-    <label className="field-label" htmlFor="systemSearch">SEARCH VISITED SYSTEMS</label>
+    {/* Issue #162: the picker lives in the masthead. The ACTIVE system is a
+        separate control from the search text, so typing never looks like a
+        system change; the popup lists results under both. */}
+    <button id="systemPickerButton" className="system-picker-button" type="button"
+      aria-haspopup="listbox" aria-controls="systemResults" aria-expanded={open}
+      aria-label={'Active system: ' + activeName + '. Browse visited systems'}
+      data-tooltip={'Active system: ' + activeName + ' · browse visited systems'}
+      onClick={() => {
+        setFilterOpen(false);
+        if (open) closePicker(); else setOpen(true);
+      }}>
+      <span className="system-picker-kicker" aria-hidden="true">System</span>
+      <span className="system-picker-name">{activeName}</span>
+      <svg className="system-picker-caret" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+        <path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    </button>
     <div className="system-search-row">
+      <label className="sr-only" htmlFor="systemSearch">Search visited systems</label>
+      <svg className="system-search-icon" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+        <circle cx="7" cy="7" r="4.6" fill="none" stroke="currentColor" strokeWidth="1.5" />
+        <path d="m10.5 10.5 3.2 3.2" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      </svg>
       <input id="systemSearch" className="system-search-input" type="search"
-        placeholder="Search names or system IDs..." value={query}
+        placeholder="Search systems or IDs…" value={query}
         role="combobox" aria-autocomplete="list" aria-controls="systemResults"
         aria-expanded={open} aria-label="Search visited systems"
-        autoComplete="off"
+        autoComplete="off" spellCheck={false}
         onFocus={() => { setFilterOpen(false); setOpen(true); }}
         onChange={event => updateSearch(event.target.value)}
         onKeyDown={event => {
@@ -240,88 +281,98 @@ export function SystemPicker({ desktop, activeAddress, activeName, catalogRevisi
         aria-haspopup="dialog" aria-expanded={filterOpen} aria-controls="contentsFilterPanel"
         aria-label={criteria.length
           ? 'Contents filter, ' + criteria.length + ' active' : 'Filter systems by recorded contents'}
-        title="Filter systems by what your imported journals recorded (star classes, planet classes, characteristics)"
+        data-tooltip={criteria.length
+          ? 'Contents filter: ' + (sameBody ? 'same body has ' : 'has ' + modeWord + ' of ') + summary
+          : 'Filter systems by what your imported journals recorded (star classes, planet classes, characteristics)'}
         onClick={() => {
           closePicker();
           setFilterOpen(current => !current);
         }}>
-        <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
+        <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
           <path d="M2 3h12l-4.6 5.4V13l-2.8 1.2V8.4z" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
         </svg>
         {criteria.length > 0 && <span className="contents-filter-badge">{criteria.length}</span>}
       </button>
-      {filterOpen && <div id="contentsFilterPanel" ref={filterPanelRef} className="contents-panel"
-        role="dialog" aria-label="Contents filter"
-        onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); closeFilter(true); } }}>
-        <div className="contents-panel-head">
-          <span className="eyebrow">CONTENTS FILTER</span>
-          <div className="contents-mode" role="radiogroup" aria-label="Combine selected contents">
-            {(['all', 'any'] as const).map(mode => <label key={mode}
-              className={'contents-mode-option' + (matchMode === mode ? ' checked' : '')}
-              title={mode === 'all' ? 'A system must contain every selected type' : 'A system may contain any selected type'}>
-              <input type="radio" name="contentsMatchMode" value={mode} checked={matchMode === mode}
-                onChange={() => setMatchMode(mode)} />
-              <span>{mode === 'all' ? 'Match all' : 'Match any'}</span>
-            </label>)}
-          </div>
-        </div>
-        <p className="contents-note">Matches bodies recorded in your imported journal scans.
-          Unscanned bodies are unknown, so other systems may still contain them.</p>
-        <div className="contents-panel-body">
-          {(['stars', 'planets', 'characteristics'] as const).map(kind => <div key={kind} className="contents-kind">
-            <div className="contents-kind-heading">{SECTION_HEADINGS[kind]}</div>
-            {CONTENTS_SECTIONS.filter(section => section.kind === kind).map(section => {
-              const ids = [...(section.any ? [section.any.id] : []), ...section.criteria.map(entry => entry.id)];
-              const active = ids.filter(id => criteria.includes(id)).length;
-              const isOpen = expanded.has(section.id) || active > 0;
-              const single = CONTENTS_SECTIONS.filter(entry => entry.kind === kind).length === 1;
-              return <div key={section.id} className="contents-section">
-                {!single && <button type="button" className="contents-section-toggle" aria-expanded={isOpen}
-                  aria-controls={'contents-' + section.id}
-                  onClick={() => setExpanded(current => {
-                    const next = new Set(current);
-                    if (isOpen) next.delete(section.id); else next.add(section.id);
-                    return next;
-                  })}>
-                  <span aria-hidden="true">{isOpen ? '▾' : '▸'}</span>
-                  <span>{section.label}</span>
-                  {active > 0 && <span className="contents-section-count">{active}</span>}
-                </button>}
-                {(isOpen || single) && <div id={'contents-' + section.id} className={'contents-chips' + (single ? ' flat' : '')}>
-                  {section.any && chip(section.any, true)}
-                  {section.criteria.map(entry => chip(entry))}
-                </div>}
-              </div>;
-            })}
-          </div>)}
-        </div>
-        <div className="contents-panel-foot">
-          <button type="button" className="contents-clear" disabled={!criteria.length} onClick={clearContents}>Clear all</button>
-          <button type="button" className="contents-show" onClick={showFilteredResults}>
-            {!filtering ? 'Done' : loading ? 'Searching…' : 'Show ' + page.total.toLocaleString() +
-              (page.total === 1 ? ' system' : ' systems')}
-          </button>
-        </div>
-      </div>}
     </div>
-    {criteria.length > 0 && <div className="contents-active" title={'Systems containing ' + modeWord + ' of: ' + summary}>
-      <span className="contents-active-text">
-        <span className="contents-active-mode">{criteria.length === 1 ? 'HAS' : matchMode === 'all' ? 'HAS ALL' : 'HAS ANY'}</span> {summary}
-      </span>
-      <button type="button" onClick={clearContents} aria-label="Clear contents filter">Clear</button>
-    </div>}
-    <label className="field-label" htmlFor="systemPickerButton">ACTIVE SYSTEM</label>
-    <button id="systemPickerButton" className="system-picker-button" type="button"
-      aria-haspopup="listbox" aria-controls="systemResults" aria-expanded={open}
-      title={activeName} onClick={() => {
-        setFilterOpen(false);
-        if (open) closePicker(); else setOpen(true);
+    {filterOpen && <div id="contentsFilterPanel" ref={filterPanelRef} className="contents-panel"
+      role="dialog" aria-label={editingCriteria ? 'Discovery criteria' : 'Contents filter'}
+      onKeyDown={event => {
+        if (event.key !== 'Escape') return;
+        event.preventDefault();
+        if (editingCriteria) closeCriteria();
+        else closeFilter(true);
       }}>
-      <span>{activeName}</span>
-      <span aria-hidden="true">⌄</span>
-    </button>
+      {editingCriteria ? <DiscoveryCriteriaEditor values={discoveryThresholds} onApply={onDiscoveryThresholds}
+        onBack={closeCriteria}/> : <>
+      <div className="contents-panel-head">
+        <span className="contents-panel-title">Contents filter</span>
+        <div className="contents-mode" role="radiogroup" aria-label="Combine selected contents">
+          {([{ mode: 'all', title: 'A system must contain every selected type', label: 'Match all' },
+            { mode: 'any', title: 'A system may contain any selected type', label: 'Match any' },
+            { mode: 'sameBody', title: 'One body must match every selected type', label: 'Same body' }] as const)
+            .map(({ mode, title, label }) => <label key={mode}
+            className={'contents-mode-option' + (matchMode === mode ? ' checked' : '')}
+            title={title}>
+            <input type="radio" name="contentsMatchMode" value={mode} checked={matchMode === mode}
+              onChange={() => setMatchMode(mode)} />
+            <span>{label}</span>
+          </label>)}
+        </div>
+      </div>
+      <p className="contents-note">Matches recorded journal scans and derived discovery criteria.
+        Unscanned bodies are unknown, so other systems may still contain them.</p>
+      {sameBody && criteria.some(id => discoveryCriterion(id)?.scope === 'system') &&
+        <p className="contents-note" role="status">Choose Match all or Match any to include a system-wide discovery.</p>}
+      <div className="discovery-criteria-toolbar">
+        <button type="button" className="contents-clear" ref={discoveryCriteriaButton} onClick={() => setEditingCriteria(true)}>
+          Discovery criteria{Object.keys(discoveryThresholds).length > 0 ? ' · Custom' : ''}
+        </button>
+      </div>
+      <div className="contents-panel-body">
+        {(['stars', 'planets', 'characteristics', 'discoveries'] as const).map(kind => <div key={kind} className="contents-kind">
+          <div className="contents-kind-heading">{SECTION_HEADINGS[kind]}</div>
+          {CONTENTS_SECTIONS.filter(section => section.kind === kind).map(section => {
+            const ids = [...(section.any ? [section.any.id] : []), ...section.criteria.map(entry => entry.id)];
+            const active = ids.filter(id => criteria.includes(id)).length;
+            const isOpen = expanded.has(section.id) || active > 0;
+            const single = CONTENTS_SECTIONS.filter(entry => entry.kind === kind).length === 1;
+            return <div key={section.id} className="contents-section">
+              {!single && <button type="button" className="contents-section-toggle" aria-expanded={isOpen}
+                aria-controls={'contents-' + section.id}
+                onClick={() => setExpanded(current => {
+                  const next = new Set(current);
+                  if (isOpen) next.delete(section.id); else next.add(section.id);
+                  return next;
+                })}>
+                <span className="disclosure-caret" aria-hidden="true" data-open={isOpen}></span>
+                <span>{section.label}</span>
+                {active > 0 && <span className="contents-section-count">{active}</span>}
+              </button>}
+              {(isOpen || single) && <div id={'contents-' + section.id} className={'contents-chips' + (single ? ' flat' : '')}>
+                {section.any && chip(section.any, true)}
+                {section.criteria.map(entry => chip(entry))}
+              </div>}
+            </div>;
+          })}
+        </div>)}
+      </div>
+      <div className="contents-panel-foot">
+        <button type="button" className="contents-clear" disabled={!criteria.length} onClick={clearContents}>Clear all</button>
+        <button type="button" className="contents-show" onClick={showFilteredResults}>
+          {!filtering ? 'Done' : loading ? 'Searching…' : 'Show ' + page.total.toLocaleString() +
+            (page.total === 1 ? ' system' : ' systems')}
+        </button>
+      </div>
+      </>}
+    </div>}
     {/* Keep the popup mounted so browser scroll and loaded results survive closing. */}
     <div className="system-popup" hidden={!open}>
+      {criteria.length > 0 && <div className="contents-active" title={'Systems containing ' + modeWord + ' of: ' + summary}>
+        <span className="contents-active-text">
+          <span className="contents-active-mode">{sameBody ? 'Same body' : criteria.length === 1 ? 'Has' : matchMode === 'all' ? 'Has all' : 'Has any'}</span> {summary}
+        </span>
+        <button type="button" onClick={clearContents} aria-label="Clear contents filter">Clear</button>
+      </div>}
       <div className="system-popup-summary">
         {firstPageLoading ? 'Searching systems…' :
           filtering || search ? page.total.toLocaleString() + (page.total === 1 ? ' matching system' : ' matching systems') :
@@ -354,8 +405,8 @@ export function SystemPicker({ desktop, activeAddress, activeName, catalogRevisi
           aria-selected={activeAddress === demo.address}
           className={'system-result' + (activeAddress === demo.address ? ' active' : '')}
           onClick={() => selectSystem(demo.address)}>
-          <span>{demo.name.replace(' · DEMO', '')} — Demo</span>
-          <small>SYNTHETIC · {demo.bodies.length} test bodies · not journal data</small>
+          <span>{demo.name.replace(' · DEMO', '')} — Demo{activeAddress === demo.address && <em className="system-result-viewing"> · Viewing</em>}</span>
+          <small>Synthetic · {demo.bodies.length} test bodies · not journal data</small>
         </button>)}
         {page.items.map(item => {
           const matched = matchText(item);
@@ -363,7 +414,8 @@ export function SystemPicker({ desktop, activeAddress, activeName, catalogRevisi
             aria-selected={activeAddress === item.address}
             className={'system-result' + (activeAddress === item.address ? ' active' : '')}
             onClick={() => selectSystem(item.address)} title={item.name}>
-            <span>{item.name}</span><small>{item.bodyCount.toLocaleString()} scanned bodies</small>
+            <span>{item.name}{activeAddress === item.address && <em className="system-result-viewing"> · Viewing</em>}</span>
+            <small>{item.bodyCount.toLocaleString()} scanned bodies</small>
             {matched && <small className="system-result-matches" title={matched}>{matched}</small>}
           </button>;
         })}

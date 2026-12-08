@@ -186,7 +186,6 @@ export const NebulaPanel = memo(function NebulaPanel({ open, onOpenChange, state
       aria-haspopup="dialog" aria-expanded={open} aria-controls="nebulaPanel"
       title="Catalogued nebulae for this system: membership, visibility and nearest entries (EDAstro catalogue)"
       onClick={() => onOpenChange(!open)}>
-      <span className="nebula-glyph" aria-hidden="true">{'◌'}</span>
       <span>Nebulae</span>
     </button>
     {open && <div id="nebulaPanel" ref={panelRef} className="nebula-panel" role="dialog" aria-labelledby="nebulaPanelTitle"

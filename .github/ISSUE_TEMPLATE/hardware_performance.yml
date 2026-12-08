@@ -5,10 +5,11 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thank you for testing the Orbitographer Beta. Reports from many kinds of
-        hardware help us set realistic requirements, so a report that everything ran
-        smoothly is just as welcome as a problem report. Approximate answers are fine;
-        write "unknown" for anything you cannot find.
+        Thank you for testing the Orbitographer Beta. This report is entirely
+        voluntary. Reports from many kinds of hardware help us set realistic
+        requirements, so a report that everything ran smoothly is just as welcome as a
+        problem report. Approximate answers are fine; write "unknown" for anything you
+        cannot find, and skip any optional question.
 
         **Privacy:** share only hardware details, settings and observations. Do not
         attach or paste raw journal files, catalog databases, account or commander
@@ -131,6 +132,27 @@ body:
     attributes:
       label: Elite Dangerous performance with Orbitographer closed and open
       description: If Elite was running, compare the game with Orbitographer closed and with it open. Approximate FPS, frame times or "no noticeable difference" are all useful. Say which tool measured them, if any.
+  - type: markdown
+    attributes:
+      value: |
+        **Optional standard check (about 6 minutes).** Comparable reports help most.
+        Keep Elite Dangerous in one stable place (docked, or stationary in
+        supercruise) with the same settings throughout, and note the game's FPS for
+        about two minutes in each case:
+
+        1. **Closed:** Orbitographer not running.
+        2. **Idle:** Orbitographer open on one system, untouched.
+        3. **Browsing:** Orbitographer open while you switch between a few systems
+           (including one with gas giants) and open bodies in the inspector.
+  - type: textarea
+    id: standard-check
+    attributes:
+      label: Standard check results (optional)
+      description: Approximate Elite Dangerous FPS (and Orbitographer's CPU/GPU use, if you checked) for Closed, Idle and Browsing, plus the tool you used.
+      placeholder: |
+        Closed: about 120 FPS
+        Idle: about 118 FPS
+        Browsing: 105-115 FPS, one short hitch when opening a new system
   - type: textarea
     id: responsiveness
     attributes:
@@ -138,6 +160,11 @@ body:
       description: How long did Orbitographer take to start, and to show a newly selected system? Did the window stay responsive while systems and textures were prepared?
     validations:
       required: true
+  - type: textarea
+    id: gas-giants
+    attributes:
+      label: First visits to systems with gas giants (optional)
+      description: With Texture Quality High and atmospheres on, how long did a newly opened system with gas giants take to appear and to reach full detail? Did the previous system stay visible meanwhile, and did anything freeze?
   - type: textarea
     id: smoothness
     attributes:

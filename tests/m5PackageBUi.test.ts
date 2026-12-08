@@ -59,9 +59,11 @@ test('label clicks no longer depend on a stale drag flag and keep camera drags w
   assert.match(scene, /labelLayer\.removeEventListener\('click', keyboardActivateLabel\)/);
   // App routes scene selection (labels and canvas picks) to select + fly + follow.
   assert.match(app, /onSelect=\{selectBody\}/);
-  assert.match(app, /const selectBody = \(id: number\) => \{\s*setSelectedId\(id\);\s*setCameraRequest\(previous => nextCameraRequest\(previous, 'focus'\)\);/);
+  // Issue #162: selection is shared by selectBody/inspectBody (and recorded in history).
+  assert.match(app, /const applySelection = useCallback\(\(id: number, intent: CameraIntent\) => \{\s*\/\/ Issue #178 A:[^\n]*\s*lastManualSelectionRef\.current = Date\.now\(\); manualSelectionRevisionRef\.current\+\+;\s*setSelectedId\(id\);\s*setCameraRequest\(previous => nextCameraRequest\(previous, intent\)\);/);
+  assert.match(app, /const selectBody = useCallback\(\(id: number\) => \{\s*applySelection\(id, 'focus'\);/);
   // Body-list single click still only inspects.
-  assert.match(app, /onClick=\{\(\) => inspectBody\(node\.id\)\}/);
+  assert.match(read('../src/ui/BodyHierarchy.tsx'), /onClick=\{\(\) => inspectBody\(onInspect, node\.id\)\}/);
   // Inferred markers have accessible focus labels in the diagram only.
   assert.match(scene, /button\.setAttribute\('aria-label', label\)/);
   assert.match(scene, /if \(!mapEntry && node\.inferred\) continue;/);
@@ -159,7 +161,7 @@ test('former status-strip disclosures are preserved in View Settings', () => {
   assert.match(settings, /drawn here, not observed' \+ \(physicalScale \? '' : ', schematic scale'\)/);
   assert.match(app, /interactionsShown=\{!isSystemMap && stellarInteractions && surfaceMode !== 'minimal' && interactionScreen\.illustrated\.length > 0\}/);
   // Belt-cluster caveat moved to the inspector.
-  assert.match(app, /isAsteroidBeltCluster\(selected\) && <div className="data-note" data-belt-note>/);
+  assert.match(app, /isAsteroidBeltCluster\(selected\) && <div className="data-note span-full" data-belt-note>/);
   assert.match(app, /Orbital angle\/epoch conventions remain provisional/);
 });
 

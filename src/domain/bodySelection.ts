@@ -8,16 +8,123 @@
  * - `focus`: select the body and run the established smooth fly-to, then
  *   centre on and follow it (sidebar double-click, the Focus action/F key,
  *   clicking the inspector preview, picking in the 3D scene, encounter jumps).
+ * - `scan` (Issue #178): an automatic selection of a newly scanned planet or
+ *   moon. The body is selected and the inspector updated, but the camera
+ *   pose, any follow and any flight are left exactly as they are; unlike
+ *   `inspect`, an existing follow of another body is NOT released.
  *
  * Each request carries a revision so repeating the same intent on the same
  * body (e.g. re-focusing after a manual pan) is still delivered.
  */
-export type CameraIntent = 'focus' | 'inspect';
+export type CameraIntent = 'focus' | 'inspect' | 'scan';
 export interface CameraRequest { intent: CameraIntent; revision: number }
 
 export const INITIAL_CAMERA_REQUEST: CameraRequest = { intent: 'focus', revision: 0 };
 export function nextCameraRequest(previous: CameraRequest, intent: CameraIntent): CameraRequest {
   return { intent, revision: previous.revision + 1 };
+}
+
+/** The selection actually delivered to the active scene, not just rendered props. */
+export interface SceneSelection {
+  address: string;
+  id: number | null;
+  revision: number;
+}
+
+/** Only explicit requests may start a flight. Ordinary system changes start
+ * at overview; implicit selection changes within a system inspect in place. */
+export function sceneSelectionIntent(
+  previous: SceneSelection, next: SceneSelection, intent: CameraIntent
+): CameraIntent | null {
+  if (next.revision !== previous.revision) return intent;
+  return next.address === previous.address && next.id !== previous.id ? 'inspect' : null;
+}
+
+
+export interface SceneCommandRequest extends SceneSelection {
+  intent: CameraIntent;
+  fitRevision: number;
+  resetRevision: number;
+  seek: { utcMs: number; revision: number } | null;
+}
+
+interface SceneCommandActions {
+  select(id: number | null): void;
+  inspect(id: number | null): void;
+  /** Issue #178: selection only; camera, follow and flight untouched. */
+  observe(id: number | null): void;
+  fitSystem(): void;
+  resetNow(): void;
+  seekTime(utcMs: number): void;
+}
+
+type PendingCameraCommand =
+  | { kind: 'fit' }
+  | { kind: CameraIntent; id: number | null };
+
+type PendingClockCommand =
+  | { kind: 'reset' }
+  | { kind: 'seek'; utcMs: number };
+
+/** Observe requests independently of scene readiness. Keep only the latest
+ * command of each kind and never carry pending work into another system. */
+export class SceneCommandQueue {
+  private camera: PendingCameraCommand[] = [];
+  private clock: PendingClockCommand | null = null;
+
+  private observed: SceneCommandRequest;
+
+  constructor(observed: SceneCommandRequest) {
+    this.observed = observed;
+  }
+
+  observe(next: SceneCommandRequest): void {
+    const previous = this.observed;
+
+    if (next.address !== previous.address) {
+      this.camera = [];
+      this.clock = null;
+    }
+
+    if (next.resetRevision !== previous.resetRevision) {
+      this.clock = { kind: 'reset' };
+    }
+
+    if (next.seek && next.seek.revision !== previous.seek?.revision) {
+      this.clock = { kind: 'seek', utcMs: next.seek.utcMs };
+    }
+
+    if (next.fitRevision !== previous.fitRevision) {
+      this.camera = this.camera.filter(command => command.kind !== 'fit');
+      this.camera.push({ kind: 'fit' });
+    }
+
+    const intent = sceneSelectionIntent(previous, next, next.intent);
+    if (intent) {
+      this.camera = this.camera.filter(command => command.kind === 'fit');
+      this.camera.push({ kind: intent, id: next.id });
+    }
+
+    this.observed = next;
+  }
+
+  deliver(address: string, actions: SceneCommandActions | null): void {
+    if (!actions || address !== this.observed.address) return;
+
+    // Establish the requested simulation epoch before framing a body.
+    const clock = this.clock;
+    this.clock = null;
+
+    if (clock?.kind === 'reset') actions.resetNow();
+    else if (clock?.kind === 'seek') actions.seekTime(clock.utcMs);
+
+    for (const command of this.camera.splice(0)) {
+      if (command.kind === 'fit') actions.fitSystem();
+      else if (command.kind === 'inspect') actions.inspect(command.id);
+      else if (command.kind === 'scan') actions.observe(command.id);
+      else actions.select(command.id);
+    }
+  }
 }
 
 /** Follow target after inspecting `inspectedHostId` (belt clusters pass their host). */

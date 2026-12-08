@@ -11,6 +11,7 @@ import { DEFAULT_RENDER_FEATURES, VIEW_PRESETS } from '../src/domain/renderFeatu
 import { DEFAULT_SKY_VIEW } from '../src/rendering/skyView.ts';
 import { DEFAULT_TEXTURE_QUALITY } from '../src/domain/textureQuality.ts';
 import { ByteBudgetLru } from '../src/domain/byteBudgetCache.ts';
+import { RECORD_BADGE_MODES } from '../src/domain/galacticRecords.ts';
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
 const MiB = 1024 * 1024;
@@ -25,6 +26,7 @@ test('defaults match every store default (first launch looks exactly as before)'
   assert.equal(d.showOrbitLines, true); assert.equal(d.showBodyLabels, false); assert.equal(d.planetDisplayMode, 'exploration');
   assert.equal(d.cameraRotation, 'unrestricted');
   assert.equal(d.recordedDataOnly, false);
+  assert.equal(d.autoInspectScans, true, 'Issue #178: automatic inspection is on by default');
   assert.equal(d.workspaceView, 'orrery');
   assert.equal(d.showMapBodyLabels, true);
   for (const key of ['brownDwarfEnhanced', 'youngStarEnvironment', 'evolvedStarEnvironment', 'compactStarEffects', 'stellarInteractions'] as const) assert.equal(d[key], false, key);
@@ -34,7 +36,7 @@ test('defaults match every store default (first launch looks exactly as before)'
 });
 
 test('a custom combination and both presets round-trip exactly', () => {
-  const custom: ViewPreferences = { ...DEFAULT_VIEW_PREFERENCES, distanceMode: 'linear', bodySizeMode: 'real', showOrbitLines: false, showBodyLabels: true, showMapBodyLabels: false, cameraRotation: 'restricted', recordedDataOnly: true, workspaceView: 'system-map',
+  const custom: ViewPreferences = { ...DEFAULT_VIEW_PREFERENCES, distanceMode: 'linear', bodySizeMode: 'real', showOrbitLines: false, showBodyLabels: true, showMapBodyLabels: false, cameraRotation: 'restricted', recordedDataOnly: true, autoInspectScans: false, workspaceView: 'system-map',
     textureQuality: 'high', planetDisplayMode: 'physical', atmosphericDetail: 'natural', brownDwarfEnhanced: true, youngStarEnvironment: true, evolvedStarEnvironment: true,
     compactStarEffects: true, stellarInteractions: true, skyMode: 'classic', skyQuality: 'basic', nebulaVisibility: 'enhanced', nebulaPreviews: 'established',
     features: { craters: false, atmospheres: true, stellarPlasma: false, lensing: true, belts: false, nebulae: true } };
@@ -72,6 +74,22 @@ test('validation is fail-safe per field; bad documents restore the defaults', ()
   assert.ok(!('extra' in mixed) && !('unknown' in mixed.features), 'unknown fields are dropped');
 });
 
+test('record badge mode defaults on upgrade and all four choices round-trip independently of rendering', () => {
+  const saved = { version: 1, preferences: { distanceMode: 'linear', textureQuality: 'low' } };
+  const migrated = parseViewPreferences(saved);
+  assert.equal(DEFAULT_VIEW_PREFERENCES.recordBadgeMode, 'notable');
+  assert.equal(migrated.recordBadgeMode, 'notable');
+  assert.equal(migrated.distanceMode, 'linear');
+  assert.equal(migrated.textureQuality, 'low');
+  assert.deepEqual(parseViewPreferences({ ...saved, preferences: { ...saved.preferences, recordBadgeMode: 'invalid' } }), migrated);
+  for (const recordBadgeMode of RECORD_BADGE_MODES) {
+    for (const preset of Object.values(VIEW_PRESETS)) {
+      const prefs = { ...migrated, recordBadgeMode, textureQuality: preset.textureQuality, skyQuality: preset.skyQuality, features: preset.features };
+      assert.deepEqual(decodeViewPreferences(encodeViewPreferences(prefs)), prefs);
+    }
+  }
+});
+
 test('preferences are restored before the first render and kept out of journal data', () => {
   const main = read('../src/main.tsx');
   const restoreAt = main.indexOf('restoreViewPreferences();'), renderAt = main.indexOf('createRoot(root).render(');
@@ -86,7 +104,7 @@ test('preferences are restored before the first render and kept out of journal d
   for (const setter of ['setPlanetDisplayMode', 'setBrownDwarfView', 'setYoungStarEnvironment', 'setEvolvedStarEnvironment',
     'setCompactStarEffects', 'setStellarInteractions', 'setSkyView', 'setRenderFeatures']) assert.match(storage, new RegExp(setter + '\\('), setter);
   const app = read('../src/ui/App.tsx');
-  assert.match(app, /useViewPreferencePersistence\(\{ distanceMode, bodySizeMode, showOrbitLines, showBodyLabels, showMapBodyLabels, textureQuality, cameraRotation, recordedDataOnly, workspaceView \}\);/);
+  assert.match(app, /useViewPreferencePersistence\(\{ distanceMode, bodySizeMode, showOrbitLines, showBodyLabels, showMapBodyLabels, textureQuality, cameraRotation, recordedDataOnly, autoInspectScans, recordBadgeMode, workspaceView \}\);/);
   assert.match(app, /isSystemMap \? showMapBodyLabels : showBodyLabels/);
   assert.match(read('../src/ui/App.tsx'), /useState<CameraRotationMode>\(\(\) => initialViewPreferences\(\)\.cameraRotation\)/);
 });
@@ -150,6 +168,17 @@ test('a clear (High -> Low) is never refilled by bakes requested before it', () 
   assert.equal(cache.has('new'), true);
   const source = read('../src/rendering/terrestrialTextureCache.ts');
   assert.match(source, /const generation = cache\.generation;[\s\S]*scheduleBake[\s\S]*cache\.setIfCurrent\(generation, key, result\)/);
-  assert.match(source, /if \(bytes <= 0\) cache\.clear\(\); else cache\.trim\(bytes\);/);
+  assert.match(source, /if \(bytes <= 0\)\s*\{\s*cache\.clear\(\);\s*clearDecodedBases\(\);\s*\}\s*else cache\.trim\(bytes\);/);
+  assert.match(source, /function clearDecodedBases\(\)\s*\{\s*baseGeneration\+\+;\s*clearDecodedWorkerBases\(baseGeneration\);\s*\}/);
   assert.doesNotMatch(source, /cache\.set\(recipe\.key/);
+});
+
+test('#178: "Automatically inspect scanned and mapped bodies" persists off; missing or invalid values stay on', () => {
+  const off = { ...DEFAULT_VIEW_PREFERENCES, autoInspectScans: false };
+  assert.equal(decodeViewPreferences(encodeViewPreferences(off)).autoInspectScans, false);
+  // A preference document saved before this option existed starts enabled.
+  const older = JSON.stringify({ version: VIEW_PREFERENCES_VERSION, preferences: { distanceMode: 'linear' } });
+  assert.equal(decodeViewPreferences(older).autoInspectScans, true);
+  const invalid = JSON.stringify({ version: VIEW_PREFERENCES_VERSION, preferences: { autoInspectScans: 'no' } });
+  assert.equal(decodeViewPreferences(invalid).autoInspectScans, true);
 });

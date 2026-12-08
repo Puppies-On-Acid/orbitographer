@@ -23,7 +23,6 @@ export const GAS_REVIEW_CASES: { label: string; scan: RawScan }[] = [
   {label:'Helium',scan:{PlanetClass:'Helium gas giant',...giant(140,30,6e7,9e4,[{Name:'Helium',Percent:92},{Name:'Hydrogen',Percent:8}])}},
   {label:'Helium rich',scan:{PlanetClass:'Helium rich gas giant',...giant(140,36,6.7e7,1.2e5,hhe(66.7,33.3))}},
   {label:'Water giant',scan:{PlanetClass:'Water giant',...giant(165,42,2.1e7,1.04e5,water)}},
-  {label:'Water giant with life',scan:{PlanetClass:'Water giant with life',...giant(215,40,2.2e7,9e4,water)}},
   {label:'Incomplete data',scan:{PlanetClass:'Class II gas giant'}}
 ];
 export const GAS_REVIEW_BODY_IDS = [10, 11, 13] as const;

@@ -18,5 +18,14 @@
   ],
   "galacticPosition": null,
   "firstScanAt": null,
-  "lastVisitedAt": null
+  "lastVisitedAt": null,
+  "gasObservations": [],
+  "gasCatalogue": [],
+  "discoveryMatches": [
+    {
+      "bodyId": 42,
+      "bodyName": "Synthetic IPC 42",
+      "facet": "discovery:tiny"
+    }
+  ]
 }

@@ -11,7 +11,7 @@ import { buildHierarchy } from '../src/domain/hierarchy.ts';
 import type { BodyRecord, RawScan } from '../src/domain/types.ts';
 import { createStellarEffects } from '../src/rendering/stellarMaterial.ts';
 import { sceneSpinFrame, setSceneSpin } from '../src/rendering/bodySpin.ts';
-import { BELT_VERTEX_SHADER, createBeltBoundsGeometry, createBeltView } from '../src/rendering/asteroidBeltView.ts';
+import { BELT_VERTEX_SHADER, createBeltView } from '../src/rendering/asteroidBeltView.ts';
 import { YOUNG_ENVIRONMENT_VERSION } from '../src/rendering/youngStarEnvironment.ts';
 
 /**
@@ -70,7 +70,7 @@ function buildScene(recipe: StellarRecipe, body: BodyRecord, scan: RawScan) {
   const tree = buildHierarchy({ address: ADDRESS, name: 'Spin Test · SYNTHETIC', bodies: [body] });
   const belt = beltSystemModel(scan, 'Star', ADDRESS, body.id)!.belts[0];
   const plane = beltPlaneForHost(tree, body.id, (scan.Rings as RawScan[])[0]);
-  const beltView = createBeltView(belt, beltParticles(belt), 1024, createBeltBoundsGeometry(), plane.normal);
+  const beltView = createBeltView(belt, beltParticles(belt), 1024, plane.normal);
   host.add(beltView.group);
   const photosphere = new THREE.Object3D(); host.add(photosphere);
   const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 1e5); camera.position.set(40, 60, 90); camera.lookAt(host.position);

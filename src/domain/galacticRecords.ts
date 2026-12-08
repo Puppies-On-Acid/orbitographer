@@ -13,12 +13,33 @@ export interface RecordHolder {
   value: number;
   bodyScope: 'planet' | 'moon' | 'star' | 'unknown' | 'system';
   planetClass: string | null;
+  /** Competition rank (1, 1, 3) across the COMPLETE filtered population. */
+  rank: number;
+  /** Another holder anywhere in the population shares this exact value. */
+  tied: boolean;
 }
+/** One bounded page of a leaderboard; `offset` is the first entry's position. */
 export interface RecordLeaderboard {
   metric: string;
   qualifyingBodies: number;
+  offset: number;
+  /** Record generation of the native read snapshot (pages of different
+   * generations come from different database states). */
+  generation: number;
   entries: RecordHolder[];
 }
+/** Issue #162 (UI-05): one holder's exact row position (not rank - 1). */
+export interface RecordPosition {
+  generation: number;
+  total: number;
+  /** Null when the holder no longer qualifies (stale badge). */
+  index: number | null;
+  rank: number | null;
+  tied: boolean;
+}
+export const RECORD_BADGE_MODES = ['notable', 'all', 'unique', 'off'] as const;
+export type RecordBadgeMode = (typeof RECORD_BADGE_MODES)[number];
+
 export interface BodyRecordBadge {
   bodyId: number;
   metric: string;
@@ -32,6 +53,10 @@ export interface MetricPresentation {
   world: boolean;
   /** System-wide records have no BodyID and fit the destination system. */
   system?: boolean;
+  /** A single anchored row represents a pair; component class/scope is not a pair filter. */
+  pair?: boolean;
+  /** Metric-specific evidence limitations, presented in the leaderboard. */
+  provenance?: string;
   derived: boolean;
   units: string;
   /** The initial selected ranking direction, user can toggle high/low. */
@@ -147,25 +172,58 @@ const titles: Record<string,string> = {
 const groups: Record<string,string> = {
   world_radius:'Size & Mass',world_mass:'Size & Mass',world_density:'Size & Mass',world_escape_speed:'Size & Mass',world_gravity:'Size & Mass',
   world_temperature:'Atmosphere & Climate',world_pressure:'Atmosphere & Climate',
-  world_biological_signals:'Life & Geology',
-  world_geological_signals:'Life & Geology',
-  world_organic_species:'Life & Geology',world_organic_variants:'Life & Geology',
+  world_biological_signals:'Life, Geology & Sites',
+  world_geological_signals:'Life, Geology & Sites',
+  world_organic_species:'Life, Geology & Sites',world_organic_variants:'Life, Geology & Sites',
   world_equatorial_speed_derived:'Orbits & Rotation',
   world_orbital_inclination:'Orbits & Rotation',
   star_orbital_inclination:'Stars',
   world_ring_count:'Rings',world_ring_outer:'Rings',world_ring_width:'Rings',world_ring_mass:'Rings',
   world_ring_density_derived:'Rings',
-  moon_count:'Moon Systems'
+  moon_count:'Orbits & Rotation',
+  system_terraformables:'System Exploration',system_ringed_worlds:'System Exploration',
+  system_landable_worlds:'System Exploration',system_volcanic_worlds:'System Exploration',
+  system_earthlike_worlds:'System Exploration',system_water_worlds:'System Exploration',
+  system_ammonia_worlds:'System Exploration',
+  system_biological_worlds:'System Life, Geology & Sites',system_geological_worlds:'System Life, Geology & Sites',
+  system_biological_signals:'System Life, Geology & Sites',system_geological_signals:'System Life, Geology & Sites',
+  system_organic_species:'System Life, Geology & Sites',system_organic_variants:'System Life, Geology & Sites',
 };
 function words(text: string): string {
   return text.replace(/([a-z])([A-Z])/g,'$1 $2').replace(/_/g,' ').trim();
 }
 /** An extensible registry: atmospheric species, surface materials and exact
  * journal planet classes appear only when indexed real measurements exist. */
+const discoveryRecordPresentation: Record<string, MetricPresentation> = {
+  world_landable_radius: {"title":"Landable world diameter","group":"Landable Worlds","world":true,"derived":false,"units":"diameter_km","ascending":false,"provenance":"Only explicitly landable worlds with a measured radius."},
+  world_landable_gravity: {"title":"Landable world surface gravity","group":"Landable Worlds","world":true,"derived":false,"units":"g","ascending":false,"provenance":"Only explicitly landable worlds with positive measured surface gravity."},
+  world_landable_eccentricity: {"title":"Landable world orbital eccentricity","group":"Landable Worlds","world":true,"derived":false,"units":"","ascending":false,"provenance":"Only explicitly landable worlds with a valid recorded elliptic eccentricity."},
+  world_nonlocked_rotation_period: {"title":"Fastest explicitly nonlocked world rotation","group":"Orbits & Rotation","world":true,"derived":false,"units":"days","ascending":true,"provenance":"Requires recorded TidalLock=false and a nonzero rotation period; ranks its absolute duration."},
+  world_guardian_signals: {"title":"Most recorded Guardian site signals on a world","group":"Life, Geology & Sites","world":true,"derived":false,"units":"Guardian site signals","ascending":false,"provenance":"Maximum positive count across explicit body-matched observations, not a verified ruins subtype."},
+  world_rel_irradiation_ratio: {"title":"Greatest single-star irradiation variation","group":"Orbital Relationships","world":true,"derived":true,"units":"ratio","ascending":false,"provenance":"Inverse-square periapsis/apoapsis irradiance ratio for a direct orbit around the sole known luminous star; not actual surface-temperature variation."},
+  system_guardian_signals: {"title":"Most recorded Guardian site signals in a system","group":"System Life, Geology & Sites","world":false,"derived":false,"units":"Guardian site signals","ascending":false,"provenance":"Sum of per-body maximum recorded category counts; exact site subtypes and unobserved sites are unknown.","system":true},
+  system_fsd_material_coverage: {"title":"Recorded FSD injection material coverage","group":"System Exploration","world":false,"derived":false,"units":"fsd_materials","ascending":false,"provenance":"Distinct positively recorded raw ingredients across explicitly landable worlds, including legacy carbon; not player inventory or collection guarantees.","system":true},
+  world_rel_ring_width_max: {"title":"World proportionally widest ring","group":"Rings","world":true,"derived":true,"units":"ratio","ascending":false,"provenance":"Largest valid recorded ring width divided by its host radius; asteroid belts excluded."},
+  world_rel_ring_width_min: {"title":"World proportionally narrowest ring","group":"Rings","world":true,"derived":true,"units":"ratio","ascending":true,"provenance":"Smallest valid recorded ring width divided by its host radius; asteroid belts excluded."},
+  world_rel_parent_ratio: {"title":"World closest normalized parent approach","group":"Orbital Relationships","world":true,"derived":true,"units":"ratio","ascending":true,"provenance":"Periapsis divided by direct physical host radius; overlapping spheres and unresolved ancestry excluded."},
+  world_rel_ring_clearance: {"title":"World minimum ring radial clearance","group":"Orbital Relationships","world":true,"derived":true,"units":"distance_km","ascending":true,"provenance":"Minimum radial-interval gap minus body radius, floored at zero. Not a measured 3D encounter; actual ring plane is unknown."},
+  world_rel_belt_clearance: {"title":"World minimum belt radial clearance","group":"Orbital Relationships","world":true,"derived":true,"units":"distance_km","ascending":true,"provenance":"Minimum radial-interval gap minus body radius, floored at zero. Not a measured 3D encounter; actual belt plane is unknown."},
+  world_rel_binary_periapsis: {"title":"World closest compatible binary (modeled)","group":"Binary Relationships","world":true,"derived":true,"units":"distance_km","ascending":true,"provenance":"Modeled centre-to-centre periapsis in a compatible exclusive pair; not proof of contact. One row per pair, navigating its smaller BodyID.","pair":true},
+  world_rel_binary_radius_ratio: {"title":"World most equal-sized compatible binary","group":"Binary Relationships","world":true,"derived":true,"units":"fraction","ascending":false,"provenance":"Smaller radius divided by larger radius in a compatible exclusive pair. One row per pair, navigating its smaller BodyID.","pair":true},
+  star_rel_ring_width_max: {"title":"Stellar proportionally widest ring","group":"Rings","world":false,"derived":true,"units":"ratio","ascending":false,"provenance":"Largest valid recorded ring width divided by its host radius; asteroid belts excluded."},
+  star_rel_ring_width_min: {"title":"Stellar proportionally narrowest ring","group":"Rings","world":false,"derived":true,"units":"ratio","ascending":true,"provenance":"Smallest valid recorded ring width divided by its host radius; asteroid belts excluded."},
+  star_rel_parent_ratio: {"title":"Stellar closest normalized parent approach","group":"Orbital Relationships","world":false,"derived":true,"units":"ratio","ascending":true,"provenance":"Periapsis divided by direct physical host radius; overlapping spheres and unresolved ancestry excluded."},
+  star_rel_ring_clearance: {"title":"Stellar minimum ring radial clearance","group":"Orbital Relationships","world":false,"derived":true,"units":"distance_km","ascending":true,"provenance":"Minimum radial-interval gap minus body radius, floored at zero. Not a measured 3D encounter; actual ring plane is unknown."},
+  star_rel_belt_clearance: {"title":"Stellar minimum belt radial clearance","group":"Orbital Relationships","world":false,"derived":true,"units":"distance_km","ascending":true,"provenance":"Minimum radial-interval gap minus body radius, floored at zero. Not a measured 3D encounter; actual belt plane is unknown."},
+  star_rel_binary_periapsis: {"title":"Stellar closest compatible binary (modeled)","group":"Binary Relationships","world":false,"derived":true,"units":"distance_km","ascending":true,"provenance":"Modeled centre-to-centre periapsis in a compatible exclusive pair; not proof of contact. One row per pair, navigating its smaller BodyID.","pair":true},
+  star_rel_binary_radius_ratio: {"title":"Stellar most equal-sized compatible binary","group":"Binary Relationships","world":false,"derived":true,"units":"fraction","ascending":false,"provenance":"Smaller radius divided by larger radius in a compatible exclusive pair. One row per pair, navigating its smaller BodyID.","pair":true},
+};
+
 export function describeRecordMetric(metric: string): MetricPresentation | null {
+  if (Object.hasOwn(discoveryRecordPresentation,metric)) return discoveryRecordPresentation[metric];
   if (preset[metric]) {
     return { ...preset[metric], title:titles[metric], group:groups[metric] ??
-      (metric.startsWith('system_')?'System Records':metric.startsWith('star_')?'Stars':'Orbits & Rotation') };
+      (metric.startsWith('system_')?'System Survey':metric.startsWith('star_')?'Stars':'Orbits & Rotation') };
   }
   for (const [prefix,group,unit] of [
     ['atmos_','Atmospheric Composition','%'],
@@ -198,6 +256,11 @@ export function formatRecordValue(metric: string, value: number): string {
     case '°': return neat(value*180/Math.PI,2)+'°';
     case 'solar radii': return neat(value/695700000,3)+' R☉';
     case 'km': return neat(value/1000,0)+' km';
+    case 'distance_km': return neat(value/1000,3)+' km';
+    case 'ratio': return (value > 0 && value < 0.000001 ? value.toExponential(3) : neat(value,6))+'×';
+    case 'fraction': return neat(value*100,4)+'%';
+    case 'fsd_materials': return neat(value,0)+' / 8 recorded ingredients';
+    case 'Guardian site signals': return neat(value,0)+' Guardian site signals';
     case 'rings':return neat(value,0)+' rings';
     case 'recorded moons':return neat(value,0)+' recorded moons';
     case 'ly':return neat(value,2)+' ly';
@@ -224,17 +287,30 @@ export function recordCategoryOrder(a: AvailableRecord,b: AvailableRecord): numb
   return ag.localeCompare(bg)||a.metric.localeCompare(b.metric);
 }
 
+/** Family browsing and text search share one deduplicated list of metric IDs. */
+export function recordCategories(available: readonly AvailableRecord[]): AvailableRecord[] {
+  return [...new Map(available.filter(item => describeRecordMetric(item.metric))
+    .map(item => [item.metric, item])).values()].sort(recordCategoryOrder);
+}
 
-/** Competition ranks: a tie for first produces #1, #1, #3. The result
- * still contains at most five bodies ordered deterministically by the DB. */
-export function recordRank(entries: readonly RecordHolder[], index: number): {
-  rank: number; tied: boolean
-} {
-  const value = entries[index]?.value;
-  if (value === undefined) return { rank: index+1, tied: false };
-  const first = entries.findIndex(entry=>entry.value===value);
-  return {
-    rank: first+1,
-    tied: entries.some((entry,i)=>i!==index && entry.value===value)
-  };
+export function recordCategoryFamilies(categories: readonly AvailableRecord[]): [string, AvailableRecord[]][] {
+  const families = new Map<string, AvailableRecord[]>();
+  for (const category of categories) {
+    const label = describeRecordMetric(category.metric)?.group;
+    if (!label) continue;
+    const members = families.get(label) ?? [];
+    members.push(category);
+    families.set(label, members);
+  }
+  return [...families].sort(([a], [b]) => a.localeCompare(b));
+}
+
+export function findRecordCategories(categories: readonly AvailableRecord[], query: string): AvailableRecord[] {
+  const terms = query.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+  if (!terms.length) return [];
+  return categories.filter(({ metric }) => {
+    const info = describeRecordMetric(metric);
+    const text = (info?.title + ' ' + info?.group + ' ' + words(metric)).toLowerCase();
+    return terms.every(term => text.includes(term));
+  });
 }

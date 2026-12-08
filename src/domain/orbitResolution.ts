@@ -21,6 +21,12 @@
  */
 import { systemAnchorId } from './hierarchy.ts';
 import type { BodyNode, BodyTree, OrbitalQuality } from './types.ts';
+import { bodyDesignation } from './barycentreName.ts';
+
+/** Issue #178 C: a barycentre ancestor is named after its members, not "Unknown body". */
+function ancestorLabel(tree: BodyTree, parent: BodyNode): string {
+  return parent.kind === 'Barycentre' ? bodyDesignation(tree, parent).short : parent.name;
+}
 
 export type OrbitResolution =
   | { kind: 'anchor' }
@@ -50,11 +56,11 @@ export function orbitResolution(tree: BodyTree, id: number, anchorId: number | n
     if (parent.parentConflict) return { kind: 'parent-conflict', bodyName: parent.name };
     if (parent.parentId === null) {
       return parent.id === anchorId ? { kind: 'resolved' }
-        : { kind: 'inherited', ancestorId: parent.id, ancestorName: parent.name, ancestorKind: parent.kind, ancestorQuality: parent.orbit.quality, direct: parent.id === node.parentId, unscanned: parent.inferred, cause: 'unanchored-root' };
+        : { kind: 'inherited', ancestorId: parent.id, ancestorName: ancestorLabel(tree, parent), ancestorKind: parent.kind, ancestorQuality: parent.orbit.quality, direct: parent.id === node.parentId, unscanned: parent.inferred, cause: 'unanchored-root' };
     }
     if (parent.orbit.numericalLimit) return { kind: 'numerical-limit', bodyName: parent.name };
     if (!parent.orbit.elements) {
-      return { kind: 'inherited', ancestorId: parent.id, ancestorName: parent.name, ancestorKind: parent.kind, ancestorQuality: parent.orbit.quality, direct: parent.id === node.parentId, unscanned: parent.inferred, cause: 'ancestor-orbit' };
+      return { kind: 'inherited', ancestorId: parent.id, ancestorName: ancestorLabel(tree, parent), ancestorKind: parent.kind, ancestorQuality: parent.orbit.quality, direct: parent.id === node.parentId, unscanned: parent.inferred, cause: 'ancestor-orbit' };
     }
     parentId = parent.parentId;
   }

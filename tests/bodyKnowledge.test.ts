@@ -77,7 +77,6 @@ test('partial journal scans never invent missing characteristics', () => {
   const orbital = info.sections.find(s => s.title === 'ORBITAL MECHANICS')!;
   assert.ok(orbital.facts.some(r => r.label === 'Orbital period' && r.value.includes('hours')));
   assert.ok(orbital.facts.some(r => r.label === 'Orbit data' && r.value.includes('unavailable')));
-  assert.ok(!info.insights.some(x => x.title.includes('Terraform')));
 });
 
 test('physical units and derived quantities are journal-specific and labeled', () => {
@@ -108,10 +107,9 @@ test('physical units and derived quantities are journal-specific and labeled', (
   assert.ok(materials.some(row => row.label === 'iron' && row.value === '20.5%'));
   const composition = section(tree, 1, 'ATMOSPHERIC COMPOSITION')!.facts;
   assert.ok(composition.some(row => row.label === 'Nitrogen' && row.value === '76%'));
-  const insightTitles = buildBodyReport(tree.nodes.get(1)!, tree).insights.map(v => v.title);
-  assert.ok(insightTitles.includes('Terraformable'));
-  assert.ok(insightTitles.includes('Tidally locked'));
-  assert.ok(insightTitles.includes('Volcanic activity'));
+  assert.ok(atmosphere.some(row => row.label === 'Terraforming state' && row.value === 'Terraformable'));
+  assert.ok(atmosphere.some(row => row.label === 'Tidally locked' && row.value === 'Yes'));
+  assert.ok(atmosphere.some(row => row.label === 'Volcanism' && row.value === 'Minor Silicate Vapour Geysers'));
 });
 
 test('star mass, age and absolute magnitude are presented from scan fields', () => {
@@ -151,8 +149,6 @@ test('journal Rings entries distinguish belts and rings by Name, not RingClass',
   const star = tree.nodes.get(0)!;
   star.scan.Rings = [belt];
   let report = buildBodyReport(star, tree);
-  assert.ok(!report.insights.some(item => item.title === 'Ringed body'));
-  assert.ok(report.insights.some(item => item.title === 'Asteroid belts'));
   assert.equal(report.sections.find(item => item.title === 'RINGS'), undefined);
   const belts = report.sections.find(item => item.title === 'ASTEROID BELTS')!.facts;
   assert.ok(belts.some(row => row.label === 'Test Star A Belt' && row.value === 'Rocky'));
@@ -161,9 +157,6 @@ test('journal Rings entries distinguish belts and rings by Name, not RingClass',
   // Rare genuine ring-bearing stars are not excluded merely because they are stars.
   star.scan.Rings = [belt, ring];
   report = buildBodyReport(star, tree);
-  assert.ok(report.insights.some(item => item.title === 'Ringed body' &&
-    item.description.includes('1 confirmed ring')));
-  assert.ok(report.insights.some(item => item.title === 'Asteroid belts'));
   assert.equal(orbitingBands(star.scan).rings.length, 1);
   assert.equal(orbitingBands(star.scan).asteroidBelts.length, 1);
   assert.equal(report.sections.find(item => item.title === 'RINGS')!.facts[0].label,
@@ -184,8 +177,6 @@ test('unknown Rings entries remain visible without an invented ring classificati
   assert.equal(orbitingBands(moon.scan).rings.length, 0);
   assert.equal(report.sections.find(item => item.title === 'RINGS'), undefined);
   assert.equal(report.sections.find(item => item.title === 'ASTEROID BELTS'), undefined);
-  assert.ok(!report.insights.some(item => item.title === 'Ringed body'));
-  assert.ok(report.insights.some(item => item.title === 'Unclassified orbital structures'));
   assert.ok(report.sections.some(item => item.title === 'UNCLASSIFIED ORBITAL STRUCTURES'));
   assert.deepEqual(orbitingBands({ Rings: [null, 'invalid'] }), {
     rings: [], asteroidBelts: [], unclassified: []
@@ -220,30 +211,14 @@ test('FSS, SAA and organic signals remain distinct and readable', () => {
   assert.ok(signals.some(r => r.label === '  Reported genera' && r.value === 'Bacterium'));
   assert.equal(signals.filter(r => r.label.startsWith('Organic ')).length, 1);
   assert.ok(signals.some(r => r.label === 'Organic 1' && r.value.includes('Analyse')));
-  const titles = buildBodyReport(tree.nodes.get(1)!, tree).insights.map(v => v.title);
-  assert.ok(titles.includes('Biological signals'));
-  assert.ok(titles.includes('Organic specimens recorded'));
 });
 
-test('no volcanism is not misreported as geological activity', () => {
+test('explicit absence of volcanism remains visible as recorded evidence', () => {
   const tree = withScans([{ id: 1, kind: 'Planet', scan: {
     PlanetClass: 'Rocky body', Volcanism: 'None'
   } }]);
-  const insights = buildBodyReport(tree.nodes.get(1)!, tree).insights;
-  assert.ok(!insights.some(item => item.title === 'Volcanic activity'));
-});
-
-test('system superlatives compare only observed measurements in current system', () => {
-  const tree = buildHierarchy(DEMO_SYSTEM);
-  const starA = buildBodyReport(tree.nodes.get(1)!, tree);
-  const starB = buildBodyReport(tree.nodes.get(2)!, tree);
-  assert.ok(starA.insights.some(v => v.title === 'Largest scanned star' &&
-    v.provenance === 'System comparison'));
-  assert.ok(!starB.insights.some(v => v.title === 'Largest scanned star'));
-  const system1 = buildHierarchy({ address: '2', name: 'Blank',
-    bodies: [{ id: 0, kind: 'Star', name: 'Blank', scan: { StarType: 'M' } }] });
-  const lone = buildBodyReport(system1.nodes.get(0)!, system1);
-  assert.ok(!lone.insights.some(v => v.provenance === 'System comparison'));
+  assert.ok(section(tree, 1, 'ENVIRONMENT & SURFACE')?.facts.some(row =>
+    row.label === 'Volcanism' && row.value === 'None'));
 });
 
 test('belt-cluster Scan records are labeled Asteroid Belt, never unknown planets', () => {
@@ -259,10 +234,7 @@ test('belt-cluster Scan records are labeled Asteroid Belt, never unknown planets
   assert.equal(orbitingBands(parentStar.scan).rings.length, 0);
   const report = buildBodyReport(cluster, tree);
   assert.equal(report.classification, 'Asteroid Belt');
-  assert.ok(report.insights.some(insight => insight.title === 'Asteroid belt cluster'));
-  assert.ok(!report.insights.some(insight => insight.title === 'Ringed body'));
   const hostReport = buildBodyReport(parentStar, tree);
-  assert.ok(hostReport.insights.some(insight => insight.title === 'Asteroid belts'));
   assert.ok(hostReport.sections.find(section => section.title === 'ASTEROID BELTS')?.facts.some(
     row => row.label.includes('placeholder plane') &&
       row.value.includes('Estimated from 2 planet orbits')));

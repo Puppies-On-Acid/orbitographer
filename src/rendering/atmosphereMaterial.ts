@@ -4,6 +4,7 @@ import type { OverlapBody } from './atmosphereOverlap.ts';
 import type { AerosolAppearance } from '../domain/atmosphericClouds.ts';
 import { getAtmosphericDetail } from './atmosphericDetailView.ts';
 import type { AtmosphereOptics } from '../domain/atmosphereOptics.ts';
+import { atmospherePhysicalRadius } from '../domain/atmosphereOptics.ts';
 import type { DisplayLightSet } from './lightingDisplay.ts';
 import { PHYSICAL_LIGHT_PROGRAM, createPhysicalLightUniforms, patchPhysicalLightShader, writePhysicalLights } from './physicalLightMaterial.ts';
 import {
@@ -69,7 +70,7 @@ export function configureAtmosphericLighting(material: THREE.MeshStandardMateria
   kind: 'surface' | 'cloud', layer = 1, ringShadow: RingShadowSource | null = null,
   aerosol: AerosolAppearance | null = null, deck?: 'legacy' | 'chemistry'): LightWriter {
   const lights = createPhysicalLightUniforms();
-  lights.eclipseLayer.value = layer;
+  lights.eclipseLayer.value = atmospherePhysicalRadius(optics, layer);
   const atmosphere = createAtmosphereUniforms(optics, layer);
   const dense = optics.transport === 'dense';
   const mode = dense ? '\n#define ATMO_DENSE\n' : '';
@@ -178,7 +179,6 @@ export function createAtmosphereShell(optics: AtmosphereOptics, aerosol: Aerosol
           limit = overlapLimit;
         }` : '';
     const scattering = `
-        eclipseEvaluate( length( atmoNear ) < 1.0 ? normalize( atmoNear + 1e-6 * atmoRay ) : atmoNear );
         outgoingLight = ${overlapUniforms ? 'atmoSkyTo( atmoQ, atmoRay, eye, limit, atmoT )' : 'atmoSky( atmoQ, atmoRay, eye, atmoT )'};
         diffuseColor.a = clamp( 1.0 - ( atmoT.r + atmoT.g + atmoT.b ) / 3.0, 0.0, 1.0 );`;
     const extinction = `
@@ -191,7 +191,6 @@ export function createAtmosphereShell(optics: AtmosphereOptics, aerosol: Aerosol
         vec3 atmoT;
         vec3 atmoQ = ( vAtmoView - vAtmoCenter ) / vAtmoScale;
         vec3 atmoRay = normalize( vAtmoView );
-        vec3 atmoNear = atmoQ - atmoRay * dot( atmoQ, atmoRay );
         float eye = length( vAtmoView ) / vAtmoScale;
         float limit = 1e20;
         ${depth}

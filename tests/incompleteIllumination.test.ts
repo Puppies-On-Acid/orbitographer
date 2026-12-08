@@ -278,9 +278,19 @@ test('fully resolved controls match the pre-change Windows baseline with estimat
     assert.deepEqual(systemLightingExposure(t, true), systemLightingExposure(t), demo.address + ' exposure');
   }
   assert.equal(baselineRows.length, 16);
+  // Per-demo digests (first 16 hex of SHA-256 per row), so a change in one demo shows alone.
+  // 15 of 16 equal the rows behind the previous combined pin; only the gas demo
+  // 9007199254755999 changed (Issue #102 Package C, Water giant with life removed).
+  const perDemo: Record<string, string> = {"9007199254741999": "5d3fb8ed1cc2037a", "9007199254742999": "6833cea3631ec338", "9007199254743999": "7109ad5eb06661e4", "9007199254744999": "6cbe5353592e1958", "9007199254745999": "ae59d132f83fa3d3", "9007199254746999": "e45596c5e05354d7", "9007199254747999": "e4f36efaf8560caf", "9007199254748999": "c25d4947112ae800", "9007199254749999": "35effd9080f86e95", "9007199254750999": "2c51df751f4eecf5", "9007199254751999": "c25d522fd341de9f", "9007199254752999": "a0bc8ad4aca01d35", "9007199254753999": "c3a7bdac2ac6b40e", "9007199254754999": "74c3febf5d1d5e02", "9007199254755999": "395cf0ec4319f65a", "9007199254756999": "379855a0c3467a11"};
+  for (const row of baselineRows) assert.equal(createHash('sha256').update(JSON.stringify(row)).digest('hex').slice(0, 16), perDemo[row[0] as string], 'demo ' + row[0]);
   // Measured independently with the actual pre-change code and the same synthetic demos.
+  // Re-pinned 2026-12-05 (Issue #102 Package C): the Banded Choir gas demo lost its
+  // "Water giant with life" body (not an Elite class), shifting that one demo's
+  // review-case axes; a row-by-row diff against the previous pin
+  // (d17116c9c88c70b1b9d28c08427b832239d7463f7e07d353dfeeb45e584f2a40) shows only
+  // demo 9007199254755999 changed (18 -> 17 targets); all other demos identical.
   assert.equal(createHash('sha256').update(JSON.stringify(baselineRows)).digest('hex'),
-    'd17116c9c88c70b1b9d28c08427b832239d7463f7e07d353dfeeb45e584f2a40');
+    'a586010d1f97c37775968e6be04463bdddcd2a276d474868d1dae083e9b78ab7');
 });
 
 // ---- 5. Eclipses and occultation ---------------------------------------------

@@ -1,3 +1,4 @@
+import { discoveryOverridesForFacets, type DiscoveryOverrides } from './discoveryPreferences.ts';
 import {
   BLACK_HOLE_FAMILIES, CARBON_FAMILIES, COOL_GIANT_FAMILIES, S_TYPE_FAMILIES,
   STELLAR_RENDERED_FAMILIES, SUPERGIANT_FAMILIES, WHITE_DWARF_FAMILIES,
@@ -9,6 +10,7 @@ import type { PlanetClassKey } from './environment.ts';
 import { whiteDwarfClass } from './whiteDwarfs.ts';
 import { hotSupergiantClass } from './hotSupergiants.ts';
 import { coolGiantClass } from './coolGiants.ts';
+import { DISCOVERY_CRITERIA, discoveryCriterion, discoveryDetail } from './discoveryCriteria.ts';
 
 /**
  * Journal-contents discovery for the System Catalog.
@@ -26,7 +28,7 @@ import { coolGiantClass } from './coolGiants.ts';
  * Matches describe known imported observations only. A system that is not
  * returned may still contain an unscanned body of that type.
  */
-export type ContentsSectionKind = 'stars' | 'planets' | 'characteristics';
+export type ContentsSectionKind = 'stars' | 'planets' | 'characteristics' | 'discoveries';
 export interface ContentsCriterion {
   id: string;
   /** Compact chip text. */
@@ -43,9 +45,11 @@ export interface ContentsSection {
   any: ContentsCriterion | null;
   criteria: readonly ContentsCriterion[];
 }
-export type ContentsMatchMode = 'all' | 'any';
+export type ContentsMatchMode = 'all' | 'any' | 'sameBody';
 /** Wire format of `search_systems`' optional `contents` argument. */
 export interface ContentsQuery {
+  sameBody?: boolean;
+  discoveryThresholds?: DiscoveryOverrides;
   groups: string[][];
   matchAll: boolean;
 }
@@ -126,8 +130,8 @@ const PLANET_ORDER: readonly { key: PlanetClassKey; label: string; title: string
   { key: 'ammoniaLife', label: 'Ammonia-life giant', title: 'Gas giant with ammonia-based life' },
   { key: 'helium', label: 'Helium giant', title: 'Helium gas giant' },
   { key: 'heliumRich', label: 'Helium-rich giant', title: 'Helium-rich gas giant' },
-  { key: 'waterGiant', label: 'Water giant', title: 'Water giant' },
-  { key: 'waterGiantLife', label: 'Water giant with life', title: 'Water giant with life' }
+  { key: 'waterGiant', label: 'Water giant', title: 'Water giant' }
+  // "Water giant with life" is defensive-only (DEFENSIVE_ONLY_PLANET_CLASSES): not offered.
 ];
 
 function buildSections(): ContentsSection[] {
@@ -156,7 +160,16 @@ function buildSections(): ContentsSection[] {
       { id: 'trait:landable', label: 'Landable', title: 'Recorded Landable: true', facets: [LANDABLE_FACET] }
     ]
   };
-  return [...starSections, planets, characteristics];
+  const discoveries: ContentsSection[] = ([
+    ['physical', 'Physical characteristics'], ['orbits', 'Orbital characteristics'],
+    ['rings', 'Rings'], ['landable', 'Landable destinations'], ['stellar', 'Stellar discoveries'], ['giants', 'Green Gas Giants']
+  ] as const).map(([id, label]) => ({
+    id: 'discoveries-' + id, kind: 'discoveries', label, any: null,
+    criteria: DISCOVERY_CRITERIA.filter(criterion => criterion.section === id).map(criterion => ({
+      id: criterion.id, label: criterion.label, title: discoveryDetail(criterion, {}), facets: [criterion.id]
+    }))
+  }));
+  return [...starSections, planets, characteristics, ...discoveries];
 }
 
 export const CONTENTS_SECTIONS: readonly ContentsSection[] = buildSections();
@@ -167,7 +180,7 @@ export function contentsCriterion(id: string): ContentsCriterion | null {
 }
 
 /** Each selected criterion is one group of alternatives; unknown ids are ignored. */
-export function contentsQuery(selectedIds: readonly string[], mode: ContentsMatchMode): ContentsQuery | null {
+export function contentsQuery(selectedIds: readonly string[], mode: ContentsMatchMode, overrides: DiscoveryOverrides = {}): ContentsQuery | null {
   const seen = new Set<string>();
   const groups: string[][] = [];
   for (const id of selectedIds) {
@@ -176,7 +189,10 @@ export function contentsQuery(selectedIds: readonly string[], mode: ContentsMatc
     seen.add(id);
     groups.push([...criterion.facets]);
   }
-  return groups.length ? { groups, matchAll: mode === 'all' } : null;
+  if (!groups.length) return null;
+  const discoveryThresholds = discoveryOverridesForFacets(overrides, groups.flat());
+  return { groups, matchAll: mode !== 'any', ...(mode === 'sameBody' ? { sameBody: true } : {}),
+    ...(Object.keys(discoveryThresholds).length ? { discoveryThresholds } : {}) };
 }
 
 /** A short, human summary of the active filter for the sidebar. */
@@ -202,5 +218,5 @@ const FACET_LABELS = new Map<string, string>([
 ]);
 /** Label for a matched facet returned by the catalog ("why did this match"). */
 export function facetLabel(facet: string): string {
-  return FACET_LABELS.get(facet) ?? facet;
+  return FACET_LABELS.get(facet) ?? discoveryCriterion(facet)?.label ?? facet;
 }

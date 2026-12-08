@@ -116,10 +116,15 @@ export interface Retirement {
 }
 type DeferredRelease = { release: () => void; waitFor: ProgramStatus[]; since: number; done: boolean };
 
-function runOnce(entry: DeferredRelease) {
+function runOnce(renderer: THREE.WebGLRenderer, entry: DeferredRelease) {
   if (entry.done) return;
   entry.done = true;
   try { entry.release(); } catch (error) { console.warn('Orbitographer: releasing retired GPU resources failed.', error); }
+  // Three's CPU render lists can keep disposed materials and their typed
+  // arrays reachable while a retired scene still has other references.
+  // Rebuild these lists on the next draw. GPU textures and programs keep
+  // their existing ownership and lifetime.
+  renderer.renderLists?.dispose();
 }
 
 export function createRetirement(renderer: THREE.WebGLRenderer): Retirement {
@@ -136,8 +141,8 @@ export function createRetirement(renderer: THREE.WebGLRenderer): Retirement {
     if (finished) return;
     finished = true;
     if (timer) { clearTimeout(timer); timer = null; }
-    for (const release of retained.splice(0)) runOnce({ release, waitFor: [], since: 0, done: false });
-    for (const entry of deferred) runOnce(entry);
+    for (const release of retained.splice(0)) runOnce(renderer, { release, waitFor: [], since: 0, done: false });
+    for (const entry of deferred) runOnce(renderer, entry);
     retirementStats.pendingDeferred -= deferred.length;
     deferred = [];
     compiling.delete(renderer);
@@ -153,17 +158,17 @@ export function createRetirement(renderer: THREE.WebGLRenderer): Retirement {
     timer = null;
     const lost = contextLost(renderer), now = performance.now();
     const remaining: DeferredRelease[] = [];
-    for (const entry of deferred) if (due(entry, lost, now)) runOnce(entry); else remaining.push(entry);
+    for (const entry of deferred) if (due(entry, lost, now)) runOnce(renderer, entry); else remaining.push(entry);
     retirementStats.pendingDeferred -= deferred.length - remaining.length;
     deferred = remaining;
     if (finalRelease && (lost || (!deferred.length && !stillCompiling(renderer).length) || now - finalSince > SUBMISSION_WAIT_CAP_MS)) { finish(); return; }
     if (deferred.length || finalRelease) timer = setTimeout(poll, RELEASE_POLL_MS);
   };
   const defer = (release: () => void) => {
-    if (finished) { runOnce({ release, waitFor: [], since: 0, done: false }); return; }
+    if (finished) { runOnce(renderer, { release, waitFor: [], since: 0, done: false }); return; }
     const waitFor = stillCompiling(renderer);
     const entry: DeferredRelease = { release, waitFor, since: performance.now(), done: false };
-    if (!waitFor.length) { retirementStats.immediate++; runOnce(entry); return; }
+    if (!waitFor.length) { retirementStats.immediate++; runOnce(renderer, entry); return; }
     preparationStats.releasesDeferred++; retirementStats.deferred++;
     deferred.push(entry);
     retirementStats.pendingDeferred++;

@@ -23,6 +23,12 @@ The complete **5,875-entry** derived runtime catalogue `src/data/nebulae/edastro
 
 The **original source CSV** and private research materials are not included in this repository or application builds. EDAstro credits/permissions are independent of the GPL licence for original Orbitographer code; the resulting catalogue is not represented as GPL-owned data.
 
+## EDGGG — confirmed Green Gas Giant catalogue data
+
+The derived runtime catalogue `src/data/ggg/edggg-catalogue.v1.json` (72 confirmed Green Gas Giants: system and body designations, published galactic coordinates and published characteristics) is built from the EDGGG catalogue and included in the Orbitographer source repository and application with the EDGGG maintainer's permission. Source: **EDGGG — https://ed-ggg.github.io/edggg/** (repository https://github.com/ed-ggg/edggg, commit `ac1c4498516560a8dd0348a2f650e7a141fe4d2a`, retrieved 2026-12-05).
+
+The EDGGG maintainer permits the use and distribution of EDGGG material with attribution to the site. Orbitographer uses only the catalogue data above and, in the test fixture `tests/fixtures/ggg-reference-cases.json`, twelve published preset inputs from EDGGG's "How a Green Gas Giant happens" page (credited to EDGGG and contributors). No EDGGG photographs, screenshots, website artwork or source code are included. Orbitographer's Green Gas Giant appearance predictor is an independent implementation of the rule published by EDGGG. EDGGG material is not represented as GPL-owned data: it is included under the EDGGG maintainer's permission, while Orbitographer's own code (including the deterministic build script `scripts/issue-102/build-ggg-catalogue.mjs`, which records the pinned commit and input hashes in the catalogue) is licensed under the GPL. Attribution: "Catalogue data and prediction research provided by EDGGG (https://ed-ggg.github.io/edggg/)".
+
 ## EDDiscovery / EliteDangerousCore — credited classification adaptation
 
 Orbitographer adapted **planet classification/reference-selection logic**, not artwork, from EDDiscovery/EliteDangerousCore source:
@@ -35,7 +41,7 @@ The upstream materials are under **Apache License 2.0**. The adaptation changes 
 
 ## Adapted display and rendering code; procedural algorithm credits
 
-The following source-specific notices supplement the existing dependency inventory. They distinguish adapted implementation fragments from established mathematical algorithms and independently developed Orbitographer systems. The complete applicable upstream notices are reproduced below. These credits do not change Orbitographer's GPL-3.0-only terms for original application code. The small GLSL helper review remains open; no additional licence permission is inferred from a matching public example.
+The following source-specific notices supplement the existing dependency inventory. They distinguish adapted implementation fragments from established mathematical algorithms and independently developed Orbitographer systems. The complete applicable upstream notices are reproduced below. These credits do not change Orbitographer's GPL-3.0-only terms for original application code. The small GLSL value-noise hash is credited under the MIT licence verified in its original Shadertoy header.
 
 ```text
 1.4 TerjeRu/orrery — display scaling (MIT)
@@ -167,6 +173,9 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 - xxHash32-style mixing: Yann Collet. The coordinate hashes in
   src/domain/planetaryRings.ts and src/domain/asteroidBelts.ts use recognizable
   xxHash32 constants and mixing operations, not a full xxHash implementation.
+  The lattice hashes in src/domain/gasAppearance.ts, src/domain/stellarSurface.ts
+  and src/rendering/gasGpuPrototype.ts multiply by two of the same xxHash32
+  prime constants.
   Retain the upstream BSD 2-Clause notice conservatively.
   https://github.com/Cyan4973/xxHash/blob/v0.8.3/LICENSE
 
@@ -197,16 +206,39 @@ ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-1.7 Small GLSL noise helper — provenance follow-up
+1.7 Inigo Quilez — GLSL value-noise hash (MIT)
 The skyHash and youngHash helpers in src/rendering/blackHoleLens.ts and
-src/rendering/youngStarEnvironment.ts match a small hash credited to Inigo
-Quilez in the Godot sky shader demo. The matching original shader's specific
-licence has not been established. The owner confirms the larger Orbitographer
-rendering systems were independently authored; this finding is limited to the
-helper, not those systems as a whole. No new licence grant is asserted for it.
-Reference: https://github.com/godotengine/godot-demo-projects/blob/master/3d/sky_shaders/sky_volumetric_clouds.gdshader
-Original reference cited by that demo: https://www.shadertoy.com/view/4sfGzS
-Further review is required before treating this helper's provenance as closed.
+src/rendering/youngStarEnvironment.ts reproduce the 3D value-noise hash from
+Inigo Quilez's Shadertoy shader 4sfGzS, whose header carries the MIT licence
+below (original header verified on 2026-12-07). The Godot sky shader demo
+reproduces the same hash with a credit to Inigo Quilez. The surrounding
+Orbitographer rendering systems were independently authored; this notice
+covers the hash.
+Source: https://www.shadertoy.com/view/4sfGzS
+Also credited in: https://github.com/godotengine/godot-demo-projects/blob/master/3d/sky_shaders/sky_volumetric_clouds.gdshader
+
+The MIT License
+Copyright © 2013 Inigo Quilez
+https://www.youtube.com/c/InigoQuilez
+https://iquilezles.org/
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 ```
 
 ## Orbitographer icon
@@ -215,7 +247,7 @@ The app's ringed-planet icon derives from an **owner-created original Canva Pro 
 
 ## Runtime dependencies and notices
 
-Orbitographer uses third-party libraries for its UI and native Windows executable. The current lockfiles account for **5 frontend runtime packages and 193 Rust runtime packages**, with zero licence-audit errors in the Windows audit. The generator `scripts/m6/dependency-licenses.mjs` inventories the exact versions and builds a detailed `THIRD-PARTY-NOTICES.txt` for the installer.
+Orbitographer uses third-party libraries for its UI and native Windows executable. The current lockfiles account for **5 frontend runtime packages and 211 Rust runtime packages**, with zero licence-audit errors in the Windows audit. The generator `scripts/m6/dependency-licenses.mjs` inventories the exact versions and builds a detailed `THIRD-PARTY-NOTICES.txt` for the installer.
 
 Seven **informational reviews** are recorded for these unique Rust packages:
 

@@ -29,7 +29,9 @@ test('orientation honesty disclosure is shown in View Settings', () => {
   assert.match(settings, /'J2000 ecliptic plane'/);
   assert.match(settings, /'Illustrative plane tilt'/);
   assert.match(settings, /Display only; orbital calculations are unaffected\./);
-  assert.match(settings, /<Group title="NAVIGATION & OVERLAYS">\s*<Segmented setting="camera-rotation"/);
+  // Issue #162 (UI-04): orbit lines, labels, then camera rotation; orientation in View information.
+  assert.match(settings, /<Group title="Navigation & overlays" \{\.\.\.group\('navigation'\)\}>\s*<Switch setting="orbits"[\s\S]*?<Switch setting="labels"[\s\S]*?<Segmented setting="camera-rotation"/);
+  assert.match(settings, /<section className="view-info" aria-label="View information and camera help">[\s\S]*?data-view-setting="orientation"[\s\S]*?data-camera-help/);
   assert.match(css, /\.orientation-gizmo \{[^}]*pointer-events: none/);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.orientation-gizmo \{ transition: none;/);
 });

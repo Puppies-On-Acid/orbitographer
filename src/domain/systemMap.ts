@@ -2,6 +2,7 @@ import { systemAnchorId } from './hierarchy.ts';
 import { classifyAppearance } from './appearance.ts';
 import { isAsteroidBeltCluster, orbitingBands } from './orbitingBands.ts';
 import { numberField, type BodyNode, type BodyTree } from './types.ts';
+import { bodyDesignation } from './barycentreName.ts';
 
 export type WorkspaceView = 'orrery' | 'system-map';
 type Axis = 'right' | 'down' | 'stellar';
@@ -42,8 +43,10 @@ function systemMapRadius(node: BodyNode, planet: Branch | undefined): number {
     ? 2.5 + 0.3 * variation(6e7) : 1.32 + 0.23 * variation(6e6);
 }
 
-export function systemMapLabel(node: BodyNode, system: string): string {
+export function systemMapLabel(node: BodyNode, system: string, tree?: BodyTree): string {
   if (node.inferred && node.kind === 'Star') return 'Unscanned star ' + node.id;
+  // Issue #178 C: a barycentre is named after its members (same text the map lays out and draws).
+  if (node.kind === 'Barycentre' && tree) return bodyDesignation(tree, node).short;
   if (node.kind === 'Barycentre' && node.name === 'Unknown body') return 'Barycentre ' + node.id;
   const prefix = system.replace(/ · DEMO$/, '') + ' ';
   return node.name.startsWith(prefix) ? node.name.slice(prefix.length) : node.name;
@@ -126,7 +129,7 @@ export function buildSystemMap(tree: BodyTree): SystemMapLayout {
       const radius = systemMapRadius(node, planet);
       const { rings, asteroidBelts } = orbitingBands(node.scan);
       const extent = rings.length || asteroidBelts.length ? 2.2 * radius : radius;
-      const labelWidth = Math.min(9, Math.max(3.4, systemMapLabel(node, tree.name).length * 0.24 + 1.7));
+      const labelWidth = Math.min(9, Math.max(3.4, systemMapLabel(node, tree.name, tree).length * 0.24 + 1.7));
       const entry: SystemMapEntry = {
         id, parentId: parent?.node.id ?? null, axis: null, x: 0, y: 0,
         incomplete: node.inferred || (parent ? parent.entry.incomplete || !node.orbit.elements : id !== anchor),

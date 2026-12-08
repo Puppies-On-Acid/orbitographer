@@ -1,6 +1,6 @@
 # Install Orbitographer Beta on Windows
 
-Use the setup file from the project's [official release page](https://github.com/Puppies-On-Acid/orbitographer/releases). Check the filename, version and SHA-256 against the release notes. Orbitographer Beta 0.6.0 is an unsigned Windows x64 build with a per-user NSIS installer. It has been tested on Windows 11 x64. Windows 10, ARM64 devices and lower-end hardware have not been tested yet, and hardware minimums have yet to be established. Compatibility and performance reports from other Windows configurations are welcome, including reports that it runs well.
+Use the setup file from the project's [official release page](https://github.com/Puppies-On-Acid/orbitographer/releases). Check the filename, version and SHA-256 against the release notes. Orbitographer Beta 0.6.0 is an unsigned Windows x64 build with a per-user installer. It has been tested on Windows 11 x64. Windows 10, ARM64 devices and lower-end hardware have not been tested yet, and hardware minimums have yet to be established. Reports from other Windows configurations are welcome.
 
 ## Verify the download
 
@@ -27,8 +27,19 @@ Orbitographer does not update itself. To update, close Orbitographer Beta, verif
 
 Close Orbitographer Beta before replacing a build or making a backup. Keep copies of the journal files, the configured database directory and `%APPDATA%\dev.orbitographer.beta\data-connection.json` in a separate location. Copy the complete database file set together, including any SQLite sidecars present after the application exits. An installed app may manage its files under `%LOCALAPPDATA%\Orbitographer Beta`. An installation path and a database path serve different purposes.
 
-Keep data when uninstalling if you plan to reinstall. Review the uninstaller’s data removal option before confirming. Keep an external backup even when preserving data through uninstall. After reinstalling, confirm the selected database in **Journal & Database Connection** before indexing. If a configured database becomes unavailable, restore or reconnect the intended catalog before continuing.
+In Beta 0.6.0, leave **Delete the application data** unchecked to preserve the data stored by Orbitographer. Starting with Beta 0.7.0, the uninstaller preserves exploration catalogues, their SQLite files and backups, and Elite Dangerous journals. It offers two optional choices. Both start unchecked.
+
+- **Remove Orbitographer preferences** removes material-cache preferences and resets View Settings and workspace layout on the next launch. The catalogue connection stays available for reinstallation.
+- **Remove the default generated material cache** removes verified generated textures from the default location. Caches in custom folders are preserved. Use **Clear cache** while that location is selected to remove its saved materials.
+
+Keep an external backup. After reinstalling, confirm the selected database in **Journal & Database Connection** before indexing. If a configured database becomes unavailable, restore or reconnect the intended catalog before continuing.
 
 For rollback, use a backup made with the earlier Beta version and retain the newer database separately. Verify the backup and prior installer before replacing files. Database changes across versions can affect compatibility. Restore into a separate directory and select the restored copy where possible.
+
+## Optional material cache
+
+Open **View Settings → Performance & quality → Material cache** to turn on storage for generated terrestrial surfaces, full-resolution gas giants and stellar photospheres. The cache starts Off and fills as you visit systems. The default capacity is 5 GiB and can be set to any whole value from 1 to 20 GiB. The panel shows actual usage and the configured location. Low texture quality and the Lightweight preset pause cache activity.
+
+The default cache uses a dedicated application-local folder. To store it elsewhere, choose a local parent folder. Orbitographer creates or reuses its own cache subfolder there. Changing location can leave data in the previous cache for reuse. Use the appropriate location and **Clear cache** to reclaim that space. Generated textures are disposable and independent of exploration data. When a cache is unavailable, the application generates textures as needed.
 
 For a performance or hardware report, use the [Beta hardware and performance form](https://github.com/Puppies-On-Acid/orbitographer/issues/new?template=hardware_performance.yml). Omit local journals, catalogs, private paths and account details.

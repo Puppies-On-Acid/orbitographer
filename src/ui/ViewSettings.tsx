@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import type { BodySizeMode, DistanceMode } from '../domain/displayScale.ts';
 import type { SystemOrientation } from '../domain/systemOrientation.ts';
 import type { CameraRotationMode } from '../domain/orbitNavigation.ts';
+import type { RecordBadgeMode } from '../domain/galacticRecords.ts';
 import {
   TEXTURE_QUALITY_TEXT, effectiveTextureQuality, textureQualityNote, type TextureQuality
 } from '../domain/textureQuality.ts';
@@ -19,12 +20,19 @@ import { toggleCompactStarEffects, useCompactStarEffects } from '../rendering/co
 import { toggleStellarInteractions, useStellarInteractions } from '../rendering/stellarInteractionView.ts';
 import { setRenderFeature, setRenderFeatures, useRenderFeatures } from '../rendering/renderFeatureView.ts';
 import { setSkyView, useSkyView } from '../rendering/skyView.ts';
+import { CloseIcon } from './icons.tsx';
+import { DEFAULT_OPEN, GROUPS_KEY, decodeGroupState } from './viewSettingsGroups.ts';
+import { isDesktop } from '../services/catalog.ts';
+import { materialCacheSettings, type MaterialCacheChange, type MaterialCacheStatus } from '../services/materialCache.ts';
+import { refreshMaterialCacheCapability } from '../rendering/terrestrialPersistence.ts';
 
 /**
- * One compact View Settings popover for every orrery display preference,
- * reorganised in v0.5.6 into six categories (Display & Scaling, Planetary
- * Rendering, Stellar Rendering, Galactic Environment, Navigation & Overlays,
- * Performance). Every former control keeps its state source, value, default,
+ * One compact View Settings popover for every orrery display preference.
+ * Issue #162 (UI-04) reorganised it into six collapsible categories (View &
+ * scale, Navigation & overlays, Performance & quality, Planetary rendering,
+ * Stellar rendering, Galactic environment) plus a View information & camera
+ * help section; dependent settings sit indented beneath their controlling
+ * setting. Expansion is remembered; this is organisation only. Every former control keeps its state source, value, default,
  * behaviour and `data-view-setting` hook: App-owned scale/visibility/texture
  * state, and the shared external stores for the planet/stellar/interaction/
  * sky/render-feature modes. Two- or three-state MODES use a segmented radio
@@ -50,6 +58,11 @@ type Props = {
   onShowBodyLabels: (visible: boolean) => void;
   recordedDataOnly: boolean;
   onRecordedDataOnly: (value: boolean) => void;
+  /** Issue #178: automatic inspection of newly scanned or mapped planets/moons. */
+  autoInspectScans: boolean;
+  onAutoInspectScans: (value: boolean) => void;
+  recordBadgeMode: RecordBadgeMode;
+  onRecordBadgeMode: (mode: RecordBadgeMode) => void;
   cameraRotation: CameraRotationMode;
   onCameraRotation: (mode: CameraRotationMode) => void;
   /** M5 Package B (ORR-080), v0.5.6: requested Low/Standard/High texture quality (see textureQuality.ts). */
@@ -107,16 +120,130 @@ function Switch({ setting, label, checked, onChange, title, stateText, disabled 
     </button>
   </div>;
 }
-function Group({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
-  return <section className="view-group" aria-label={title}>
-    <h3 className="view-group-title">{title}</h3>
-    {hint && <p className="view-group-hint">{hint}</p>}
-    {children}
+
+function MaterialCacheSettings({ suspended }: { suspended: boolean }) {
+  const id = useId();
+  const [status, setStatus] = useState<MaterialCacheStatus>();
+  const [capacity, setCapacity] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [message, setMessage] = useState('');
+  useEffect(() => {
+    if (busy) return;
+    let live = true;
+    let timer = 0;
+    const refresh = async () => {
+      try {
+        const next = await materialCacheSettings();
+        if (live) setStatus(next);
+      } catch {
+        if (live) setMessage('Material cache settings are unavailable.');
+      }
+      if (live) timer = window.setTimeout(refresh, 5000);
+    };
+    void refresh();
+    return () => { live = false; window.clearTimeout(timer); };
+  }, [busy]);
+
+  const change = async (request: MaterialCacheChange) => {
+    setBusy(true);
+    setMessage('');
+    try {
+      const next = await materialCacheSettings(request);
+      setStatus(next);
+      setCapacity(undefined);
+      if (request.kind === 'clear' || next.enabled !== status?.enabled || next.location !== status.location) {
+        await refreshMaterialCacheCapability();
+      }
+    } catch (error) {
+      setMessage(typeof error === 'string' ? error : 'Could not update the material cache.');
+    } finally {
+      setConfirmClear(false);
+      setBusy(false);
+    }
+  };
+
+  const usedBytes = status?.usedBytes;
+  const use = usedBytes === undefined || usedBytes === null ? 'Usage unavailable'
+    : usedBytes < 1024 ** 3 ? `${(usedBytes / 1024 ** 2).toFixed(1)} MiB used`
+      : `${(usedBytes / 1024 ** 3).toFixed(2)} GiB used`;
+  const disabled = busy || confirmClear;
+  return <div className="view-material-cache" data-material-cache-status={status?.problem ?? 'ready'}>
+    <p className="view-setting-note">The cache saves generated textures separately from your exploration data. You can clear it at any time.</p>
+    {status && <>
+      <Switch setting="persistent-material-cache" label="Save generated materials" checked={status.enabled}
+        title="Reuse generated textures when revisiting a system" stateText={status.enabled
+          ? suspended ? 'Paused at Low texture quality' : 'On' : 'Off'}
+        disabled={disabled} onChange={enabled => void change({ kind: 'update', enabled, capacityGib: status.capacityGib })} />
+      <form className="view-cache-capacity" onSubmit={event => {
+        event.preventDefault();
+        const capacityGib = Number(capacity ?? status.capacityGib);
+        if (Number.isInteger(capacityGib) && capacityGib >= 1 && capacityGib <= 20) {
+          void change({ kind: 'update', enabled: status.enabled, capacityGib });
+        }
+      }}>
+        <label htmlFor={id}>Capacity (GiB)</label>
+        <input id={id} type="number" min={1} max={20} step={1} required disabled={disabled}
+          value={capacity ?? status.capacityGib} onChange={event => setCapacity(event.target.value)} />
+        <button className="scene-mode" type="submit" disabled={disabled || capacity === undefined || Number(capacity) === status.capacityGib}>Apply</button>
+      </form>
+      <p className="view-setting-note" role="status">{use} · {status.capacityGib} GiB capacity</p>
+      <p className="view-setting-note view-cache-location">{status.location}</p>
+      <div className="view-cache-actions">
+        <button className="scene-mode" type="button" disabled={disabled} onClick={() => void change({ kind: 'chooseLocation' })}>Choose folder</button>
+        {status.customLocation && <button className="scene-mode" type="button" disabled={disabled}
+          onClick={() => void change({ kind: 'defaultLocation' })}>Use default</button>}
+        <button className="scene-mode" type="button" disabled={disabled || usedBytes === 0 || usedBytes === null}
+          onClick={() => setConfirmClear(true)}>Clear cache</button>
+      </div>
+      {confirmClear && <div className="view-cache-confirm" role="group" aria-label="Confirm clear cache">
+        <p className="view-setting-note">Delete saved textures in this cache? Orbitographer will regenerate them when needed.</p>
+        <div className="view-cache-actions">
+          <button className="scene-mode" type="button" disabled={busy} onClick={() => setConfirmClear(false)}>Cancel</button>
+          <button className="scene-mode" type="button" disabled={busy} onClick={() => void change({ kind: 'clear' })}>Delete cached textures</button>
+        </div>
+      </div>}
+      {status.problem === 'unavailable' && <p className="view-setting-note" role="status">Cache storage is unavailable. Textures will still generate normally.</p>}
+      {status.problem === 'insufficientSpace' && <p className="view-setting-note" role="status">The drive has too little free space for new entries. Existing cached textures can still be used.</p>}
+    </>}
+    {message && <p className="view-setting-note" role="alert">{message}</p>}
+  </div>;
+}
+function useGroupState(): [Record<string, boolean>, (id: string) => void] {
+  const [state, setState] = useState(() => {
+    try { return decodeGroupState(globalThis.localStorage?.getItem(GROUPS_KEY) ?? null); } catch { return { ...DEFAULT_OPEN }; }
+  });
+  const toggle = (id: string) => setState(current => {
+    const next = { ...current, [id]: !current[id] };
+    try { globalThis.localStorage?.setItem(GROUPS_KEY, JSON.stringify(next)); } catch { /* session-only */ }
+    return next;
+  });
+  return [state, toggle];
+}
+
+/** A collapsible category. Content stays mounted (hidden) so every
+ * `data-view-setting` hook remains available to native QA. */
+function Group({ id, title, hint, open, onToggle, children }: {
+  id: string; title: string; hint?: string; open: boolean; onToggle: (id: string) => void; children: ReactNode;
+}) {
+  return <section className="view-group" aria-labelledby={'view-group-' + id} data-view-group={id}>
+    <h3 className="view-group-title">
+      <button type="button" id={'view-group-' + id} className="view-group-toggle" aria-expanded={open}
+        aria-controls={'view-group-body-' + id} onClick={() => onToggle(id)}>
+        <span className="disclosure-caret" aria-hidden="true" data-open={open}></span>{title}
+      </button>
+    </h3>
+    <div id={'view-group-body-' + id} className="view-group-body" hidden={!open}>
+      {hint && <p className="view-group-hint">{hint}</p>}
+      {children}
+    </div>
   </section>;
 }
 
 export function ViewSettings(props: Props) {
   const [open, setOpen] = useState(false);
+  const [cacheOpen, setCacheOpen] = useState(false);
+  const [groups, toggleGroup] = useGroupState();
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -143,8 +270,8 @@ export function ViewSettings(props: Props) {
       if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
     };
     document.addEventListener('pointerdown', outside);
-    // Move keyboard focus into the panel so Tab continues inside it.
-    panelRef.current?.querySelector<HTMLElement>('input:checked:not(:disabled), button:not(:disabled)')?.focus();
+    // Move keyboard focus into the panel's first expanded control.
+    panelRef.current?.querySelector<HTMLElement>('.view-group-body:not([hidden]) input:checked:not(:disabled), .view-group-body:not([hidden]) button:not(:disabled), .view-group-toggle')?.focus();
     return () => document.removeEventListener('pointerdown', outside);
   }, [open]);
 
@@ -177,6 +304,7 @@ export function ViewSettings(props: Props) {
     && (Object.keys(preset.features) as RenderFeature[]).every(key => features[key] === preset.features[key])
     && (preset.illustrativeStellar || (!youngEnvironment && !evolvedEnvironment && !compactEffects && !interactions));
   const activePreset = matches(VIEW_PRESETS.default) ? 'default' : matches(VIEW_PRESETS.lightweight) ? 'lightweight' : 'custom';
+  const group = (id: string) => ({ id, open: !!groups[id], onToggle: toggleGroup });
 
   return <div className="view-settings" ref={rootRef}
     onKeyDown={event => { if (event.key === 'Escape' && open) { event.preventDefault(); close(); } }}>
@@ -184,27 +312,79 @@ export function ViewSettings(props: Props) {
       aria-haspopup="dialog" aria-expanded={open} aria-controls="viewSettingsPanel"
       title="Display, planetary, stellar, Galactic environment, overlay and performance settings"
       onClick={() => setOpen(current => !current)}>
-      <span className="view-settings-glyph" aria-hidden="true">◎</span>
-      <span>VIEW SETTINGS</span>
-      <span className="view-settings-caret" aria-hidden="true">{open ? '⌃' : '⌄'}</span>
+      <span>View settings</span>
+      <span className="view-settings-caret disclosure-caret" aria-hidden="true" data-open={open}></span>
     </button>
     {/* Mounted while closed (hidden) so scripted native QA can use the stable
         data-view-setting hooks; it is only visible and focusable when open. */}
     <div id="viewSettingsPanel" ref={panelRef} className="view-settings-panel"
-      role="dialog" aria-label="View settings" hidden={!open}>
-      <Group title="DISPLAY & SCALING">
+      role="dialog" aria-labelledby="viewSettingsTitle" hidden={!open}>
+      <div className="view-settings-head">
+        <h2 id="viewSettingsTitle">View settings</h2>
+        <button type="button" className="tool-button" aria-label="Close view settings" data-tooltip="Close (Esc)" onClick={close}><CloseIcon /></button>
+      </div>
+      <Group title="View & scale" {...group('view-scale')}>
         <Segmented setting="distance" label="Orbital distance" value={props.distanceMode} onChange={props.onDistanceMode}
           options={[
-            { value: 'logarithmic', label: 'LOG', title: 'Logarithmically compressed orbital distances' },
-            { value: 'linear', label: 'REAL', title: 'Uniform linear (real) orbital distances' }
+            { value: 'logarithmic', label: 'Compressed', title: 'Logarithmically compressed (LOG) orbital distances, so inner and outer orbits fit together' },
+            { value: 'linear', label: 'True scale', title: 'Uniform linear (REAL) orbital distances' }
           ]} />
         <Segmented setting="size" label="Body sizes" value={props.bodySizeMode} onChange={props.onBodySizeMode}
           note={props.distanceMode === 'logarithmic' && props.bodySizeMode === 'real'
-            ? 'LOG distances and REAL body sizes use different scales.' : undefined}
+            ? 'Compressed distances and true body sizes use different scales.' : undefined}
           options={[
-            { value: 'exaggerated', label: 'EXAG', title: 'Enlarge small bodies for easier viewing' },
-            { value: 'real', label: 'REAL', title: 'Physical body and ring radii (known journal sizes only)' }
+            { value: 'exaggerated', label: 'Enlarged', title: 'Exaggerated (EXAG): enlarge small bodies for easier viewing' },
+            { value: 'real', label: 'True size', title: 'Physical (REAL) body and ring radii (known journal sizes only)' }
           ]} />
+        <Segmented setting="planet-illumination" label="Planet illumination" value={planetMode} onChange={setPlanetDisplayMode}
+          options={[
+            { value: 'exploration', label: 'Exploration', title: 'Exploration reveals dim planetary materials with adaptive neutral visibility assistance. Both views share this setting; scientific values are unchanged.' },
+            { value: 'physical', label: 'Physical', title: 'Physical shows only calculated stellar light (no assistance), through an observer exposure that adapts partially and boundedly to dim systems; it adds no light. Both views share this setting; scientific values are unchanged.' }
+          ]} />
+        <Switch setting="recorded-data-only" label="Recorded Data Only" checked={props.recordedDataOnly}
+          onChange={props.onRecordedDataOnly} stateText={props.recordedDataOnly ? 'Schematic positions hidden' : 'Schematic positions shown where needed'}
+          title="Hide illustrative positions while keeping every journal body and its recorded details available for inspection." />
+      </Group>
+      <Group title="Navigation & overlays" {...group('navigation')}>
+        <Switch setting="orbits" label={props.systemMap ? 'Hierarchy links' : 'Orbit lines'} checked={props.showOrbitLines} onChange={props.onShowOrbitLines}
+          stateText={props.showOrbitLines ? (props.systemMap ? 'Shown' : 'Shown, with approximate-geometry markers') : 'Hidden'}
+          title={props.systemMap ? 'Show or hide hierarchy links on the map'
+            : 'Show or hide recorded and approximate orbit lines and approximate-geometry markers without changing simulation, camera or bodies'} />
+        <Switch setting="labels" label={props.systemMap ? 'Map body labels' : 'Body labels'} checked={props.showBodyLabels} onChange={props.onShowBodyLabels}
+          stateText={props.showBodyLabels ? 'Clickable labels shown' : 'Hidden'}
+          title={props.systemMap ? 'Show Map body labels. Keyboard focus can still reveal a label when hidden.'
+            : 'Show labels for positioned bodies, including tiny REAL-size worlds. Click a label to fly to and follow its body.'} />
+        <Segmented setting="camera-rotation" label="Camera rotation" value={props.cameraRotation}
+          onChange={props.onCameraRotation} stacked options={[
+            { value: 'unrestricted', label: 'Unrestricted', title: 'Rotate around the current screen axes, including inverted views' },
+            { value: 'restricted', label: 'Restricted', title: 'Stay upright and limit elevation to 85° above or below the reference plane' }
+          ]} />
+        <Segmented setting="record-badge-mode" label="Galactic Record Badges" value={props.recordBadgeMode}
+          onChange={props.onRecordBadgeMode} stacked options={[
+            { value: 'notable', label: 'Notable records', title: 'Top-ten ranks with up to 10 holders of the same value' },
+            { value: 'all', label: 'All records', title: 'Top-ten ranks with ties of any size' },
+            { value: 'unique', label: 'Unique records only', title: 'Top-ten ranks with exactly one holder of the value' },
+            { value: 'off', label: 'Off', title: 'Hide record badges in the body hierarchy and inspector' }
+          ]} />
+        <Switch setting="auto-inspect" label="Automatically inspect scanned and mapped bodies" checked={props.autoInspectScans}
+          onChange={props.onAutoInspectScans}
+          stateText={props.autoInspectScans ? 'New planet and moon scans and mappings open in the inspector' : 'The inspector changes only when you choose a body'}
+          title="While following your current Elite system, select each newly scanned or surface-mapped planet or moon in the Body Inspector. The camera never moves for a scan, whether this is on or off." />
+      </Group>
+      <Group title="Performance & quality" hint="Presets change only rendering cost; orbits, positions, lighting and journal data are unchanged." {...group('performance')}>
+        <div className="view-setting view-presets" data-view-setting="preset" data-preset={activePreset}>
+          <span className="view-setting-label">Rendering preset</span>
+          <div className="view-preset-buttons" role="group" aria-label="Rendering presets">
+            <button type="button" className="view-preset" aria-pressed={activePreset === 'default'} data-preset-apply="default"
+              title="Standard uses High-quality base textures without crater/ejecta or Atmospheres & Clouds generation; other available features on, Enhanced sky."
+              onClick={() => applyPreset(VIEW_PRESETS.default)}>Default</button>
+            <button type="button" className="view-preset" aria-pressed={activePreset === 'lightweight'} data-preset-apply="lightweight"
+              title="Low textures, Basic sky; craters, atmospheres, stellar plasma, lensing, asteroid belts, nebulae and illustrative stellar layers off. For weaker PCs or running beside Elite Dangerous."
+              onClick={() => applyPreset(VIEW_PRESETS.lightweight)}>Lightweight</button>
+          </div>
+          <span className="view-setting-note">{activePreset === 'custom' ? 'Custom settings.'
+            : activePreset === 'default' ? 'Default rendering.' : 'Lightweight: minimal CPU/GPU work for navigation and orbits.'}</span>
+        </div>
         <Segmented setting="texture-quality" label="Texture Quality" value={texture} onChange={props.onTextureQuality}
           note={textureQualityNote(texture, props.highQualityAvailable, detailLibrary)}
           options={[
@@ -213,33 +393,30 @@ export function ViewSettings(props: Props) {
             { value: 'high', label: 'High', title: props.highQualityAvailable ? TEXTURE_QUALITY_TEXT.high : TEXTURE_QUALITY_TEXT.unavailable,
               disabled: !props.highQualityAvailable }
           ]} />
-        <div className="view-setting view-setting-info" data-view-setting="orientation">
-          <span className="view-setting-label">Orbital plane</span>
-          <span className="view-setting-value" data-orientation-legend={props.orientation.kind}>{orientationLabel}</span>
-          <span className="view-setting-note">{props.orientation.disclosure} Display only; orbital calculations are unaffected.</span>
-        </div>
+        {isDesktop() && <details className="view-cache-disclosure" onToggle={event => setCacheOpen(event.currentTarget.open)}>
+          <summary>Material cache</summary>
+          {open && groups.performance && cacheOpen && <MaterialCacheSettings suspended={low} />}
+        </details>}
       </Group>
-      <Group title="PLANETARY RENDERING">
-        <Segmented setting="planet-illumination" label="Illumination" value={planetMode} onChange={setPlanetDisplayMode}
-          options={[
-            { value: 'exploration', label: 'Exploration', title: 'Exploration reveals dim planetary materials with adaptive neutral visibility assistance. Both views share this setting; scientific values are unchanged.' },
-            { value: 'physical', label: 'Physical', title: 'Physical shows only calculated stellar light (no assistance), through an observer exposure that adapts partially and boundedly to dim systems; it adds no light. Both views share this setting; scientific values are unchanged.' }
-          ]} />
-        <Segmented setting="atmospheric-detail" label="Atmospheric detail" value={atmosphericDetail} onChange={setAtmosphericDetail}
-          disabled={!featureApplies('atmospheres', texture) || !features.atmospheres}
-          note={!featureApplies('atmospheres', texture) ? featureInactiveNote('atmospheres', texture)
-            : !features.atmospheres ? 'Available when Atmospheres & clouds is on.' : undefined}
-          options={[
-            { value: 'natural', label: 'Natural', title: 'Show modeled cloud and haze structure with restrained contrast.' },
-            { value: 'enhanced', label: 'Enhanced', title: 'Emphasize plausible cloud and haze structure without changing atmospheric opacity.' }
-          ]} />
-        {feature('craters', 'craters')}
+      <Group title="Planetary rendering" {...group('planetary')}>
         {feature('atmospheres', 'atmospheres')}
+        <div className="view-dependent">
+          <Segmented setting="atmospheric-detail" label="Atmospheric detail" value={atmosphericDetail} onChange={setAtmosphericDetail}
+            disabled={!featureApplies('atmospheres', texture) || !features.atmospheres}
+            note={!featureApplies('atmospheres', texture) ? featureInactiveNote('atmospheres', texture)
+              : !features.atmospheres ? 'Available when Atmospheres & clouds is on.' : undefined}
+            options={[
+              { value: 'natural', label: 'Natural', title: 'Show modeled cloud and haze structure with restrained contrast.' },
+              { value: 'enhanced', label: 'Enhanced', title: 'Emphasize plausible cloud and haze structure without changing atmospheric opacity.' }
+            ]} />
+        </div>
+        {feature('craters', 'craters')}
         {feature('belts', 'belts')}
       </Group>
-      <Group title="STELLAR RENDERING">
+      <Group title="Stellar rendering" {...group('stellar')}>
         {feature('stellarPlasma', 'stellar-plasma')}
         {feature('lensing', 'lensing')}
+        <h4 className="view-subheading">Specialized stellar appearances</h4>
         <Segmented setting="brown-dwarfs" label="Brown dwarfs (L/T/Y)" stacked value={brownEnhanced ? 'enhanced' : 'visible'}
           onChange={next => { if ((next === 'enhanced') !== brownEnhanced) toggleBrownDwarfView(); }}
           disabled={low} note={low ? lowNote : undefined}
@@ -267,7 +444,7 @@ export function ViewSettings(props: Props) {
             : 'OFF'}
           title="Resolved stellar pairs only. Screens Roche-lobe filling from recorded masses, radii and orbits (Eggleton). AUTO draws an ILLUSTRATIVE stream, focused wind, schematic disk or hotspot for conservative candidates; nothing is journal-observed and no transfer rate, wind or disk is measured." />
       </Group>
-      <Group title="GALACTIC ENVIRONMENT">
+      <Group title="Galactic environment" {...group('galactic')}>
         <Segmented setting="sky-mode" label="Background sky" value={sky.mode} onChange={mode => setSkyView({ mode })}
           note={<><span className="view-setting-status" data-sky-legend>{props.skyLegend}</span> {props.skyNote}</>}
           options={[
@@ -275,45 +452,41 @@ export function ViewSettings(props: Props) {
             { value: 'classic', label: 'Classic', title: 'The original fixed decorative 2,200-point starfield on black (not location-aware).' },
             { value: 'off', label: 'Off', title: 'Black background with no decorative sky.' }
           ]} />
-        <Segmented setting="sky-quality" label="Sky quality" value={sky.quality} onChange={quality => setSkyView({ quality })}
-          disabled={sky.mode !== 'galactic'}
-          options={[
-            { value: 'basic', label: 'Basic', title: 'Smaller sky texture and fewer stars (lowest GPU memory).' },
-            { value: 'enhanced', label: 'Enhanced', title: 'Finer dust lanes and denser star field.' }
-          ]} />
-        <Switch setting="nebulae" label={RENDER_FEATURE_TEXT.nebulae.label} checked={features.nebulae}
-          onChange={next => setRenderFeature('nebulae', next)} title={RENDER_FEATURE_TEXT.nebulae.title}
-          stateText={features.nebulae ? RENDER_FEATURE_TEXT.nebulae.on : RENDER_FEATURE_TEXT.nebulae.off}
-          disabled={sky.mode !== 'galactic'} disabledNote="Only the Galactic sky shows nebulae." />
-        <Segmented setting="nebula-visibility" label="Nebula visibility" value={sky.nebulaVisibility} onChange={nebulaVisibility => setSkyView({ nebulaVisibility })}
-          disabled={sky.mode !== 'galactic' || !features.nebulae}
-          options={[
-            { value: 'natural', label: 'Natural', title: 'Catalogued nebulae at the natural sky brightness (default).' },
-            { value: 'enhanced', label: 'Enhanced', title: 'Raises the contrast of nebula structure for viewing (a presentation aid, not physical brightness). Nebulae hidden by Galactic dust stay hidden; dark sky, the Milky Way and stellar lighting are unchanged.' }
-          ]} />
-        <Segmented setting="nebula-previews" label="Nebula previews" value={sky.nebulaPreviews} onChange={nebulaPreviews => setSkyView({ nebulaPreviews })}
-          disabled={sky.mode !== 'galactic' || !features.nebulae}
-          options={[
-            { value: 'illustrative', label: 'Illustrative', title: 'Also show labelled ILLUSTRATIVE previews of catalogued nebulae whose visibility is only predicted or unknown (Elite-generated nebulae and objects without measured optics). Their size and appearance are not recorded (default).' },
-            { value: 'established', label: 'Established', title: 'Show only reviewed nebulae: established interiors, reviewed boundaries and nebulae established as visible from this system.' }
-          ]} />
+        <div className="view-dependent">
+          <Segmented setting="sky-quality" label="Sky quality" value={sky.quality} onChange={quality => setSkyView({ quality })}
+            disabled={sky.mode !== 'galactic'} note={sky.mode !== 'galactic' ? 'Applies to the Galactic sky.' : undefined}
+            options={[
+              { value: 'basic', label: 'Basic', title: 'Smaller sky texture and fewer stars (lowest GPU memory).' },
+              { value: 'enhanced', label: 'Enhanced', title: 'Finer dust lanes and denser star field.' }
+            ]} />
+          <Switch setting="nebulae" label={RENDER_FEATURE_TEXT.nebulae.label} checked={features.nebulae}
+            onChange={next => setRenderFeature('nebulae', next)} title={RENDER_FEATURE_TEXT.nebulae.title}
+            stateText={features.nebulae ? RENDER_FEATURE_TEXT.nebulae.on : RENDER_FEATURE_TEXT.nebulae.off}
+            disabled={sky.mode !== 'galactic'} disabledNote="Only the Galactic sky shows nebulae." />
+          <div className="view-dependent">
+            <Segmented setting="nebula-visibility" label="Nebula visibility" value={sky.nebulaVisibility} onChange={nebulaVisibility => setSkyView({ nebulaVisibility })}
+              disabled={sky.mode !== 'galactic' || !features.nebulae}
+              note={sky.mode !== 'galactic' || !features.nebulae ? 'Available with the Galactic sky and Nebulae on.' : undefined}
+              options={[
+                { value: 'natural', label: 'Natural', title: 'Catalogued nebulae at the natural sky brightness (default).' },
+                { value: 'enhanced', label: 'Enhanced', title: 'Raises the contrast of nebula structure for viewing (a presentation aid, not physical brightness). Nebulae hidden by Galactic dust stay hidden; dark sky, the Milky Way and stellar lighting are unchanged.' }
+              ]} />
+            <Segmented setting="nebula-previews" label="Nebula previews" value={sky.nebulaPreviews} onChange={nebulaPreviews => setSkyView({ nebulaPreviews })}
+              disabled={sky.mode !== 'galactic' || !features.nebulae}
+              options={[
+                { value: 'illustrative', label: 'Illustrative', title: 'Also show labelled ILLUSTRATIVE previews of catalogued nebulae whose visibility is only predicted or unknown (Elite-generated nebulae and objects without measured optics). Their size and appearance are not recorded (default).' },
+                { value: 'established', label: 'Established', title: 'Show only reviewed nebulae: established interiors, reviewed boundaries and nebulae established as visible from this system.' }
+              ]} />
+          </div>
+        </div>
       </Group>
-      <Group title="NAVIGATION & OVERLAYS">
-        <Segmented setting="camera-rotation" label="Camera rotation" value={props.cameraRotation}
-          onChange={props.onCameraRotation} stacked options={[
-            { value: 'unrestricted', label: 'Unrestricted', title: 'Rotate around the current screen axes, including inverted views' },
-            { value: 'restricted', label: 'Restricted', title: 'Stay upright and limit elevation to 85° above or below the reference plane' }
-          ]} />
-        <Switch setting="orbits" label={props.systemMap ? 'Hierarchy links' : 'Orbit lines'} checked={props.showOrbitLines} onChange={props.onShowOrbitLines}
-          stateText={props.showOrbitLines ? 'Shown' : 'Hidden'}
-          title="Show or hide orbit lines without changing simulation or camera" />
-        <Switch setting="labels" label={props.systemMap ? 'Map body labels' : 'Body labels'} checked={props.showBodyLabels} onChange={props.onShowBodyLabels}
-          stateText={props.showBodyLabels ? 'Clickable labels shown' : 'Hidden'}
-          title={props.systemMap ? 'Show Map body labels. Keyboard focus can still reveal a label when hidden.'
-            : 'Show labels for positioned bodies, including tiny REAL-size worlds. Click a label to fly to and follow its body.'} />
-        <Switch setting="recorded-data-only" label="Recorded Data Only" checked={props.recordedDataOnly}
-          onChange={props.onRecordedDataOnly} stateText={props.recordedDataOnly ? 'Schematic positions hidden' : 'Schematic positions shown where needed'}
-          title="Hide illustrative positions while keeping every journal body and its recorded details available for inspection." />
+      <section className="view-info" aria-label="View information and camera help">
+        <h3 className="view-info-title">View information &amp; camera help</h3>
+        <div className="view-setting view-setting-info" data-view-setting="orientation">
+          <span className="view-setting-label">Orbital plane</span>
+          <span className="view-setting-value" data-orientation-legend={props.orientation.kind}>{orientationLabel}</span>
+          <span className="view-setting-note">{props.orientation.disclosure} Display only; orbital calculations are unaffected.</span>
+        </div>
         {props.systemMap ? <p className="view-camera-help" data-camera-help>
           Drag to pan. Scroll or pinch to zoom. Select a label to focus on its branch.
           The distance and Recorded Data Only settings apply to the Orrery. Directional lensing and stellar interaction overlays stay in the Orrery.
@@ -323,22 +496,7 @@ export function ViewSettings(props: Props) {
           (or double-click a body in the list) to fly to and follow it.
         </p>
         <p className="view-camera-help">During camera movement, X and Y mark the system reference plane and Z marks its normal.</p></>}
-      </Group>
-      <Group title="PERFORMANCE" hint="Presets change only rendering cost; orbits, positions, lighting and journal data are unchanged.">
-        <div className="view-setting view-presets" data-view-setting="preset" data-preset={activePreset}>
-          <span className="view-setting-label">Preset</span>
-          <div className="view-preset-buttons" role="group" aria-label="Rendering presets">
-            <button type="button" className="view-preset" aria-pressed={activePreset === 'default'} data-preset-apply="default"
-              title="Standard uses High-quality base textures without crater/ejecta or Atmospheres & Clouds generation; other available features on, Enhanced sky."
-              onClick={() => applyPreset(VIEW_PRESETS.default)}>Default</button>
-            <button type="button" className="view-preset" aria-pressed={activePreset === 'lightweight'} data-preset-apply="lightweight"
-              title="Low textures, Basic sky; craters, atmospheres, stellar plasma, lensing, asteroid belts, nebulae and illustrative stellar layers off. For weaker PCs or running beside Elite Dangerous."
-              onClick={() => applyPreset(VIEW_PRESETS.lightweight)}>Lightweight</button>
-          </div>
-          <span className="view-setting-note">{activePreset === 'custom' ? 'Custom settings.'
-            : activePreset === 'default' ? 'Default rendering.' : 'Lightweight: minimal CPU/GPU work for navigation and orbits.'}</span>
-        </div>
-      </Group>
+      </section>
     </div>
   </div>;
 }

@@ -43,8 +43,9 @@ export const BELT_SPRITE_PX = Object.freeze({ min: 1.5, fadeStart: 40, fadeEnd: 
  * camera axis; `projectionY` = projectionMatrix[1][1]; sizes in device px.
  */
 export function beltSpritePixels(spriteRadius: number, sizeClass: number, depth: number, projectionY: number,
-  viewportHeightPx: number, pixelRatio: number, highlight = 0): { px: number; drawnPx: number; alpha: number } {
-  const worldRadius = spriteRadius * sizeClass * (1 + 0.35 * highlight);
+  viewportHeightPx: number, pixelRatio: number): { px: number; drawnPx: number; alpha: number } {
+  // Issue #177: no selection enlargement (matches the shader's look.x).
+  const worldRadius = spriteRadius * sizeClass;
   const px = 2 * worldRadius * projectionY * 0.5 * viewportHeightPx / Math.max(depth, 1e-20);
   const minPx = BELT_SPRITE_PX.min * pixelRatio;
   const smooth = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -52,7 +53,6 @@ export function beltSpritePixels(spriteRadius: number, sizeClass: number, depth:
   alpha *= 1 - smooth(BELT_SPRITE_PX.fadeStart * pixelRatio, BELT_SPRITE_PX.fadeEnd * pixelRatio, px);
   return { px, drawnPx: Math.max(px, minPx), alpha };
 }
-export const BELT_BOUNDS_COLOR = 0xe5b677;
 
 const f = (x: number) => Number.isInteger(x) ? x.toFixed(1) : String(x);
 const OTHERS = BELT_SHADING.otherSources;
@@ -89,7 +89,6 @@ uniform float beltViewportHeight;
 uniform float beltPixelRatio;
 uniform float beltMaxPointSize;
 uniform float beltCount;
-uniform float beltHighlight;
 uniform vec3 beltPopAlbedo[MAX_POPULATIONS];
 uniform float beltPopGlint[MAX_POPULATIONS];
 uniform float beltHostOn;
@@ -220,7 +219,7 @@ void main() {
   vShape = look.w;
 
   // Sprite size: illustrative clump radius, floored to an unresolved swarm.
-  float worldRadius = beltSpriteScale * look.x * ( 1.0 + 0.35 * beltHighlight );
+  float worldRadius = beltSpriteScale * look.x;
   float viewScale = isOrthographic ? length( modelMatrix[0].xyz ) : 1.0 / max( -mv.z, 1e-20 );
   float px = worldRadius * projectionMatrix[ 1 ][ 1 ] * beltViewportHeight * viewScale;
   float minPx = ${f(BELT_SPRITE_PX.min)} * beltPixelRatio;
@@ -313,7 +312,6 @@ export interface BeltView {
   updateLights(inputs: BeltLightInputs | null, exploration: boolean): void;
   /** Shared simulated UTC (ms): two uniforms, no buffer upload. */
   updateTime(utcMs: number): void;
-  setSelected(selected: boolean): void;
   /** Per-frame level of detail; returns the drawn particle count. */
   updateLod(camera: THREE.PerspectiveCamera | THREE.OrthographicCamera, viewportHeightPx: number, pixelRatio: number): number;
   innerDisplayRadius(): number;
@@ -325,8 +323,11 @@ export interface BeltView {
 
 const ZERO = new THREE.Vector3();
 
+// Issue #177 (owner decision 2026-12-06): selecting a belt draws no highlight
+// (no enlarged particles, no recorded-edge outlines); belts look the same
+// whether or not they are selected.
 export function createBeltView(belt: ResolvedBelt, particles: BeltParticles, maxPointSize: number,
-  boundsGeometry: THREE.BufferGeometry, planeNormal: Vector3): BeltView {
+  planeNormal: Vector3): BeltView {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(particles.position, 3));
   geometry.setAttribute('look', new THREE.BufferAttribute(particles.look, 4));
@@ -339,7 +340,7 @@ export function createBeltView(belt: ResolvedBelt, particles: BeltParticles, max
     beltInnerRel: { value: Math.sqrt(belt.innerM / belt.outerM) }, beltOuterRel: { value: Math.sqrt(belt.outerM / belt.innerM) },
     beltTicks: { value: 0 }, beltTickFraction: { value: 0 }, beltRevPerTick: { value: belt.motion ? Math.fround(belt.motion.revPerTickAtReference) : 0 },
     beltSpriteScale: { value: 0.001 }, beltViewportHeight: { value: 1000 }, beltPixelRatio: { value: 1 },
-    beltMaxPointSize: { value: maxPointSize }, beltCount: { value: particles.count }, beltHighlight: { value: 0 },
+    beltMaxPointSize: { value: maxPointSize }, beltCount: { value: particles.count },
     beltPopAlbedo: { value: populations.albedo.map(c => new THREE.Vector3(...c)) },
     beltPopGlint: { value: populations.glint },
     beltHostOn: { value: 0 }, beltHostRgb: { value: new THREE.Vector3() }, beltHostY: { value: 0 },
@@ -356,11 +357,8 @@ export function createBeltView(belt: ResolvedBelt, particles: BeltParticles, max
   const points = new THREE.Points(geometry, material);
   points.raycast = () => {}; // never pickable; bodies stay selectable through belts
   points.userData.belt = belt.key;
-  const boundsMaterial = new THREE.LineBasicMaterial({ color: BELT_BOUNDS_COLOR, transparent: true, opacity: 0.5, depthWrite: false });
-  const innerLine = new THREE.LineLoop(boundsGeometry, boundsMaterial), outerLine = new THREE.LineLoop(boundsGeometry, boundsMaterial);
-  for (const line of [innerLine, outerLine]) { line.visible = false; line.raycast = () => {}; }
   const group = new THREE.Group();
-  group.add(points, innerLine, outerLine);
+  group.add(points);
   group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(planeNormal.x, planeNormal.y, planeNormal.z));
   let inner = 1, outer = 2, drawn = particles.count, basis = '';
   const worldScale = new THREE.Vector3();
@@ -375,8 +373,6 @@ export function createBeltView(belt: ResolvedBelt, particles: BeltParticles, max
       // Size-mode illustrative radius, never scaled by this belt's geometry.
       uniforms.beltSpriteScale.value = Number.isFinite(spriteRadius) && spriteRadius > 0 ? spriteRadius : 0;
       geometry.boundingSphere!.set(ZERO, outer + BELT_THICKNESS.clip * uniforms.beltCap.value + uniforms.beltSpriteScale.value * 8);
-      innerLine.scale.setScalar(inner);
-      outerLine.scale.setScalar(outer);
     },
     updateLights(inputs, exploration) {
       uniforms.beltExploration.value = exploration ? 1 : 0;
@@ -403,10 +399,6 @@ export function createBeltView(belt: ResolvedBelt, particles: BeltParticles, max
       const clock = beltClock(belt.motion, utcMs);
       uniforms.beltTicks.value = clock.ticks;
       uniforms.beltTickFraction.value = clock.fraction;
-    },
-    setSelected(selected) {
-      uniforms.beltHighlight.value = selected ? 1 : 0;
-      innerLine.visible = outerLine.visible = selected;
     },
     updateLod(camera, viewportHeightPx, pixelRatio) {
       uniforms.beltViewportHeight.value = viewportHeightPx;
@@ -436,7 +428,7 @@ export function createBeltView(belt: ResolvedBelt, particles: BeltParticles, max
     outerDisplayRadius: () => outer,
     drawn: () => drawn,
     report: () => ({ name: belt.name, composition: belt.composition, pool: particles.count, drawn, inner, outer, basis,
-      density: +belt.densityFactor.toFixed(3), densitySource: belt.densityProvenance, highlight: uniforms.beltHighlight.value,
+      density: +belt.densityFactor.toFixed(3), densitySource: belt.densityProvenance,
       hostLight: uniforms.beltHostOn.value === 1, others: uniforms.beltOtherCount.value, exploration: uniforms.beltExploration.value === 1,
       moving: !!belt.motion, innerPeriodDays: belt.motion ? +(belt.motion.innerPeriodS / 86400).toPrecision(5) : null,
       outerPeriodDays: belt.motion ? +(belt.motion.outerPeriodS / 86400).toPrecision(5) : null, ticks: uniforms.beltTicks.value,
@@ -445,20 +437,7 @@ export function createBeltView(belt: ResolvedBelt, particles: BeltParticles, max
       group.removeFromParent();
       geometry.dispose();
       material.dispose();
-      boundsMaterial.dispose();
     }
   };
 }
 
-/** Shared unit circle for recorded-bound outlines (one per scene). */
-export function createBeltBoundsGeometry(segments = 192): THREE.BufferGeometry {
-  const position = new Float32Array(segments * 3);
-  for (let i = 0; i < segments; i++) {
-    const a = 2 * Math.PI * i / segments;
-    position[i * 3] = Math.cos(a); position[i * 3 + 1] = Math.sin(a);
-  }
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.BufferAttribute(position, 3));
-  geometry.computeBoundingSphere();
-  return geometry;
-}

@@ -4,6 +4,14 @@ import { fnv1a32, mulberry32 } from './seededRandom.ts';
 import { GAS_CLASS_PHYSICS, gasGiantModel } from './gasGiantPhysics.ts';
 import type { GasClassKey, GasColumnOptics, GasGiantModel } from './gasGiantPhysics.ts';
 import { fitOpticsToAlbedo } from './gasColumnShading.ts';
+import { withGasLimbGeometry } from './gasLimbHaze.ts';
+import { coldTrappedAbsorbers, gasDeckModel } from './gasAtmosphereLayers.ts';
+import type { GasDeckModel } from './gasAtmosphereLayers.ts';
+import { gggEvidence } from './gasGiantEvidence.ts';
+import type { GggEvidence } from './gasGiantEvidence.ts';
+import type { GasCatalogueMatch, GasObservation } from './types.ts';
+import { gasStyle, gasStyleKey } from './gasStyle.ts';
+import type { GasStyleSpec } from './gasStyle.ts';
 
 /**
  * Original atmospheric studies, independent of Quixel and reference image pixels.
@@ -17,7 +25,20 @@ import { fitOpticsToAlbedo } from './gasColumnShading.ts';
  * (`legacyGasSpec`) reproduces the gas-families-3 maps bit for bit for the
  * unchanged families, so the approved art is the centre of the new space.
  */
-export const GAS_ART_VERSION = 'gas-families-4';
+/** gas-layers-3 (Issue #102 Package C): per-body style (EDGGG band colour
+ * groups, class appearance regions, hidden structure variables) and the
+ * morphology-specific GGG emission correction. gas-layers-2 (Package B) maps
+ * remain reproducible for specs whose layers carry no `style`. */
+export const GAS_ART_VERSION = 'gas-layers-4';
+/** Package B layered namespace (layers without a style), kept for A/B. */
+export const GAS_LAYERS2_ART_VERSION = 'gas-layers-2';
+/** Art version of specs WITHOUT `layers` (the approved gas-families-4 maps,
+ * kept bit for bit; texture and persistent keys stay in that namespace). */
+export const GAS_LEGACY_ART_VERSION = 'gas-families-4';
+/** Texture/persistent namespace of one spec: layered specs never share keys
+ * with gas-families-4 payloads. */
+export const gasSpecArtVersion = (spec: Pick<GasBakeSpec, 'layers'>) =>
+  spec.layers ? (spec.layers.style ? GAS_ART_VERSION : GAS_LAYERS2_ART_VERSION) : GAS_LEGACY_ART_VERSION;
 export type { GasStudy } from './gasCatalog.ts';
 import { GAS_PROFILES, GAS_CLASS_STUDIES, GAS_REFERENCE_STUDIES } from './gasCatalog.ts';
 import type { GasStudy } from './gasCatalog.ts';
@@ -43,10 +64,66 @@ export interface GasBakeSpec {
   /** Illustrative life-class bloom strength (0 = none) and colour. */
   bloom: number;
   bloomColor: readonly [number, number, number] | null;
+  /** Issue #102 multilayer composition (null/absent = gas-families-4 map). */
+  layers?: GasLayerSpec | null;
 }
+
+/**
+ * Issue #102 (gas-layers-1): seven logical Elite-style appearance layers and
+ * the scientific deck model's visible consequences, composed in LINEAR light
+ * into ONE bounded RGBA map. Alpha packs an illustrative emission mask
+ * (alpha = 255 - 255 * emission; 255 = no emission, so every legacy map is
+ * non-emissive). sRGB colours are 0-255 codes; all numbers are quantised so
+ * keys are stable. See docs/development/issue-102-multilayer-gas-giants.md.
+ */
+export interface GasLayerSpec {
+  /** uint32 noise seed for the new structures (drawn after the legacy draws). */
+  seed: number;
+  /** Brightness offset of each of the seven logical layers (illustrative). */
+  tones: readonly number[];
+  /** Upper haze opacity 0..0.45 and its colour (deck model + class haze). */
+  haze: number;
+  hazeColor: readonly [number, number, number];
+  /** Strength 0..0.8 of windows onto the deeper deck and its colour. */
+  deep: number;
+  deepColor: readonly [number, number, number];
+  /** Green Gas Giant structure strength (0 = none), morphology 0..5, logical layer 0..6, coverage, colour. */
+  green: number;
+  greenMode: number;
+  greenLayer: number;
+  greenCoverage: number;
+  greenColor: readonly [number, number, number];
+  /** Fraction 0..1 of green structure that is (illustratively) emissive. */
+  emission: number;
+  /** Non-emissive companion tint of other layers (GGG references) and strength. */
+  companion: number;
+  companionColor: readonly [number, number, number];
+  /** gas-layers-3 appearance style (absent/null = gas-layers-2 Package B map). */
+  style?: GasStyleSpec | null;
+}
+/** Green morphologies (illustrative; owner references): broad masses,
+ * turbulent belts/vortices, extensive coverage, narrow filaments, a selective
+ * band, subtle storm centres. */
+export const GGG_MODES = ['masses', 'belts', 'extensive', 'filaments', 'selective', 'storm-centres'] as const;
+const GGG_MODE_STRENGTH = [0.85, 0.8, 0.9, 0.75, 0.8, 0.35];
+/**
+ * gas-layers-4 emission ramp per morphology, applied to the radioplankton
+ * concentration p (0..1) and scaled by the local cloud density: [low, high].
+ * Soft ramps on band-limited fields (owner aliasing finding): no thin
+ * threshold lines in the source map.
+ */
+export const GGG_EMISSION_THRESHOLDS: readonly (readonly [number, number])[] = [
+  [0.55, 0.95], [0.25, 0.9], [0.56, 1], [0.3, 0.85], [0.15, 0.95], [0.3, 0.9]
+];
+
+/** Modes plausible for a green logical layer k (deep rungs show through windows). */
+const GGG_MODES_BY_LAYER: readonly (readonly number[])[] = [[5, 3], [5, 3, 4], [4, 1, 3], [1, 4, 0], [1, 0, 4], [0, 2, 1], [2, 0]];
 
 export interface GasRecipe {
   study: GasStudy;
+  /** Issue #102: Green Gas Giant evidence and candidate condensate decks. */
+  ggg: GggEvidence | null;
+  decks: GasDeckModel | null;
   /** Per-body identity seed (fnv1a32 of version + address + BodyID). */
   seed: number;
   reference: string | null;
@@ -71,7 +148,7 @@ const q = (x: number) => Math.round(x * 1000) / 1000;
 export function legacyGasSpec(study: GasStudy, variant: number): GasBakeSpec {
   if (!Object.hasOwn(GAS_PROFILES, study) || !Number.isInteger(variant) || variant < 0 || variant > 2) throw new RangeError('Invalid gas recipe');
   return { study, noiseSeed: 7919 + variant * 104729 + GAS_PROFILES[study].salt, storms: GAS_PROFILES[study].storms,
-    jets: 1, filaments: 1, stormSize: 1, polarOnsetDeg: null, contrast: 1, saturation: 1, lightness: 1, bloom: 0, bloomColor: null };
+    jets: 1, filaments: 1, stormSize: 1, polarOnsetDeg: null, contrast: 1, saturation: 1, lightness: 1, bloom: 0, bloomColor: null, layers: null };
 }
 
 /**
@@ -86,7 +163,8 @@ export function gasIdentitySeed(address: string, bodyId: number): number {
   return fnv1a32(GAS_IDENTITY_EPOCH + ':' + address + ':' + bodyId);
 }
 
-export function gasRecipe(body: BodyRecord, appearance: Appearance, address: string): GasRecipe | null {
+export function gasRecipe(body: BodyRecord, appearance: Appearance, address: string,
+  observations: readonly GasObservation[] | null = null, catalogue: readonly GasCatalogueMatch[] | null = null): GasRecipe | null {
   const selection = appearance.environment;
   if (body.kind !== 'Planet' || appearance.family !== 'gas' || !selection ||
       !/^\d+$/.test(address) || !Number.isSafeInteger(body.id) || body.id < 0) return null;
@@ -94,8 +172,12 @@ export function gasRecipe(body: BodyRecord, appearance: Appearance, address: str
   const fallback = kind ? GAS_CLASS_STUDIES[kind] : undefined;
   if (!fallback) return null;
   if (selection.reference && !GAS_REFERENCE_STUDIES.get(selection.reference)) return null;
-  const model = gasGiantModel(body.scan);
-  if (!model) return null;
+  const base = gasGiantModel(body.scan);
+  if (!base) return null;
+  // Issue #102: the candidate deck model sets the reflecting level and cold
+  // trap; rebuilding the model keeps its optics and notes consistent with it.
+  const decks = gasDeckModel(base.facts, GAS_CLASS_PHYSICS[base.facts.kind].deckBar);
+  const model = decks ? gasGiantModel(body.scan, { deckBar: decks.reflectingLevelBar, source: decks.reflectingSource, absorbers: coldTrappedAbsorbers(decks, base.facts) }) ?? base : base;
   // Missing temperature/composition retains null reference and existing missing
   // fields. Family art is illustrative, never an invented classified subtype.
   const study = kind === 'heliumRich' ? 'heliumRich'
@@ -115,16 +197,66 @@ export function gasRecipe(body: BodyRecord, appearance: Appearance, address: str
     saturation: q(1 + circulation.tone * tone.saturation), lightness: q(1 + circulation.tone * tone.lightness),
     bloom: bloomColor ? q(0.7 + 0.3 * bloomDraw) : 0, bloomColor
   };
-  const toLinear = (c: number) => { const s = c / 255; return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; };
-  const mid = profile.palette[1];
-  const fit = model.optics ? fitOpticsToAlbedo(model.optics, [toLinear(mid[0]), toLinear(mid[1]), toLinear(mid[2])]) : null;
-  return { study, seed, reference: selection.reference, bake, model, optics: fit?.optics ?? null, layerScale: fit?.scale ?? 1 };
+  // Issue #102: new draws strictly AFTER the three gas-families-4 draws.
+  const layerSeed = Math.floor(random() * 4294967296) >>> 0;
+  const tones = Array.from({ length: 7 }, () => q((random() - 0.5) * 0.16));
+  const modeDraw = random(), layerDraw = random(), coverageDraw = random(), hueDraw = random(), emissionDraw = random();
+  const companionDraw = random(), companionPick = random();
+  const physics = GAS_CLASS_PHYSICS[model.facts.kind];
+  // Issue #102 limb haze: the disc's limb airmass uses the display geometry of
+  // the shared limb shell (gasLimbHaze.ts), fitted with it.
+  const opticsInput = model.optics ? withGasLimbGeometry(model.optics, model.facts) : null;
+  const observation = observations?.find(item => item.bodyId === body.id) ?? null;
+  const ggg = gggEvidence(body, observation, catalogue?.find(item => item.bodyId === body.id) ?? null);
+  const thin = decks ? decks.decks.slice(0, decks.topDeck < 0 ? decks.decks.length : decks.topDeck).reduce((sum, d) => sum + d.tau550, 0) : 0;
+  const haze = q(0.4 * (1 - Math.exp(-(2 * physics.haze.tau + Math.min(thin, 5)))));
+  const top = decks && decks.topDeck >= 0 ? decks.decks[decks.topDeck] : null;
+  const below = decks && decks.topDeck >= 0 ? decks.decks[decks.topDeck + 1] ?? null : null;
+  const deep = q(top ? Math.min(0.8, Math.max(0.1, 1.1 - 0.45 * Math.log10(Math.max(top.tau550, 1)))) * (below ? 1 : 0.5) : 0.6);
+  const light = profile.palette[2], dark = profile.palette[0];
+  const hazeColor = [0, 1, 2].map(i => Math.round(light[i] * physics.haze.albedo[i])) as unknown as [number, number, number];
+  const deepAlbedo = below?.albedo ?? top?.albedo ?? [1, 1, 1];
+  const deepColor = [0, 1, 2].map(i => Math.round(dark[i] * (0.8 + 0.2 * deepAlbedo[i]))) as unknown as [number, number, number];
+  let green = 0, greenMode = 0, greenLayer = 0, greenCoverage = 0, emission = 0, companion = 0;
+  let greenColor: [number, number, number] = [0, 0, 0], companionColor: [number, number, number] = [0, 0, 0];
+  if (ggg.renderGreen) {
+    // A predicted crack rung names the green logical layer; otherwise seeded.
+    greenLayer = ggg.prediction.hit?.rung ?? Math.min(6, Math.floor(layerDraw * 7));
+    const modes = GGG_MODES_BY_LAYER[greenLayer];
+    greenMode = modes[Math.min(modes.length - 1, Math.floor(modeDraw * modes.length))];
+    green = GGG_MODE_STRENGTH[greenMode];
+    greenCoverage = q(0.15 + 0.7 * coverageDraw);
+    greenColor = [Math.round(55 + 45 * hueDraw), Math.round(195 + 40 * (1 - hueDraw)), Math.round(80 + 50 * hueDraw)];
+    emission = q(0.35 + 0.65 * emissionDraw);
+    if (companionDraw < 0.6) {
+      const options: [number, number, number][] = [[150, 70, 140], [112, 62, 150], [172, 92, 112]];
+      companionColor = options[Math.min(2, Math.floor(companionPick * 3))];
+      companion = q(0.25 + 0.35 * companionDraw / 0.6);
+    }
+  }
+  // gas-layers-3: per-body style from its own salted stream; every Package B
+  // field above keeps its value (stripping `style` reproduces the gas-layers-2
+  // MAP bit for bit; the column optics below are fitted to the style's albedo).
+  const style = gasStyle(model.facts.kind, seed, ggg.prediction,
+    { baseStorms: bake.storms, hazeAlbedo: physics.haze.albedo, deepAlbedo, greenMode: green > 0 ? greenMode : null });
+  bake.layers = { seed: layerSeed, tones, haze, hazeColor, deep, deepColor, green, greenMode, greenLayer, greenCoverage, greenColor,
+    emission, companion, companionColor, style };
+  // gas-layers-3: fit the column to this body's own mean layer albedo
+  // (nadir anchoring per body), not the family's fixed mid tone.
+  const mean = [0, 1, 2].map(c => style.groups.reduce((sum, grp) => sum + gasDecodeSrgb(style.groupColors[grp][c]), 0) / 7) as [number, number, number];
+  const fit = opticsInput ? fitOpticsToAlbedo(opticsInput, mean) : null;
+  return { study, seed, reference: selection.reference, bake, model, optics: fit?.optics ?? null, layerScale: fit?.scale ?? 1, ggg, decks };
 }
 
 /** Bake-cache identity of a spec (stable text; part of the texture key). */
 export function gasSpecKey(spec: GasBakeSpec): string {
-  return [spec.study, spec.noiseSeed, spec.storms, spec.jets, spec.filaments, spec.stormSize, spec.polarOnsetDeg ?? 'none',
+  const base = [spec.study, spec.noiseSeed, spec.storms, spec.jets, spec.filaments, spec.stormSize, spec.polarOnsetDeg ?? 'none',
     spec.contrast, spec.saturation, spec.lightness, spec.bloom, spec.bloomColor?.join('/') ?? 'none'].join(',');
+  const l = spec.layers;
+  if (!l) return base;
+  return base + ';' + [l.seed, l.tones.join('/'), l.haze, l.hazeColor.join('/'), l.deep, l.deepColor.join('/'), l.green, l.greenMode,
+    l.greenLayer, l.greenCoverage, l.greenColor.join('/'), l.emission, l.companion, l.companionColor.join('/')].join(',')
+    + (l.style ? ';' + gasStyleKey(l.style) : '');
 }
 
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
@@ -159,19 +291,100 @@ export function gasPixel(spec: GasBakeSpec, u: number, v: number): number[] {
   gasSampler(spec)(u, v, out, 0);
   return [out[0], out[1], out[2]];
 }
+/** RGBA including the packed emission alpha (tests, QA). */
+export function gasPixelRgba(spec: GasBakeSpec, u: number, v: number): number[] {
+  const out = new Uint8Array(4);
+  gasSampler(spec)(u, v, out, 0);
+  return [...out];
+}
+
+const colour = (c: unknown) => Array.isArray(c) && c.length === 3 && c.every(x => Number.isInteger(x) && x >= 0 && x <= 255);
+function validLayers(l: GasLayerSpec): boolean {
+  const unit = (x: number, hi = 1) => Number.isFinite(x) && x >= 0 && x <= hi;
+  return Number.isInteger(l.seed) && l.seed >= 0 && l.seed <= 0xffffffff && Array.isArray(l.tones) && l.tones.length === 7 &&
+    l.tones.every(t => Number.isFinite(t) && Math.abs(t) <= 0.5) && unit(l.haze, 0.45) && unit(l.deep, 0.8) && unit(l.green) &&
+    Number.isInteger(l.greenMode) && l.greenMode >= 0 && l.greenMode < GGG_MODES.length && Number.isInteger(l.greenLayer) &&
+    l.greenLayer >= 0 && l.greenLayer <= 6 && unit(l.greenCoverage) && unit(l.emission) && unit(l.companion) &&
+    colour(l.hazeColor) && colour(l.deepColor) && colour(l.greenColor) && colour(l.companionColor) &&
+    (l.style === undefined || l.style === null || validStyle(l.style));
+}
+
+function validStyle(st: GasStyleSpec): boolean {
+  const unit = (x: number, lo = 0, hi = 1) => Number.isFinite(x) && x >= lo && x <= hi;
+  return Array.isArray(st.groups) && st.groups.length === 7 && st.groups.every(g => Number.isInteger(g) && g >= 0 && g <= 2) &&
+    Array.isArray(st.groupColors) && st.groupColors.length === 3 && st.groupColors.every(colour) &&
+    [st.stormLight, st.stormDark, st.stormAccent, st.polarColor, st.hazeColor].every(colour) &&
+    [st.contrast, st.turbulence, st.mottle, st.towers, st.filaments, st.sharpness, st.grouping, st.equator, st.polar, st.waves,
+      st.stormDarkShare, st.stormAccentShare, st.stormProminence].every(x => unit(x)) &&
+    (st.equatorSign === 1 || st.equatorSign === -1) && Number.isInteger(st.waveK) && st.waveK >= 1 && st.waveK <= 64 &&
+    unit(st.asymmetry, -1, 1) && unit(st.relief) && unit(st.greenStrength) && unit(st.billows) && Number.isInteger(st.storms) && st.storms >= 0 &&
+    st.storms <= 64 && colour(st.layerHaze) && colour(st.layerDeep) && unit(st.stormScale, 0.1, 4) && unit(st.stormAspect, 0.1, 6) && typeof st.calm === 'boolean' &&
+    (st.groupSource === 'ladder' || st.groupSource === 'seeded');
+}
 
 function validSpec(spec: GasBakeSpec): boolean {
   const finite = [spec.noiseSeed, spec.jets, spec.filaments, spec.stormSize, spec.contrast, spec.saturation, spec.lightness, spec.bloom].every(Number.isFinite);
   return Object.hasOwn(GAS_PROFILES, spec.study) && finite && Number.isInteger(spec.storms) && spec.storms >= 0 && spec.storms <= 64 &&
     spec.jets > 0 && spec.filaments > 0 && spec.stormSize > 0 && spec.contrast > 0 && spec.bloom >= 0 && spec.bloom <= 1 &&
-    (spec.polarOnsetDeg === null || (spec.polarOnsetDeg > 0 && spec.polarOnsetDeg < 90)) && (spec.bloom === 0 || spec.bloomColor !== null);
+    (spec.polarOnsetDeg === null || (spec.polarOnsetDeg > 0 && spec.polarOnsetDeg < 90)) && (spec.bloom === 0 || spec.bloomColor !== null) &&
+    (spec.layers === undefined || spec.layers === null || validLayers(spec.layers));
+}
+
+/** sRGB code (0-255, unrounded) <-> linear light; the GLSL baker mirrors these. */
+export function gasDecodeSrgb(code: number): number {
+  const s = Math.max(0, Math.min(1, code / 255));
+  return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+}
+export function gasEncodeSrgb(linear: number): number {
+  const c = Math.max(0, Math.min(1, linear));
+  return 255 * (c <= 0.0031308 ? 12.92 * c : 1.055 * Math.pow(c, 1 / 2.4) - 0.055);
+}
+// Bake-speed tables (linear interpolation of the exact curves above; error
+// < 0.01 sRGB code, far below the CPU/GPU parity gate). GPU uses exact maths.
+const DECODE_STEPS = 1020, ENCODE_STEPS = 8192;
+const DECODE_LUT = Float64Array.from({ length: DECODE_STEPS + 1 }, (_, i) => gasDecodeSrgb(i * 255 / DECODE_STEPS));
+const ENCODE_LUT = Float64Array.from({ length: ENCODE_STEPS + 1 }, (_, i) => gasEncodeSrgb(i / ENCODE_STEPS));
+function fastDecode(code: number): number {
+  const t = Math.max(0, Math.min(DECODE_STEPS, code * (DECODE_STEPS / 255))), i = Math.min(DECODE_STEPS - 1, Math.floor(t));
+  return DECODE_LUT[i] + (DECODE_LUT[i + 1] - DECODE_LUT[i]) * (t - i);
+}
+function fastEncode(linear: number): number {
+  const t = Math.max(0, Math.min(ENCODE_STEPS, linear * ENCODE_STEPS)), i = Math.min(ENCODE_STEPS - 1, Math.floor(t));
+  return ENCODE_LUT[i] + (ENCODE_LUT[i + 1] - ENCODE_LUT[i]) * (t - i);
 }
 
 type Sampler = (u: number, v: number, out: Uint8Array, offset: number) => void;
 
+/**
+ * Vortex geometry of a spec, shared by the CPU sampler and the GPU inputs.
+ * Without a style this is exactly the gas-families-4 / gas-layers-2 geometry.
+ * gas-layers-3 scales size and elongation and gives each vortex a tint
+ * (-1 dark, +1 light, 2 accent colour) and a prominence (illustrative).
+ */
+export function gasStormGeometry(spec: GasBakeSpec) {
+  const profile = GAS_PROFILES[spec.study], seed = spec.noiseSeed, style = spec.layers?.style ?? null;
+  const n = style ? style.storms : spec.storms;
+  const lon = new Float64Array(n), lat = new Float64Array(n), width = new Float64Array(n), height = new Float64Array(n);
+  const tint = new Float64Array(n), weight = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    lat[i] = (hash(i, 93, 0, seed) - 0.5) * 2.05;
+    let w = profile.width * spec.stormSize * (0.65 + hash(i, 3, 0, seed)) * (style ? style.stormScale : 1);
+    // gas-layers-3: keep r2 > 12 at |dlon| = pi (else the swirl tears along the antipodal meridian).
+    if (style) w = Math.min(w, 0.85 * Math.cos(lat[i]));
+    lon[i] = hash(i, 71, 0, seed) * Math.PI * 2; width[i] = w; height[i] = w * profile.aspect / (style ? style.stormAspect : 1);
+    if (style) {
+      const kind = hash(i, 101, 0, seed), accent = hash(i, 103, 0, seed);
+      tint[i] = accent < style.stormAccentShare ? 2 : kind < style.stormDarkShare ? -1 : 1;
+      weight[i] = style.stormProminence * (0.45 + 0.55 * hash(i, 107, 0, seed));
+    }
+  }
+  return { lon, lat, width, height, tint, weight };
+}
+
 /** Precompute immutable storm centres once per map, not two million times. */
-function gasSampler(spec: GasBakeSpec): Sampler {
+function gasSampler(spec: GasBakeSpec, width = GAS_MAP_WIDTH): Sampler {
   if (!validSpec(spec)) throw new RangeError('Invalid gas recipe');
+  if (spec.layers?.style) return styleSampler(spec, width);
   const profile = GAS_PROFILES[spec.study];
   const seed = spec.noiseSeed;
   const eyeDepth = spec.study === 'olive' ? -0.19 : 0.1;
@@ -190,6 +403,10 @@ function gasSampler(spec: GasBakeSpec): Sampler {
   const hood = profile.hood, hoodStrength = profile.hoodStrength;
   const contrast = spec.contrast, saturation = spec.saturation, lightness = spec.lightness;
   const bloom = spec.bloom, bloomColor = spec.bloomColor;
+  const layers = spec.layers ?? null;
+  const lin = (c: readonly number[]) => [gasDecodeSrgb(c[0]), gasDecodeSrgb(c[1]), gasDecodeSrgb(c[2])];
+  const hazeLin = layers ? lin(layers.hazeColor) : null, deepLin = layers ? lin(layers.deepColor) : null;
+  const greenLin = layers ? lin(layers.greenColor) : null, companionLin = layers ? lin(layers.companionColor) : null;
   return (u, v, out, offset) => {
     const lat0 = (v - 0.5) * Math.PI;
     let lon = u * Math.PI * 2, lat = lat0;
@@ -302,6 +519,56 @@ function gasSampler(spec: GasBakeSpec): Sampler {
       g = (luminance + (g - luminance) * saturation) * lightness;
       bl = (luminance + (bl - luminance) * saturation) * lightness;
     }
+    if (layers) {
+      // gas-layers-1: compose the logical layers in LINEAR light.
+      const s2 = layers.seed;
+      let lr = fastDecode(r), lg = fastDecode(g), lb = fastDecode(bl);
+      // Seven logical layers along a correlated zonal coordinate 0..6.
+      const L = clamp(jets * 0.7 + value * 0.3) * 6;
+      const i0 = Math.min(5, Math.floor(L)), tf = smooth(L - i0);
+      const k = 1 + layers.tones[i0] + (layers.tones[i0 + 1] - layers.tones[i0]) * tf;
+      lr *= k; lg *= k; lb *= k;
+      if (layers.deep > 0) {
+        // Windows through the visible deck onto the deeper candidate deck.
+        const w = layers.deep * 0.55 * smoothstep(0.58, 0.8, noise(x * 5, wy * 9, z * 5, s2 + 5)) * (1 - hoodWeight);
+        lr += (deepLin![0] - lr) * w; lg += (deepLin![1] - lg) * w; lb += (deepLin![2] - lb) * w;
+      }
+      let m = 0;
+      if (layers.green > 0) {
+        const c = layers.greenCoverage, mode = layers.greenMode, band = clamp(1 - Math.abs(L - layers.greenLayer) * 1.2);
+        if (layers.companion > 0) {
+          // Non-emissive companion colour of other layers (e.g. magenta/purple).
+          const t = layers.companion * smoothstep(0.35, 0.65, noise(x * 3, wy * 5, z * 3, s2 + 7)) * (1 - band);
+          lr += (companionLin![0] - lr) * t; lg += (companionLin![1] - lg) * t; lb += (companionLin![2] - lb) * t;
+        }
+        if (mode === 0) m = smoothstep(0.62 - c * 0.3, 0.74 - c * 0.3, noise(x * 2.6, wy * 4, z * 2.6, s2 + 11));
+        else if (mode === 1) m = smoothstep(0.25, 0.75, band * (0.6 + 0.8 * noise(x * 9, wy * 14, z * 9, s2 + 13)) + Math.abs(eye) * 2 * c);
+        else if (mode === 2) m = smoothstep(0.15, 0.45, noise(x * 1.8, wy * 3, z * 1.8, s2 + 17) + c * 0.4 - 0.2);
+        else if (mode === 3) {
+          const f = clamp(1 - Math.abs(Math.sin(flow * filamentFrequency * 0.3 + medium * 9 + small * 3)));
+          const f2 = f * f, f4 = f2 * f2;
+          m = f4 * f4 * f2 * smoothstep(0.55 - c * 0.4, 0.75 - c * 0.4, noise(x * 4, wy * 6, z * 4, s2 + 17));
+        } else if (mode === 4) m = clamp(1 - Math.abs(L - layers.greenLayer) * 2.2) * (0.7 + 0.3 * c);
+        else m = clamp(Math.abs(eye) * 6);
+        m = clamp(m) * layers.green;
+        lr += (greenLin![0] - lr) * m; lg += (greenLin![1] - lg) * m; lb += (greenLin![2] - lb) * m;
+      }
+      let hz = 0;
+      if (layers.haze > 0) {
+        // Upper haze overlies everything, including green structures.
+        hz = layers.haze * (0.6 + 0.4 * noise(x * 2, wy * 5, z * 2, s2 + 23));
+        lr += (hazeLin![0] - lr) * hz; lg += (hazeLin![1] - lg) * hz; lb += (hazeLin![2] - lb) * hz;
+      }
+      // Localized, bounded emission (illustrative lore): only the densest
+      // green cores within sparse patches, attenuated by the haze above.
+      const core = smoothstep(0.55, 0.9, m);
+      const e = core > 0 ? clamp(core * layers.emission * smoothstep(0.66, 0.88, noise(x * 6, wy * 8, z * 6, s2 + 19)) * (1 - hz * 0.8)) : 0;
+      out[offset] = Math.max(0, Math.min(255, Math.round(fastEncode(lr))));
+      out[offset + 1] = Math.max(0, Math.min(255, Math.round(fastEncode(lg))));
+      out[offset + 2] = Math.max(0, Math.min(255, Math.round(fastEncode(lb))));
+      out[offset + 3] = 255 - Math.round(255 * e);
+      return;
+    }
     out[offset] = Math.max(0, Math.min(255, Math.round(r)));
     out[offset + 1] = Math.max(0, Math.min(255, Math.round(g)));
     out[offset + 2] = Math.max(0, Math.min(255, Math.round(bl)));
@@ -309,13 +576,251 @@ function gasSampler(spec: GasBakeSpec): Sampler {
   };
 }
 
+/**
+ * gas-layers-3/4 sampler (Issue #102 Package C). One continuous generator for
+ * every family, driven by the style: seven logical layers coloured by their
+ * colour groups, band field with grouping, sharpness, hemispheric asymmetry,
+ * equatorial zone and shear waves, multiscale wisps, filaments, diffuse
+ * mottling and convective towers, tinted vortices, polar regions, then the
+ * Package B deep windows, GGG structures, haze and emission (with the
+ * morphology-specific emission thresholds). Spherical noise only: seamless
+ * in longitude and at the poles. GLSL mirror: gasGpuPrototype.ts (change
+ * together; native parity).
+ */
+const TWO_PI = Math.PI * 2;
+/** Vortex terms fade out above |lat| ~75 deg, so both poles are single-valued. */
+const polarFade = (polar: number) => smoothstep(0, 0.25, polar);
+/** Emission-ramp widening for coarser maps (the 512 preview samples the same
+ * field at 4x the texel spacing): the ramp top rises by 2x this (0 at the full
+ * 2048 map, 0.6 at 512); the lower edge stays, so coverage does not grow. The
+ * transient preview glow is therefore softer and dimmer than the full map. GLSL
+ * mirror in gasGpuPrototype.ts (from its `size` uniform). */
+export const gasEmissionRampWidening = (width: number) => Math.min(0.6, Math.max(0, 0.25 * (GAS_MAP_WIDTH / width - 1)));
+function styleSampler(spec: GasBakeSpec, width = GAS_MAP_WIDTH): Sampler {
+  const profile = GAS_PROFILES[spec.study], seed = spec.noiseSeed;
+  const layers = spec.layers!, st = layers.style!;
+  const eyeDepth = spec.study === 'olive' ? -0.19 : 0.1;
+  const g = gasStormGeometry(spec), stormCount = st.storms;
+  const cosLats = Float64Array.from(g.lat, Math.cos);
+  const signs = Float64Array.from({ length: stormCount }, (_, i) => i % 2 ? -1 : 1);
+  const jetsF = profile.jets * spec.jets, filF = profile.filaments * spec.filaments, warp = profile.warp;
+  // Calmer atmospheres spin their vortices less (no marbling of quiet worlds).
+  const twist = profile.twist * (0.55 + 0.45 * st.turbulence) * (st.calm ? 0.5 : 1);
+  const polarOnset = spec.polarOnsetDeg === null ? null : spec.polarOnsetDeg * Math.PI / 180;
+  const lin = (c: readonly number[]) => [gasDecodeSrgb(c[0]), gasDecodeSrgb(c[1]), gasDecodeSrgb(c[2])];
+  const groupLin = st.groupColors.map(lin);
+  // Depth order (illustrative, C-R2): the visible-layer coordinate L runs from
+  // dark belts (0) to bright zones (6); belts show the deepest/hottest rung
+  // and zones the top/coldest one, so visible layer j shows rung 6 - j.
+  const layerLin = Array.from({ length: 7 }, (_, j) => groupLin[st.groups[6 - j]].map(c => c * (1 + layers.tones[6 - j])));
+  // Green placement keeps the Package B convention (owner-accepted morphology):
+  // a green rung k sits at L = k. Only ordinary colour groups use the depth order.
+  const gL = layers.greenLayer;
+  const lightLin = lin(st.stormLight), darkLin = lin(st.stormDark), accentLin = lin(st.stormAccent), polarLin = lin(st.polarColor);
+  const hazeLin = lin(st.layerHaze), deepLin = lin(st.layerDeep), greenLin = lin(layers.greenColor), companionLin = lin(layers.companionColor);
+  const greenK = st.greenStrength;
+  const T = st.turbulence, sharp = 1 + st.sharpness * 1.6, edge = 1 + st.sharpness * 1.2;
+  const warpK = warp * (0.35 + 1.3 * T), mediumK = 0.046 * (0.4 + 1.2 * T), smallK = 0.012 * (0.4 + 1.2 * T), wispK = 0.25 + 1.1 * T;
+  const filK = 0.035 * (0.3 + 1.4 * st.filaments), contrastK = st.contrast * 1.1 * spec.contrast;
+  const eqTarget = st.equatorSign > 0 ? 0.92 : 0.08;
+  const satK = spec.saturation, lightK = spec.lightness;
+  const [tLo0, tHi0] = GGG_EMISSION_THRESHOLDS[layers.greenMode] ?? GGG_EMISSION_THRESHOLDS[0];
+  const aa = gasEmissionRampWidening(width), tLo = tLo0, tHi = tHi0 + 2 * aa;
+  return (u, v, out, offset) => {
+    const lat0 = (v - 0.5) * Math.PI;
+    let lon = u * Math.PI * 2, lat = lat0;
+    const polar = Math.cos(lat);
+    let eye = 0, rim = 0, light = 0, dark = 0, accent = 0, gEnv = 0, gArm = 0;
+    for (let i = 0; i < stormCount; i++) {
+      const width = g.width[i], height = g.height[i], cosLat = cosLats[i];
+      const dy = lat - g.lat[i], yy = dy / height;
+      if (yy * yy > 12) continue;
+      // Exact longitude wrap (GPU atan precision diverged with many vortices).
+      const d0 = lon - g.lon[i], dx = (d0 - TWO_PI * Math.floor(d0 / TWO_PI + 0.5)) * cosLat;
+      const xx = dx / width, r2 = xx * xx + yy * yy;
+      if (r2 > 12) continue;
+      // gas-layers-3: the rotation fades to zero at the r2 = 12 cutoff, so no
+      // displacement step remains there (CPU/GPU threshold pixels agree).
+      const angle = signs[i] * twist * Math.exp(-r2 * 0.65) * polar * Math.min(1, (12 - r2) * 0.25);
+      const cs = Math.cos(angle), sn = Math.sin(angle);
+      lon += ((xx * cs - yy * sn) * width - dx) / cosLat * polar;
+      lat += ((xx * sn + yy * cs) * height - dy) * polar;
+      const fade = polarFade(polar);
+      eye += Math.exp(-r2 * 7) * eyeDepth * fade;
+      rim += Math.exp(-Math.pow(Math.sqrt(r2) - 0.9, 2) * 24) * 0.065 * fade;
+      const body = Math.exp(-r2 * 2.2) * g.weight[i] * fade, tint = g.tint[i];
+      gEnv += Math.exp(-r2 * 1.1) * fade;
+      // Two smooth spiral arms in vortex-local coordinates (no atan: cos/sin of
+      // 2*theta from xx, yy), wound with the vortex sense; neutral at the core.
+      const inv = 1 / Math.max(r2, 1e-6), ph = -3.5 * Math.sqrt(r2) * signs[i];
+      const arm = ((xx * xx - yy * yy) * Math.cos(ph) - 2 * xx * yy * Math.sin(ph)) * inv;
+      gArm += Math.exp(-r2 * 1.1) * fade * (0.5 + 0.5 * arm * smoothstep(0.05, 0.5, r2));
+      if (tint > 1.5) accent += body; else if (tint > 0) light += body; else dark += body;
+    }
+    const c = Math.cos(lat), x = c * Math.cos(lon), y = Math.sin(lat), z = c * Math.sin(lon);
+    const broad = noise(x * 3.2, y * 3.2, z * 3.2, seed) - 0.5;
+    const medium = noise(x * 11, y * 11 * 1.5, z * 11, seed + 19) - 0.5;
+    const small = noise(x * 33, y * 33 * 2, z * 33, seed + 31) - 0.5;
+    let flow = lat + polar * (broad * warpK + medium * mediumK + small * smallK);
+    flow += flow * st.asymmetry * 0.18 * Math.max(-1, Math.min(1, flow * 3));
+    flow += polar * st.waves * 0.014 * Math.sin(lon * st.waveK + medium * 6);
+    const wy = Math.sin(flow);
+    // Low wisp octaves are kept separately: they drive the band-limited cloud density.
+    const wispsLo = ((noise(x * 22, wy * 22 * 5, z * 22, seed + 79) - 0.5) * 0.17
+      + (noise(x * 55, wy * 55 * 3, z * 55, seed + 83) - 0.5) * 0.095) * wispK;
+    const wisps = wispsLo + (noise(x * 130, wy * 130 * 1.5, z * 130, seed + 89) - 0.5) * 0.045 * wispK;
+    const filaments = Math.sin(flow * filF + medium * 12 + small * 4) * filK * polar;
+    const jets = noise(0, flow * jetsF, 0, seed + 107);
+    const group = noise(0, flow * jetsF * 0.29, 0, seed + 109);
+    let band = jets + (group - jets) * st.grouping * 0.6;
+    band += (eqTarget - band) * st.equator * Math.exp(-lat0 * lat0 * 20);
+    const mottle = st.mottle > 0 ? ((noise(x * 6.5, wy * 6.5 * 1.4, z * 6.5, seed + 167) - 0.5) * 0.75
+      + (noise(x * 17, wy * 17 * 1.2, z * 17, seed + 163) - 0.5) * 0.35) * st.mottle : 0;
+    const towers = st.towers > 0 ? smooth(clamp((noise(x * 13, wy * 13 * 1.6, z * 13, seed + 173) - 0.48) * 2.4)) * st.towers : 0;
+    // Convective billows: ridged noise at two cloud scales, strongest in bright zones.
+    let billow = 0, billowLo = 0;
+    if (st.billows > 0) {
+      const b1 = 1 - Math.abs(noise(x * 38, wy * 38 * 1.2, z * 38, seed + 241) * 2 - 1), b2 = 1 - Math.abs(noise(x * 85, wy * 85 * 1.1, z * 85, seed + 251) * 2 - 1);
+      const zone = st.billows * (0.5 + 0.5 * clamp((band - 0.35) * 2.5));
+      billow = (b1 * b1 * 0.6 + b2 * b2 * 0.4 - 0.6) * zone;
+      billowLo = (b1 * b1 * 0.6 - 0.36) * zone;
+    }
+    // Logical layer coordinate 0..6 (which layer is visible here).
+    const L = clamp(0.5 + (band - 0.5) * sharp * 0.95 + mottle * 0.3 + wisps * 0.8) * 6;
+    const i0 = Math.min(5, Math.floor(L)), tf = smooth(clamp((L - i0 - 0.5) * edge + 0.5));
+    const a = layerLin[i0], b = layerLin[i0 + 1];
+    let lr = a[0] + (b[0] - a[0]) * tf, lg = a[1] + (b[1] - a[1]) * tf, lb = a[2] + (b[2] - a[2]) * tf;
+    // Brightness texture (contrast is a hidden per-body variable).
+    const value = (band - 0.5) * 0.65 + wisps + filaments + mottle * 0.7 + towers * 0.5 + billow * 0.45 + eye + rim;
+    // Soft shoulder above 1 keeps bright billows/towers from clipping flat.
+    const k0 = 1 + value * contrastK, k = k0 > 1 ? 1 + (k0 - 1) / k0 : Math.max(0.35, k0);
+    lr *= k; lg *= k; lb *= k;
+    // Tinted vortices: light, dark and (rarely) accent-coloured ovals.
+    const wl = Math.min(1, light), wd = Math.min(1, dark), wa = Math.min(1, accent);
+    if (wl > 0) { lr += (lightLin[0] - lr) * wl; lg += (lightLin[1] - lg) * wl; lb += (lightLin[2] - lb) * wl; }
+    if (wd > 0) { lr += (darkLin[0] - lr) * wd; lg += (darkLin[1] - lg) * wd; lb += (darkLin[2] - lb) * wd; }
+    if (wa > 0) { lr += (accentLin[0] - lr) * wa; lg += (accentLin[1] - lg) * wa; lb += (accentLin[2] - lb) * wa; }
+    let hoodWeight = 0;
+    if (polarOnset !== null) {
+      hoodWeight = smoothstep(polarOnset - 0.1, polarOnset + 0.1, Math.abs(lat0));
+      if (hoodWeight > 0) {
+        const eddies = noise(x * 8, y * 8, z * 8, seed + 211) - 0.5;
+        const cyclones = Math.pow(clamp(1 - Math.abs(noise(x * 21, y * 21, z * 21, seed + 223) - 0.5) * 4.5), 3);
+        const fine = noise(x * 47, y * 47, z * 47, seed + 227) - 0.5;
+        const w = hoodWeight * st.polar;
+        lr += (polarLin[0] - lr) * w; lg += (polarLin[1] - lg) * w; lb += (polarLin[2] - lb) * w;
+        const kp = Math.max(0.35, 1 + (eddies * 0.38 + cyclones * 0.16 + fine * 0.12) * hoodWeight * (0.4 + contrastK * 0.6));
+        lr *= kp; lg *= kp; lb *= kp;
+      }
+    }
+    // Journal temperature tone (Package B circulation, approved), in linear light.
+    if (satK !== 1 || lightK !== 1) {
+      const lum = 0.2126 * lr + 0.7152 * lg + 0.0722 * lb;
+      lr = (lum + (lr - lum) * satK) * lightK; lg = (lum + (lg - lum) * satK) * lightK; lb = (lum + (lb - lum) * satK) * lightK;
+    }
+    const s2 = layers.seed;
+    // Local cloud density proxy (0..1) from the shared weather fields: bands,
+    // low wisp octaves, mottling, towers, billows and vortex terms. Albedo only
+    // (deep clearings, green pigment brightness), where cloud-scale detail belongs.
+    const density = clamp(0.5 + ((band - 0.5) * 0.65 + wispsLo + mottle * 0.7 + towers * 0.5 + billowLo * 0.45 + eye + rim) * 1.6);
+    // Smoothed band position from the slow band-group field only (the jet bands
+    // are ~10 texels per noise cell at 2K, so any affinity to them stepped),
+    // stretched x1.5 so green layers 0 and 6 stay reachable.
+    const bandLo = clamp(0.5 + (group - 0.5) * 1.5);
+    // Coarse density for the radioplankton concentration and emission: no wisp,
+    // billow or tower octaves (texel scale in latitude at 2K) and no signed
+    // vortex-eye terms (flat or hollow storm cores); owner aliasing finding.
+    const densityLo = clamp(0.5 + ((bandLo - 0.5) * 0.65 + mottle * 0.7) * 1.6);
+    if (layers.deep > 0) {
+      // gas-layers-4 (owner smudge finding): clearings onto the deeper deck are
+      // zonally stretched along the flow, sit mainly in belts and keep the
+      // cloud texture inside them (the former isotropic low-frequency blobs
+      // read as smudges laid over the bands).
+      const clear = smoothstep(0.52, 0.8, noise(x * 3.5, wy * 16, z * 3.5, s2 + 5));
+      const belt = smoothstep(0.62, 0.32, band);
+      const w = layers.deep * 0.5 * clear * (0.3 + 0.7 * belt) * (0.45 + 0.55 * density) * (1 - hoodWeight);
+      const deepK = 0.7 + 0.6 * density;
+      lr += (deepLin[0] * deepK - lr) * w; lg += (deepLin[1] * deepK - lg) * w; lb += (deepLin[2] * deepK - lb) * w;
+    }
+    let m = 0, p = 0;
+    if (greenK > 0) {
+      // gas-layers-4: a radioplankton CONCENTRATION field p (0..1) built from the
+      // same weather fields as the clouds, so green lives inside bands,
+      // vortices and billows instead of over them. Band-limited masks (no
+      // thin iso-lines or high powers): no source aliasing at 2K.
+      const cv = layers.greenCoverage, mode = layers.greenMode;
+      // Green band position on the smoothed band coordinate (bandLo, above).
+      const Ls = bandLo * 6;
+      const streak = noise(x * 4, wy * 12, z * 4, s2 + 13);
+      if (mode === 0) {
+        // Masses: large flow-stretched patches with internal bands and billows.
+        p = smoothstep(0.5 - cv * 0.25, 0.8 - cv * 0.25, noise(x * 2.2, wy * 4.5, z * 2.2, s2 + 11)) * (0.45 + 0.55 * densityLo) * (0.7 + 0.3 * streak);
+      } else if (mode === 1) {
+        // Belts: broad affinity to the green layer's band, streaked along the flow, entrained by vortices.
+        p = smoothstep(2.0, 0.3, Math.abs(Ls - gL)) * (0.35 + 0.65 * streak) * (0.5 + 0.5 * densityLo)
+          + gEnv * 0.5 * cv * smoothstep(2.5, 0.8, Math.abs(Ls - gL)) * (0.4 + 0.6 * streak);
+      } else if (mode === 2) {
+        // Extensive: widespread but banded and textured (never a uniform blanket).
+        p = smoothstep(0.18, 0.62, noise(x * 1.6, wy * 5, z * 1.6, s2 + 17) + cv * 0.35) * (0.35 + 0.65 * densityLo)
+          * (0.55 + 0.45 * smoothstep(1.8, 0.3, Math.abs(Ls - gL))) * (0.75 + 0.25 * streak);
+      } else if (mode === 3) {
+        // Filaments: flow-stretched ridges of varying width and density (no web/lightning network).
+        // Smooth (parabolic) ridge: no cusp, so filament edges stay band-limited.
+        // Smooth (parabolic) ridges, long in longitude, several texels wide at 2K;
+        // the medium circulation field bends them (no lattice-aligned blocks).
+        const rn = noise(x * 1.5 + medium * 0.35, wy * 9 + medium * 0.5, z * 1.5 - medium * 0.35, s2 + 37) * 2 - 1, ridge = 1 - rn * rn;
+        p = smoothstep(0.62, 1.0, ridge) * smoothstep(0.6 - cv * 0.2, 0.9 - cv * 0.2, noise(x * 2, wy * 8, z * 2, s2 + 41)) * (0.5 + 0.5 * densityLo);
+      } else if (mode === 4) {
+        // Selective: one band only, patchy along the flow.
+        p = smoothstep(1.8, 0, Math.abs(Ls - gL)) * smoothstep(0.3, 0.68, noise(x * 3, wy * 12, z * 3, s2 + 31)) * (0.55 + 0.45 * densityLo) * (0.7 + 0.3 * cv);
+      } else {
+        // Storm-centres: green carried by the swirling cloud inside the vortices, irregular edges.
+        const swirl = noise(x * 8, wy * 8, z * 8, s2 + 43);
+        // Spiral arms (gArm/gEnv: arm phase averaged over the overlapping vortices).
+        p = smoothstep(0.12 + 0.2 * (swirl - 0.5), 0.75, gEnv) * (0.15 + 0.85 * smoothstep(0.3, 0.75, swirl * 0.6 + densityLo * 0.5))
+          * (0.3 + 0.7 * smoothstep(0.1, 0.9, gArm / Math.max(gEnv, 1e-4)));
+      }
+      p = clamp(p);
+      if (layers.companion > 0) {
+        const t = layers.companion * smoothstep(0.35, 0.65, noise(x * 3, wy * 5, z * 3, s2 + 7)) * (1 - p);
+        lr += (companionLin[0] - lr) * t; lg += (companionLin[1] - lg) * t; lb += (companionLin[2] - lb) * t;
+      }
+      // Green pigment keeps the local cloud brightness structure (no flat fill).
+      m = p * greenK;
+      const gk = 0.55 + 0.9 * density;
+      lr += (greenLin[0] * gk - lr) * m; lg += (greenLin[1] * gk - lg) * m; lb += (greenLin[2] * gk - lb) * m;
+    }
+    let hz = 0;
+    if (layers.haze > 0) {
+      hz = layers.haze * (0.6 + 0.4 * noise(x * 2, wy * 5, z * 2, s2 + 23));
+      lr += (hazeLin[0] - lr) * hz; lg += (hazeLin[1] - lg) * hz; lb += (hazeLin[2] - lb) * hz;
+    }
+    // Localized emission (illustrative lore), attenuated by the haze above;
+    // thresholds per morphology (GGG_EMISSION_THRESHOLDS).
+    // Only green pixels evaluate emission (C-R6: no wasted work).
+    let e = 0;
+    if (m > 0) {
+      // Emission follows the concentration and the local cloud density (soft ramp,
+      // widened on coarser maps: no aliasing in the preview).
+      e = clamp(smoothstep(tLo, tHi, p) * (0.55 + 0.45 * densityLo) * layers.emission * (1 - hz * 0.8));
+    }
+    out[offset] = Math.max(0, Math.min(255, Math.round(fastEncode(lr))));
+    out[offset + 1] = Math.max(0, Math.min(255, Math.round(fastEncode(lg))));
+    out[offset + 2] = Math.max(0, Math.min(255, Math.round(fastEncode(lb))));
+    out[offset + 3] = 255 - Math.round(255 * e);
+  };
+}
+
 export function bakeGas(spec: GasBakeSpec, width = GAS_MAP_WIDTH, height = GAS_MAP_HEIGHT): Uint8Array {
   if (!Number.isInteger(width) || !Number.isInteger(height) || width < 2 || height < 2 || width > 2048 || height > 1024) throw new RangeError('Invalid gas map size');
   const pixels = new Uint8Array(width * height * 4);
-  const sample = gasSampler(spec);
+  const sample = gasSampler(spec, width);
   for (let y = 0; y < height; y++) {
     const v = y / (height - 1);
     for (let x = 0; x < width; x++) sample(x / width, v, pixels, (y * width + x) * 4);
   }
   return pixels;
 }
+
+// Issue #129: share the exact CPU validation and storm seed hash with the experimental GPU baker.
+export { validSpec as validGasBakeSpec, hash as gasNoiseHash };

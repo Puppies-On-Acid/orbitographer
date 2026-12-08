@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  BAKE_PRIORITY, BakeCancelled, bakeSchedulerStats, concurrencyFor, postAndAwait, scheduleBake, setBakeConcurrencyForTests
+  BAKE_PRIORITY, BakeCancelled, bakeSchedulerStats, clearDecodedWorkerBases, concurrencyFor, postAndAwait, scheduleBake, setBakeConcurrencyForTests, experimentalTerrestrialCap, productionTerrestrialCap, terrestrialLimitFor, setTerrestrialCapForTests
 } from '../src/rendering/bakeScheduler.ts';
 import type { BakeKind } from '../src/rendering/bakeScheduler.ts';
 
@@ -97,5 +97,111 @@ test('quick (preview) jobs run before full jobs of the same priority, never abov
     }
     await Promise.all([running, full, inspectorQuick, quickA, quickB]);
     assert.deepEqual(order, ['first', 'quick-a', 'quick-b', 'full-1', 'inspector-quick']);
+  } finally { setBakeConcurrencyForTests(null); }
+});
+
+
+test('Issue #148: experimental cap is opt-in, bounded by the global focus/hardware policy', () => {
+  for (const invalid of [undefined, null, '', '2', '0', '5', '3.5', 4, ' 4 ']) {
+    assert.equal(experimentalTerrestrialCap(invalid), 2);
+  }
+  assert.equal(experimentalTerrestrialCap('3'), 3);
+  assert.equal(experimentalTerrestrialCap('4'), 4);
+  for (const cap of [2, 3, 4] as const) {
+    assert.equal(terrestrialLimitFor(concurrencyFor(32, false), cap), 1);
+    assert.equal(terrestrialLimitFor(concurrencyFor(4, true), cap), 1);
+    assert.equal(terrestrialLimitFor(concurrencyFor(8, true), cap), 2);
+    assert.equal(terrestrialLimitFor(concurrencyFor(16, true), cap), Math.min(3, cap));
+    assert.equal(terrestrialLimitFor(concurrencyFor(32, true), cap), cap);
+  }
+  assert.equal(terrestrialLimitFor(4, 2), 2);
+  assert.equal(terrestrialLimitFor(4), 3);
+});
+
+test('Issue #148: cap 2/3/4 limits actual dispatch, shares global slots and preserves selected-body rank', async () => {
+  setBakeConcurrencyForTests(4);
+  try {
+    for (const cap of [2, 3, 4] as const) {
+      setTerrestrialCapForTests(cap);
+      const keys = Array.from({ length: 5 }, (_, i) => 'cap-' + cap + '-terrain-' + i);
+      const jobs = keys.map(key => scheduleBake(job(key, BAKE_PRIORITY.scene, 'terrestrial')));
+      assert.equal(bakeSchedulerStats().perKind.terrestrial.active, cap);
+      assert.equal(bakeSchedulerStats().queued, 5 - cap);
+      const gasKey = 'cap-' + cap + '-selected-gas';
+      const gas = scheduleBake({ ...job(gasKey, BAKE_PRIORITY.scene, 'gas'), rank: 0 });
+      assert.equal(bakeSchedulerStats().active, Math.min(4, cap + 1));
+      assert.equal(ran(gasKey), cap < 4);
+      // At cap 4 a running bake is not preempted; the selected gas job
+      // takes the first free slot rather than a normal queued terrain job.
+      workerFor(keys[0]).reply('first');
+      await jobs[0];
+      assert.ok(ran(gasKey));
+      workerFor(gasKey).reply('gas'); await gas;
+      for (let i = 1; i < keys.length; i++) {
+        assert.ok(workerFor(keys[i]), 'queued work progresses');
+        workerFor(keys[i]).reply('terrain'); await jobs[i];
+        assert.ok(bakeSchedulerStats().active <= 4);
+        assert.ok(bakeSchedulerStats().perKind.terrestrial.active <= cap);
+      }
+      assert.equal(bakeSchedulerStats().active, 0);
+      assert.equal(bakeSchedulerStats().queued, 0);
+    }
+  } finally {
+    setTerrestrialCapForTests(null);
+    setBakeConcurrencyForTests(null);
+  }
+});
+
+
+test('Issue #148: production policy reserves a fourth slot and leaves smaller and unfocused systems unchanged', () => {
+  for (const [threads, focus, expected] of [
+    [undefined, true, 1], [4, true, 1], [7, true, 1], [8, true, 2],
+    [15, true, 2], [16, true, 2], [31, true, 2], [32, true, 3],
+    [64, true, 3], [32, false, 1], [64, false, 1]
+  ] as const) {
+    const global = concurrencyFor(threads, focus);
+    assert.equal(terrestrialLimitFor(global), expected);
+    assert.equal(productionTerrestrialCap(global), global === 4 ? 3 : 2);
+  }
+});
+
+test('Issue #148: default dispatch holds the fourth slot open for other kinds', async () => {
+  setBakeConcurrencyForTests(4);
+  setTerrestrialCapForTests(null);
+  try {
+    const keys = ['prod-terrain-a', 'prod-terrain-b', 'prod-terrain-c', 'prod-terrain-d'];
+    const jobs = keys.map(key => scheduleBake(job(key, BAKE_PRIORITY.scene, 'terrestrial')));
+    assert.equal(bakeSchedulerStats().perKind.terrestrial.active, 3);
+    assert.equal(ran(keys[3]), false);
+    const gas = scheduleBake(job('prod-gas', BAKE_PRIORITY.scene, 'gas'));
+    assert.equal(bakeSchedulerStats().active, 4);
+    assert.ok(ran('prod-gas'));
+    workerFor('prod-gas').reply(); await gas;
+    assert.equal(ran(keys[3]), false);
+    for (let i = 0; i < keys.length; i++) {
+      workerFor(keys[i]).reply(); await jobs[i];
+    }
+    assert.equal(bakeSchedulerStats().active, 0);
+    assert.equal(bakeSchedulerStats().queued, 0);
+  } finally { setBakeConcurrencyForTests(null); }
+});
+
+test('Issue #149: Low clear reaches idle and busy terrestrial workers without replacing their reply handlers or touching gas jobs', async () => {
+  setBakeConcurrencyForTests(3);
+  try {
+    const idleJob = scheduleBake(job('clear-idle', BAKE_PRIORITY.scene, 'terrestrial'));
+    const busyJob = scheduleBake(job('clear-busy', BAKE_PRIORITY.scene, 'terrestrial'));
+    const gasJob = scheduleBake(job('clear-gas', BAKE_PRIORITY.scene, 'gas'));
+    const idleWorker = workerFor('clear-idle'), busyWorker = workerFor('clear-busy'), gasWorker = workerFor('clear-gas');
+    const reply = busyWorker.onmessage;
+    idleWorker.reply('idle'); await idleJob;
+    clearDecodedWorkerBases(42);
+    assert.deepEqual(idleWorker.posted.at(-1), { clearBaseGeneration: 42 });
+    assert.deepEqual(busyWorker.posted.at(-1), { clearBaseGeneration: 42 });
+    assert.equal(busyWorker.onmessage, reply);
+    assert.deepEqual(gasWorker.posted.at(-1), { key: 'clear-gas' });
+    busyWorker.reply('busy'); gasWorker.reply('gas');
+    assert.equal(await busyJob, 'busy'); assert.equal(await gasJob, 'gas');
+    assert.equal(bakeSchedulerStats().active, 0);
   } finally { setBakeConcurrencyForTests(null); }
 });

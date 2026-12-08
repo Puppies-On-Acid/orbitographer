@@ -20,12 +20,13 @@ import { PHYSICAL_LIGHT_SHADER_SOURCES } from './lightingDisplay.ts';
  * is given in VIEW orientation (receiver radii) and rotated back to world
  * with the transpose of the view rotation.
  */
-export const ECLIPSE_PROGRAM = ECLIPSE_MODEL_VERSION;
+export const ECLIPSE_PROGRAM = ECLIPSE_MODEL_VERSION + ':chord-cull:local-volume';
 
 export interface EclipseUniforms {
   eclipseSource: { value: THREE.Vector4[] };
   eclipseOccluder: { value: THREE.Vector4[] };
   eclipseMask: { value: number[] };
+  eclipseAtmosphereScale: { value: number };
   /** Occluder slots in use: a UNIFORM loop bound (see the GLSL note on
    * loop bounds below). Written by writeEclipseUniforms. */
   eclipseOccluderCount: { value: number };
@@ -36,6 +37,7 @@ export function createEclipseUniforms(): EclipseUniforms {
     eclipseSource: { value: Array.from({ length: PHYSICAL_LIGHT_SHADER_SOURCES }, () => new THREE.Vector4()) },
     eclipseOccluder: { value: Array.from({ length: ECLIPSE_MAX_OCCLUDERS }, () => new THREE.Vector4()) },
     eclipseMask: { value: Array(PHYSICAL_LIGHT_SHADER_SOURCES).fill(0) },
+    eclipseAtmosphereScale: { value: 1 },
     eclipseOccluderCount: { value: 0 }
   };
 }
@@ -47,6 +49,7 @@ const scratch = new THREE.Vector3();
  * `count` (the light slots actually drawn) can carry a mask. */
 export function writeEclipseUniforms(uniforms: EclipseUniforms, geometry: EclipseGeometry | null | undefined,
   rotation: THREE.Quaternion | null, count: number) {
+  uniforms.eclipseAtmosphereScale.value = geometry?.atmosphereScale ?? 1;
   for (let i = 0; i < PHYSICAL_LIGHT_SHADER_SOURCES; i++) {
     const s = geometry?.sources[i] ?? null, target = uniforms.eclipseSource.value[i];
     const mask = i < count && s ? geometry!.masks[i] ?? 0 : 0;
@@ -71,13 +74,9 @@ const PATTERN = ECLIPSE_PATTERN.map(([x, y]) => `vec2( ${f(x)}, ${f(y)} )`).join
 
 /**
  * Uniforms + functions. Requires PHYSICAL_LIGHT_MAX and physicalLightCount
- * to be declared before it, and must precede every use of eclipseVis
- * (atmosphere library, ring library). `eclipseVis[i]` is filled ONCE per
- * fragment by `eclipseEvaluate` (surface/cloud point at the top of main(),
- * the ring point, or the limb ray's closest approach for the sky shell).
- * eclipseEvaluate is the only call site of eclipseVisible in any program:
- * inlining it at every light and scattering-sample site multiplied the
- * program size (native QA saw D3D11 GPU-process resets with a variant).
+ * to be declared before it. `eclipseEvaluate` caches visibility for the
+ * surface, cloud or ring point. Atmospheric transport evaluates visibility
+ * at its own sample points using uniform-bounded loops to limit inlining.
  */
 export const ECLIPSE_FRAGMENT_LIBRARY = `
 #define ECLIPSE_MAX ${ECLIPSE_MAX_OCCLUDERS}
@@ -86,6 +85,7 @@ uniform vec4 eclipseSource[ PHYSICAL_LIGHT_MAX ];
 uniform vec4 eclipseOccluder[ ECLIPSE_MAX ];
 uniform int eclipseMask[ PHYSICAL_LIGHT_MAX ];
 uniform int eclipseOccluderCount;
+uniform float eclipseAtmosphereScale;
 const vec2 ECLIPSE_PATTERN[ ECLIPSE_SAMPLES ] = vec2[ ECLIPSE_SAMPLES ]( ${PATTERN} );
 float eclipseVis[ PHYSICAL_LIGHT_MAX ];
 // Accurate arcsine (~1e-7 rad): the built-in asin of ANGLE/D3D11 drivers was
@@ -127,7 +127,9 @@ float eclipseVisible( int i, vec3 pView ) {
   float dS = length( toS );
   if ( dS <= src.w ) return 1.0;
   vec3 uS = toS / dS;
-  float a = eclipseAsin( src.w / dS );
+  float sinA = src.w / dS;
+  float chordBoundA = sinA * ( 1.0 + sinA * sinA );
+  float a = 0.0;
   float sumA = 0.0, maxA = 0.0;
   int n = 0;
   float bs[ ECLIPSE_MAX ];
@@ -141,17 +143,24 @@ float eclipseVisible( int i, vec3 pView ) {
     if ( dO <= o.w ) return 0.0;
     if ( dO >= dS ) continue;
     vec3 uO = toO / dO;
-    float bAng = eclipseAsin( o.w / dO );
-    float cAng = 2.0 * eclipseAsin( min( 1.0, 0.5 * length( uO - uS ) ) );
+    float sinB = o.w / dO, chord = length( uO - uS );
+    // For x in [0, pi/2], 2 sin(x/2) <= sin(x) * (1 + sin(x)^2).
+    // The sum of the two bounds encloses the sum-angle chord, so only
+    // certainly disjoint discs skip the angular overlap calculation.
+    if ( chord > chordBoundA + sinB * ( 1.0 + sinB * sinB ) + 2e-7 ) continue;
+    if ( a == 0.0 ) a = eclipseAsin( sinA );
+    float bAng = eclipseAsin( sinB );
+    float cAng = 2.0 * eclipseAsin( min( 1.0, 0.5 * chord ) );
     float area = eclipseCovered( bAng / a, cAng / a, ( cAng - bAng ) / a );
     if ( area <= 0.0 ) continue;
+    if ( area >= 1.0 ) return 0.0;
     sumA += area;
     maxA = max( maxA, area );
     bs[ n ] = bAng / a; cs[ n ] = cAng / a; us[ n ] = uO;
     n ++;
   }
   if ( n == 0 ) return 1.0;
-  if ( n == 1 || maxA >= 1.0 ) return 1.0 - ( maxA >= 1.0 ? 1.0 : min( 1.0, sumA ) );
+  if ( n == 1 ) return 1.0 - sumA;
   vec3 t1 = us[ 0 ] - uS * dot( uS, us[ 0 ] );
   if ( length( t1 ) <= 1e-9 ) t1 = cross( uS, abs( uS.x ) < 0.9 ? vec3( 1.0, 0.0, 0.0 ) : vec3( 0.0, 1.0, 0.0 ) );
   t1 = normalize( t1 );
@@ -202,7 +211,7 @@ export const ECLIPSE_SURFACE_POINT = `
 uniform float eclipseLayer;
 varying vec3 vEclipseCenter;
 vec3 eclipseSurfacePoint() {
-  return normalize( -vViewPosition - vEclipseCenter ) * eclipseLayer;
+  return normalize( -vViewPosition - vEclipseCenter ) * ( 1.0 + ( eclipseLayer - 1.0 ) * eclipseAtmosphereScale );
 }`;
 /** Inserted right after `#include <clipping_planes_fragment>` in main(). */
 export const ECLIPSE_MAIN_START = `

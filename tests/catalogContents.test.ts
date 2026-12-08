@@ -5,7 +5,7 @@ import {
   contentsCriterion, contentsQuery, contentsSummary, facetLabel, planetFacet, starFacet
 } from '../src/domain/catalogContents.ts';
 import { STELLAR_RENDERED_FAMILIES, WOLF_RAYET_FAMILIES, WHITE_DWARF_FAMILIES } from '../src/domain/materialCatalog.ts';
-import { PLANET_CLASS_JOURNAL_NAMES } from '../src/domain/environment.ts';
+import { DEFENSIVE_ONLY_PLANET_CLASSES, PLANET_CLASS_JOURNAL_NAMES } from '../src/domain/environment.ts';
 import type { PlanetClassKey } from '../src/domain/environment.ts';
 
 /** Mirrors `valid_facet` in src-tauri/src/catalog.rs. */
@@ -23,10 +23,12 @@ test('every rendered stellar family is selectable exactly once, from the app tax
   assert.deepEqual(MAIN_SEQUENCE_CODES, ['O', 'B', 'A', 'F', 'G', 'K', 'M']);
 });
 
-test('every planet class key is selectable and uses the shared journal spellings', () => {
+test('every observed planet class key is selectable (defensive-only classes are not) and uses the shared journal spellings', () => {
   const planets = CONTENTS_SECTIONS.find(section => section.kind === 'planets')!.criteria;
   assert.deepEqual(planets.map(entry => entry.id.replace('planet:', '')).sort(),
-    (Object.keys(PLANET_CLASS_JOURNAL_NAMES) as PlanetClassKey[]).sort());
+    (Object.keys(PLANET_CLASS_JOURNAL_NAMES) as PlanetClassKey[]).filter(k => !DEFENSIVE_ONLY_PLANET_CLASSES.includes(k)).sort());
+  assert.deepEqual(DEFENSIVE_ONLY_PLANET_CLASSES, ['waterGiantLife']);
+  assert.ok(PLANET_CLASS_JOURNAL_NAMES.waterGiantLife.includes('watergiantwithlife'), 'still parsed defensively');
   assert.deepEqual([...facetsOf('planet:earth')].sort(), ['planet:earthlikebody', 'planet:earthlikeworld']);
   assert.deepEqual([...facetsOf('planet:water')], ['planet:waterworld']);
   assert.deepEqual([...facetsOf('planet:ammonia')], ['planet:ammoniaworld']);
@@ -61,8 +63,8 @@ test('facet strings match the Rust catalog contract', () => {
     assert.ok(criterion.facets.length > 0, criterion.id);
     for (const facet of criterion.facets) assert.match(facet, RUST_FACET, criterion.id);
   }
-  // The whole filter fits the Rust bounds (<=32 groups, <=96 values).
-  assert.ok(Math.max(...allCriteria.map(criterion => criterion.facets.length)) <= 96);
+  // The whole filter fits the Rust bounds (<=128 groups, <=256 values).
+  assert.ok(Math.max(...allCriteria.map(criterion => criterion.facets.length)) <= 256);
 });
 
 test('selected criteria become AND/OR groups; unknown and duplicate ids are ignored', () => {
@@ -84,4 +86,20 @@ test('matched facets get readable labels for the result explanation', () => {
   assert.equal(facetLabel('planet:earthlikebody'), 'Earth-like world');
   assert.equal(facetLabel('terraform:terraformable'), 'Terraformable');
   assert.equal(facetLabel('star:UNMAPPED'), 'star:UNMAPPED', 'unknown facets are shown verbatim, not guessed');
+});
+
+
+test('native discovery facets are selectable with exact labels', () => {
+  const criteria = CONTENTS_SECTIONS.filter(s => s.kind === 'discoveries').flatMap(s => s.criteria);
+  assert.equal(criteria.length, 37);
+  assert.equal(new Set(criteria.map(c => c.id)).size, 37);
+  const relationshipIds = criteria.filter(c => c.id.startsWith('discovery:rel_')).map(c => c.id).sort();
+  assert.deepEqual(relationshipIds, ["discovery:rel_close_belt","discovery:rel_close_binary","discovery:rel_close_parent","discovery:rel_close_ring","discovery:rel_contact_binary","discovery:rel_equal_binary","discovery:rel_full_fsd_materials","discovery:rel_guardian_site","discovery:rel_hot_jupiter","discovery:rel_inclined_landable","discovery:rel_landable_parent","discovery:rel_multistar_eclipse","discovery:rel_nested_moon","discovery:rel_shepherd","discovery:rel_temperature_variation","discovery:rel_trojan","discovery:rel_uncommon_secondary"]);
+  // Issue #102: GGG evidence facets live outside the relationship glob.
+  assert.deepEqual(criteria.filter(c => c.id.startsWith('discovery:ggg_')).map(c => c.id).sort(),
+    ['discovery:ggg_candidate', 'discovery:ggg_catalogued', 'discovery:ggg_observed', 'discovery:ggg_predicted']);
+  for (const criterion of criteria) {
+    assert.deepEqual(contentsQuery([criterion.id], 'all')?.groups, [[criterion.id]]);
+    assert.equal(facetLabel(criterion.id), criterion.label);
+  }
 });

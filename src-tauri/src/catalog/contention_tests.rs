@@ -69,6 +69,58 @@ impl Fixture {
 }
 
 #[test]
+fn overlapping_native_refreshes_wait_for_the_active_import_before_opening_sqlite() {
+    use crate::CatalogRefreshGate;
+    use std::sync::mpsc;
+
+    let fx = fixture();
+    fx.append_scan(2);
+    let gate = CatalogRefreshGate::default();
+    let (active_tx, active_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let (attempt_tx, attempt_rx) = mpsc::channel();
+    let (entered_tx, entered_rx) = mpsc::channel();
+
+    let (first_count, second_count) = std::thread::scope(|scope| {
+        let first_gate = &gate;
+        let first_db = &fx.db;
+        let journal_dir = &fx.dir;
+        let first = scope.spawn(move || {
+            let _guard = first_gate.lock().unwrap();
+            let mut announced = false;
+            let report = import_journals_with_progress(first_db, journal_dir, &mut |_| {
+                if !announced {
+                    announced = true;
+                    active_tx.send(()).unwrap();
+                    release_rx.recv_timeout(Duration::from_secs(15)).unwrap();
+                }
+            })
+            .unwrap();
+            report.processed_events
+        });
+        active_rx.recv_timeout(Duration::from_secs(15)).unwrap();
+        let second = scope.spawn(|| {
+            attempt_tx.send(()).unwrap();
+            let _guard = gate.lock().unwrap();
+            entered_tx.send(()).unwrap();
+            import_journals_with_progress(&fx.db, &fx.dir, &mut |_| {}).unwrap().processed_events
+        });
+        attempt_rx.recv_timeout(Duration::from_secs(15)).unwrap();
+        let early = entered_rx.recv_timeout(Duration::from_millis(150));
+        // Release even if a regression lets the second worker enter early.
+        release_tx.send(()).unwrap();
+        assert!(matches!(early, Err(mpsc::RecvTimeoutError::Timeout)));
+        entered_rx.recv_timeout(Duration::from_secs(15)).unwrap();
+        (first.join().unwrap(), second.join().unwrap())
+    });
+    assert_eq!((first_count, second_count), (1, 0));
+    assert_eq!(fx.body_ids(), [1, 2]);
+    let (cursor, bodies, length) = fx.state();
+    assert_eq!((cursor as u64, bodies), (length, 2));
+    assert_eq!(get_system(&fx.db, ADDRESS).unwrap().address, ADDRESS);
+}
+
+#[test]
 fn import_waits_for_a_briefly_held_writer_then_commits_once() {
     let fx = fixture();
     fx.append_scan(2);
@@ -184,7 +236,7 @@ fn ordinary_commands_leave_no_reader_holding_back_a_checkpoint() {
     get_system(&fx.db, ADDRESS).unwrap();
     get_setting(&fx.db, "current_address").unwrap();
     crate::records::available(&fx.db).unwrap();
-    crate::records::badges(&fx.db, ADDRESS).unwrap();
+    crate::records::badges(&fx.db, ADDRESS, crate::records::RecordBadgeMode::Notable).unwrap();
     import_journals_with_progress(&fx.db, &fx.dir, &mut |_| {}).unwrap();
     assert_eq!(checkpoint(&observer).0, 0, "no command may leave a reader behind");
 

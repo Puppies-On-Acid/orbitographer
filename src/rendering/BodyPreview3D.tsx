@@ -6,6 +6,7 @@ import { useCompactStarEffects } from './compactStarView.ts';
 import { useTerrestrialLibrary } from './terrestrialView.ts';
 import { useRenderFeatures } from './renderFeatureView.ts';
 import { renderPlan } from '../domain/renderFeatures.ts';
+import { atmospherePhysicalRadius } from '../domain/atmosphereOptics.ts';
 import { applyTerrestrialComposition, createTerrestrialShells, createTerrestrialTextures, needsTerrestrialBake } from './terrestrialMaterial.ts';
 import { createBlackHoleLens, createLensSky, prepareLensSkyPrograms, releaseLensSkyKit } from './blackHoleLens.ts';
 import type { BlackHoleLens, LensSky } from './blackHoleLens.ts';
@@ -18,16 +19,20 @@ import { BAKE_PRIORITY, BAKE_RANK } from './bakeScheduler.ts';
 import type { BakePolicy } from './bakeScheduler.ts';
 import { createRetirement, prepareSceneAsync } from './scenePreparation.ts';
 import type { Retirement } from './scenePreparation.ts';
-import { loadDecodedTexture, uploadTexturesWithinBudget } from './uploadBudget.ts';
+import { loadDecodedTexture, noteAuthoredUploadDraw, registerAuthoredResidencyProbe, uploadTexturesWithinBudget } from './uploadBudget.ts';
 import { observeRenderVisibility } from './renderVisibility.ts';
 import { createRenderDiagnostics } from './renderDiagnostics.ts';
+import { observeDecodedBaseRenderer } from './terrestrialTextureCache.ts';
 import { classifyAppearance } from '../domain/appearance.ts';
 import { ringModel } from '../domain/planetaryRings.ts';
 import { createRingSystem, ringShadowAtmosphere, starRingLights } from './ringMaterial.ts';
 import { spinAt } from '../domain/spin.ts';
+import { advanceSimulationClock } from '../domain/clock.ts';
 import { numberField } from '../domain/types.ts';
 import type { BodyNode } from '../domain/types.ts';
-import { configureGasMaterial, createGasTexture } from './gasMaterial.ts';
+import { bindGasMap, configureGasMaterial, gasEmissionColor, gasReliefOf, createGasTexture } from './gasMaterial.ts';
+import { gasLimbOptics } from '../domain/gasLimbHaze.ts';
+import { registerGasGpuView, releaseLiveGasRenderer } from './gasGpuLive.ts';
 import { configureStellarMaterial, createStellarTexture, createStellarEffects } from './stellarMaterial.ts';
 import { computeSystemIllumination } from '../domain/stellarRadiometry.ts';
 import { LIGHTING_DISPLAY, displayLightSet, meanLightDirection, systemLightingExposure, withEclipses } from './lightingDisplay.ts';
@@ -74,11 +79,16 @@ type Props = {
   reviewRings?: boolean;
   /** How the orrery currently fits this star's illustrative environment. */
   orreryEnvironmentFit?: EnvironmentFit;
+  /** Issue #162: the inspector panel is collapsed. Drawing pauses (the
+   * persistent renderer, scene and caches are kept) and resumes on restore. */
+  suspended?: boolean;
   systemAddress: string;
   surfaceMode: SurfaceViewMode;
   simTime: number;
   warp: number;
   onFocusBody: () => void;
+  /** Issue #178 C: accessible label for the focus control (a barycentre frames its group). */
+  focusLabel?: string;
   /** DEV review pages only: show the former one-line notes above the model. */
   inlineModelNotes?: boolean;
 };
@@ -88,7 +98,7 @@ const LEGACY_NOTE_CLASS: Record<BodyModelNoteId, string> = {
   lighting: 'physical-light-notice', display: 'planet-visibility-notice', quality: 'low-quality-notice', terrain: 'terrestrial-model-notice',
   atmosphere: 'atmosphere-model-notice', rings: 'ring-model-notice', stellar: 'stellar-model-notice',
   'brown-dwarf': 'brown-dwarf-model-notice', 'companion-light': 'companion-light-notice', 'gas-subtype': 'gas-subtype-notice',
-  'gas-model': 'gas-model-notice'
+  'gas-model': 'gas-model-notice', 'gas-decks': 'gas-decks-notice', ggg: 'ggg-evidence-notice'
 };
 const dataAttributes = (n: BodyModelNote) =>
   Object.fromEntries(Object.entries(n.data ?? {}).map(([key, value]) => ['data-' + key, value]));
@@ -96,7 +106,7 @@ const dataAttributes = (n: BodyModelNote) =>
 /** Camera swing past the mean light direction (radians); viewpoint only. */
 const INSPECTOR_PHASE_OFFSET = 50 * Math.PI / 180;
 /** Missing sources remain unlit, identical to the orrery. No studio/solar
- * fallback: a selection cue can identify a physically dark body. */
+ * fallback: the inspector's designation identifies a physically dark body. */
 const UNLIT_INSPECTION: DisplayLightSet = {
   status: 'unknown', basis: 'none', estimatedSourceIds: [], floor: LIGHTING_DISPLAY.floorIrradiance, key: 0, gain: 0, observerGain: 1,
   lights: [],
@@ -117,7 +127,7 @@ function releasePreviewSurface(surface: { renderer: THREE.WebGLRenderer; retirem
   // with a live context; at once after context loss).
   surface.retirement.teardown(() => {
     releaseLensSkyKit(renderer);
-    releaseWebGLRenderer(renderer);
+    void releaseLiveGasRenderer(renderer).finally(() => releaseWebGLRenderer(renderer));
   });
 }
 
@@ -126,7 +136,9 @@ function releasePreviewSurface(surface: { renderer: THREE.WebGLRenderer; retirem
  * never advances the application's clock or changes any orbital geometry.
  * The spin's meridian phase and the tilt-axis azimuth are illustrative.
  */
-export function BodyPreview3D({ body, lightingTree, estimatedLighting = true, reviewAngle, terrestrialLibraryOverride, reviewAtmosphere = true, reviewOcclusion = false, reviewCloseup = false, reviewElevation, reviewLensSource = false, reviewRingView, reviewRings = true, orreryEnvironmentFit, systemAddress, surfaceMode, simTime, warp, onFocusBody, inlineModelNotes = false }: Props) {
+export function BodyPreview3D({ body, lightingTree, estimatedLighting = true, reviewAngle, terrestrialLibraryOverride, reviewAtmosphere = true, reviewOcclusion = false, reviewCloseup = false, reviewElevation, reviewLensSource = false, reviewRingView, reviewRings = true, orreryEnvironmentFit, suspended = false, systemAddress, surfaceMode, simTime, warp, onFocusBody, focusLabel, inlineModelNotes = false }: Props) {
+  const suspendedRef = useRef(suspended);
+  suspendedRef.current = suspended;
   const brownEnhanced = useBrownDwarfView();
   const planetDisplayMode = usePlanetDisplayMode();
   const atmosphericDetail = useAtmosphericDetail();
@@ -159,6 +171,8 @@ export function BodyPreview3D({ body, lightingTree, estimatedLighting = true, re
     updateRef.current?.();
   }, [planetDisplayMode, estimatedLighting]);
   useEffect(() => { updateRef.current?.(); }, [atmosphericDetail]);
+  // Repaint once when the inspector is restored (nothing was drawn meanwhile).
+  useEffect(() => { if (!suspended) updateRef.current?.(); }, [suspended]);
 
   useEffect(() => {
     timeline.current = { utcMs: simTime, sampledAtMs: performance.now(), warp };
@@ -182,6 +196,7 @@ export function BodyPreview3D({ body, lightingTree, estimatedLighting = true, re
         return;
       }
       surfaceRef.current = { renderer, generation: webglGeneration, retirement: createRetirement(renderer) };
+      observeDecodedBaseRenderer('preview', renderer.getContext() as WebGL2RenderingContext);
     }
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, reviewAngle === undefined ? 1.5 : 2));
     renderer.setClearColor(0x000000, 0);
@@ -241,7 +256,7 @@ export function BodyPreview3D({ body, lightingTree, estimatedLighting = true, re
         hostFacts?.scaleHeightM && hostFacts.radiusM ? hostFacts.scaleHeightM / hostFacts.radiusM : null)) : null;
     // Low: the ring is drawn but casts no shadow on its host (no extra program variant).
     const ringShadow = planet && plan.ringShadows ? ringView?.shadow ?? null : null;
-    const writeSurfaceLight = !planet ? null : surface.gas ? configureGasMaterial(material, ringShadow, atmosphereOn ? surface.gas.optics : null)
+    const writeSurfaceLight = !planet ? null : surface.gas ? configureGasMaterial(material, ringShadow, atmosphereOn ? surface.gas.optics : null, gasEmissionColor(surface.gas), gasReliefOf(surface.gas))
       : optics ? configureAtmosphericLighting(material, optics, 'surface', 1, ringShadow, surface.aerosol) : configurePhysicalLighting(material, ringShadow);
     // M3 Priority 4: same recipe, bake (shared cache) and shells as the orrery.
     const terrestrial = needsTerrestrialBake(surface.terrestrial) ? surface.terrestrial : null;
@@ -253,7 +268,9 @@ export function BodyPreview3D({ body, lightingTree, estimatedLighting = true, re
     const terrain = terrestrial ? createTerrestrialTextures(terrestrial, renderer.capabilities.getMaxAnisotropy(), bakePolicy) : null;
     const shells = createTerrestrialShells(surface.cloudDeck, optics, ringShadow, surface.aerosol,
       renderer.capabilities.getMaxAnisotropy(), () => { dirty = true; }, bakePolicy);
-    const sky = optics ? createAtmosphereShell(optics, surface.aerosol) : null;
+    // Issue #102 limb haze: gas giants get the same limb shell, fed by their own column.
+    const skyOptics = optics ?? (planet && surface.gas && atmosphereOn ? gasLimbOptics(surface.gas) : null);
+    const sky = skyOptics ? createAtmosphereShell(skyOptics, optics ? surface.aerosol : null) : null;
     const updatePhysicalLight = !writeSurfaceLight ? null : shells || sky || ringView
       ? (set: DisplayLightSet | null, rotation: THREE.Quaternion | null = null) => {
         writeSurfaceLight(set, rotation); shells?.updateLights(set, rotation); sky?.updateLights(set, rotation); ringView?.updateLights(set, rotation);
@@ -312,12 +329,18 @@ export function BodyPreview3D({ body, lightingTree, estimatedLighting = true, re
     const maxRadius = Math.max(1, ringOuter);
     // M5 Package E (ORR-089): shaded extent in body radii for eclipse culling
     // (same rule as the orrery: surface, cloud deck, atmosphere top, rings).
-    const eclipseBound = Math.max(1, shells?.radius ?? 1, optics ? 1 + optics.topAltitude : 1, ringOuter);
+    const atmosphereBound = skyOptics ? atmospherePhysicalRadius(skyOptics, Math.max(1 + skyOptics.topAltitude, shells?.radius ?? 1)) : 1;
+    const eclipseBound = Math.max(ringOuter, optics ? 1 : shells?.radius ?? 1);
     // An elevated view shows ringless bodies as before; ringed bodies are
     // framed from the same elevation so their complete rings fit (below).
     const cameraDistance = Math.max(2.9, maxRadius * 2.5);
     /** Distance at which a sphere of `radius` fits the narrower field. */
     const fitDistance = (radius: number) => radius / Math.sin(Math.atan(Math.tan(21 * Math.PI / 180) * Math.min(1, camera.aspect)));
+    /** Issue #162 (UI-02): a preview taller than it is wide (the resizable
+     * preview in a narrow inspector) pulls the default viewpoint back so the
+     * body still fits the narrower horizontal field. Exactly 1 for aspect >= 1,
+     * so every previously approved framing is unchanged. Viewpoint only. */
+    const narrowScale = () => Math.sin(21 * Math.PI / 180) / Math.sin(Math.atan(Math.tan(21 * Math.PI / 180) * Math.min(1, camera.aspect)));
     camera.position.set(0, 1.05, cameraDistance);
     camera.lookAt(0, 0, 0);
     const texturePath = surface.texturePath;
@@ -331,12 +354,14 @@ export function BodyPreview3D({ body, lightingTree, estimatedLighting = true, re
     let needsPrepare = false;
     const renderVisibility = observeRenderVisibility(() => { dirty = true; });
     let disposed = false;
+    const gasGpuView = registerGasGpuView(renderer);
+    let gasFirstDraw = false;
     if (surface.stellar) {
       texture = createStellarTexture(surface.stellar, () => { dirty = true; }, renderer.capabilities.getMaxAnisotropy(), bakePolicy);
       material.map = texture;
     } else if (surface.gas) {
-      texture = createGasTexture(surface.gas, () => { dirty = true; }, renderer.capabilities.getMaxAnisotropy(), bakePolicy);
-      material.map = texture;
+      texture = createGasTexture(surface.gas, () => { dirty = true; }, renderer.capabilities.getMaxAnisotropy(), bakePolicy, undefined, gasGpuView);
+      bindGasMap(texture, material);
     } else if (terrain && terrestrial?.mode === 'compose') {
       material.map = terrain.map; material.normalMap = terrain.normalMap; material.roughnessMap = terrain.roughnessMap;
       applyTerrestrialComposition(material, surface.terrestrial, surface.roughness);
@@ -403,6 +428,10 @@ export function BodyPreview3D({ body, lightingTree, estimatedLighting = true, re
       });
     }
 
+    const stopResidencyProbe = registerAuthoredResidencyProbe('preview', renderer, scene, () => [texture, normalTexture, roughnessTexture], () => {
+      const held = surfaceRef.current;
+      return held?.renderer === renderer ? held.retirement.pending() : null;
+    });
     let raf = 0;
     let latestRender = 0;
     let submittedFrames = 0;
@@ -417,12 +446,14 @@ export function BodyPreview3D({ body, lightingTree, estimatedLighting = true, re
       }
       // Package E performance correction: like the orrery, new/changed
       // textures upload within a per-frame budget; the paint waits until done.
-      if (ready && renderVisibility.visible() && uploadTexturesWithinBudget(renderer, scene)) {
+      const canPaint = ready && !suspendedRef.current && renderVisibility.visible() && uploadTexturesWithinBudget(renderer, scene);
+      if (canPaint) {
         const time = timeline.current;
         // App publishes clock samples every ~500 ms; interpolate only over
         // that short gap rather than running a second autonomous clock.
         const elapsed = Math.max(0, Math.min(now - time.sampledAtMs, 750));
-        const pose = spinAt(body.scan, time.utcMs + elapsed * time.warp);
+        const previewUtcMs = advanceSimulationClock(time.utcMs, elapsed, time.warp).utcMs;
+        const pose = spinAt(body.scan, previewUtcMs);
         model.rotation.y = pose.angleRad + (surface.stellar ? (reviewAngle ?? 0) * Math.PI / 180 : 0);
         axis.rotation.z = pose.tiltRad ?? 0;
         // Planets re-light while time runs even without a recorded spin
@@ -435,23 +466,24 @@ export function BodyPreview3D({ body, lightingTree, estimatedLighting = true, re
           // the same UTC. `geometry.physical` is the strict absolute solution.
           const estimates = planetDisplayRef.current === 'exploration' && estimatedLightingRef.current;
           const exposure = exposureOf(estimates);
-          const geometry = lightingTree ? lightingGeometryAt(lightingTree, time.utcMs + elapsed * time.warp, { estimates }) : null;
+          const geometry = lightingTree ? lightingGeometryAt(lightingTree, previewUtcMs, { estimates }) : null;
           if (ringView && !planet) {
             // Ring around a star: the host's own grazing light plus the others.
-            const illumination = lightingTree && exposure && geometry ? computeSystemIllumination(lightingTree, time.utcMs + elapsed * time.warp, body.id, geometry) : null;
+            const illumination = lightingTree && exposure && geometry ? computeSystemIllumination(lightingTree, previewUtcMs, body.id, geometry) : null;
             const lit = illumination && exposure && lightingTree ? starRingLights(lightingTree, illumination, ringView.model, exposure) : null;
             ringView.updateLights(lit ? planetaryDisplay(lit.set, planetDisplayRef.current) : null, inspectorRotation, lit?.hostLight ?? null);
           }
           if (updatePhysicalLight) {
             // One physical solve shared by illumination and eclipses (same UTC as the orrery).
-            const utc = time.utcMs + elapsed * time.warp;
+            const utc = previewUtcMs;
             const physical = geometry?.physical ?? null;
             const illumination = lightingTree && exposure && geometry ? computeSystemIllumination(lightingTree, utc, body.id, geometry) : null;
             lightSet = illumination && exposure ? displayLightSet(illumination, exposure) : null;
             if (lightSet?.lights.length) {
               const eclipsed = withEclipses(planetaryDisplay(lightSet, planetDisplayRef.current), body.id,
                 plan.eclipses && lightingTree && physical && geometry && !(import.meta.env.DEV && renderer.domElement.dataset.eclipseReview === 'off')
-                  ? (physical.get(body.id) ? eclipseBodies(lightingTree, physical) : eclipseBodiesFor(lightingTree, geometry, body.id)) : null, eclipseBound);
+                  ? (physical.get(body.id) ? eclipseBodies(lightingTree, physical) : eclipseBodiesFor(lightingTree, geometry, body.id)) : null,
+                eclipseBound, atmosphereBound);
               updatePhysicalLight(eclipsed, inspectorRotation);
               if (import.meta.env.DEV) renderer.domElement.dataset.eclipses = JSON.stringify({ utcMs: utc, id: body.id,
                 occluders: eclipsed.eclipse?.occluders.map(o => o.id) ?? [], events: eclipseEvents(eclipsed.eclipse ?? null) });
@@ -465,7 +497,7 @@ export function BodyPreview3D({ body, lightingTree, estimatedLighting = true, re
           // orrery, rotated into the inspector frame (spin and tilt cancel,
           // exactly as for planets). No studio lamp: unknown light stays dark.
           const ultracool = surface.stellar?.brownDwarf && lightingTree && exposure
-            ? ultracoolLighting(lightingTree, time.utcMs + elapsed * time.warp, body.id, surface.stellar.family as UltracoolFamily,
+            ? ultracoolLighting(lightingTree, previewUtcMs, body.id, surface.stellar.family as UltracoolFamily,
               surface.stellar.facts.temperatureK, exposure, geometry ?? undefined) : null;
           if (surface.stellar?.brownDwarf) {
             updateStellar?.updateLights(ultracool?.set ?? null, inspectorRotation);
@@ -545,18 +577,24 @@ export function BodyPreview3D({ body, lightingTree, estimatedLighting = true, re
               if (Math.abs(side) > 0.02 && Math.sign(side) !== Math.sign(camera.position.dot(n))) camera.position.addScaledVector(n, -2 * camera.position.dot(n));
               camera.far = Math.max(60, distance + maxRadius * 2);
               camera.updateProjectionMatrix();
-            } else camera.position.set(Math.sin(azimuth) * cameraDistance, 1.05, Math.cos(azimuth) * cameraDistance);
+            } else {
+              const distance = cameraDistance * narrowScale();
+              camera.position.set(Math.sin(azimuth) * distance, 1.05 * narrowScale(), Math.cos(azimuth) * distance);
+            }
             camera.lookAt(0, 0, 0);
           }
           const submitStart = performance.now();
-          updateStellar?.(time.utcMs + elapsed * time.warp, time.warp);
-          stellarEffects?.update(time.utcMs + elapsed * time.warp, time.warp, camera, renderer.domElement.height / renderer.getPixelRatio(), (reviewAngle ?? 0) * Math.PI / 180);
+          updateStellar?.(previewUtcMs, time.warp);
+          stellarEffects?.update(previewUtcMs, time.warp, camera, renderer.domElement.height / renderer.getPixelRatio(), (reviewAngle ?? 0) * Math.PI / 180);
           // M5 Package C QA (DEV): same neutron state hook as the orrery canvas.
           if (import.meta.env.DEV && stellarEffects) { const n = stellarEffects.neutronState(); if (n) renderer.domElement.dataset.neutronEmission = JSON.stringify(n); }
           lens?.update(camera, lensOrigin, 1, renderer.domElement.height / renderer.getPixelRatio(), renderer.toneMappingExposure,
             { skyRotation: (reviewAngle ?? 0) * Math.PI / 180, strength: lensModel?.lensing ? 1 : 0 });
           atmosphereRingCompositor?.update(camera, true);
           if (profiler) profiler.render(scene, camera); else renderer.render(scene, camera);
+          gasFirstDraw = true;
+          if (import.meta.env.DEV) renderer.domElement.dataset.gasBackend = surface.gas && texture ? JSON.stringify({state:texture.userData.gasState,backend:texture.userData.gasBackend ?? 'pending',preview:!!texture.userData.gasPreview}) : '';
+          noteAuthoredUploadDraw(renderer, scene);
           if (import.meta.env.DEV) renderer.domElement.dataset.submittedFrames = String(++submittedFrames);
           if (profiler) {
             renderer.domElement.dataset.cloudBakeMs = String(shells?.bakeMs() ?? 0);
@@ -568,7 +606,7 @@ export function BodyPreview3D({ body, lightingTree, estimatedLighting = true, re
               : terrain.state() === 'failed' ? 'Terrestrial bake failed — see console' : 'Generating terrestrial surface in background…';
           } else if (diagnostics.current && texture) {
             const state = texture.userData.stellarState ?? texture.userData.gasState;
-            const dimensions = texture.image as { width: number; height: number };
+            const dimensions = (material.map ?? texture).image as { width: number; height: number };
             diagnostics.current.textContent = state === 'ready'
               ? `${dimensions.width} × ${dimensions.height} · trilinear mipmaps · ${texture.anisotropy}× AF · bake ${Math.round(texture.userData.bakeMs)} ms · submit ${(performance.now() - submitStart).toFixed(1)} ms (CPU) · draws ${renderer.info.render.calls} · textures ${renderer.info.memory.textures}`
               : state === 'failed' ? 'Texture generation failed — see console'
@@ -581,6 +619,7 @@ export function BodyPreview3D({ body, lightingTree, estimatedLighting = true, re
           dirty = false;
         }
       }
+      gasGpuView.frame(gasFirstDraw && canPaint && !needsPrepare);
       raf = requestAnimationFrame(paint);
     };
     updateRef.current = () => { dirty = true; };
@@ -589,6 +628,12 @@ export function BodyPreview3D({ body, lightingTree, estimatedLighting = true, re
       const height = Math.max(1, hostElement.clientHeight);
       camera.aspect = width / height;
       camera.updateProjectionMatrix();
+      // Default (non-review) stars keep their initial viewpoint direction; only
+      // its distance follows a narrow aspect (UI-02). Planets do this per frame.
+      if (!planet && reviewAngle === undefined && !reviewCloseup) {
+        camera.position.set(0, 1.05, cameraDistance).multiplyScalar(narrowScale());
+        camera.lookAt(0, 0, 0);
+      }
       renderer.setSize(width, height, false);
       dirty = true;
     };
@@ -620,9 +665,13 @@ export function BodyPreview3D({ body, lightingTree, estimatedLighting = true, re
       needsPrepare = true;
     }) : Promise.resolve();
     Promise.all([prepareSceneAsync(renderer, scene, camera, cancelled), lensReady]).then(() => markReady(), () => markReady());
+    // Issue #102: the body's programs are submitted; the gas bake program may follow.
+    gasGpuView.allowPreparation();
     raf = requestAnimationFrame(paint);
     return () => {
       disposed = true;
+      gasGpuView.stop();
+      stopResidencyProbe();
       bakeDemotion.abort(); // this body's queued bakes become background work
       updateRef.current = null;
       cancelAnimationFrame(raf);
@@ -697,12 +746,12 @@ export function BodyPreview3D({ body, lightingTree, estimatedLighting = true, re
         // detail === 0: keyboard (Enter/Space) activation, never a drag.
         if (isPreviewFocusClick(press, { x: event.clientX, y: event.clientY }, event.detail === 0)) onFocusBody();
       }}
-      title={'Center camera and follow ' + body.name}
-      aria-label={'Center camera and follow ' + body.name + ' in the orrery'}>
-      {!spherical && <span className="body-preview-empty">No 3D surface model</span>}
+      title={focusLabel ?? 'Center camera and follow ' + body.name}
+      aria-label={focusLabel ? focusLabel + ' in the orrery' : 'Center camera and follow ' + body.name + ' in the orrery'}>
+      {!spherical && <span className="body-preview-empty">{focusLabel ? 'Barycentre · click to frame its bodies' : 'No 3D surface model'}</span>}
     </button>
     <div className="body-preview-meta" title={note}>{concise}</div>
-    {!inlineModelNotes && chips.length > 0 && <ul className="body-preview-status" aria-label="Model and data status (details under MODEL & DATA NOTES)">
+    {!inlineModelNotes && chips.length > 0 && <ul className="body-preview-status" aria-label="Model and data status (details under Model and data notes)">
       {chips.map(n => <li key={n.id} className={'body-status-chip' + (n.warning ? ' warning' : '') + ' ' + LEGACY_NOTE_CLASS[n.id]}
         title={n.detail} {...dataAttributes(n)}>{n.chip}</li>)}
     </ul>}

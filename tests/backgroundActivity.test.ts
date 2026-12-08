@@ -27,12 +27,12 @@ test('stage progress is measured, bounded and never a fabricated overall percent
 
 test('activity view subscribes, snapshots after subscription, and provides persistent completed status',()=>{
   const view=readFileSync(new URL('../src/ui/BackgroundActivity.tsx',import.meta.url),'utf8');
-  const app=readFileSync(new URL('../src/ui/App.tsx',import.meta.url),'utf8');
   const service=readFileSync(new URL('../src/services/catalog.ts',import.meta.url),'utf8');
   const main=readFileSync(new URL('../src-tauri/src/main.rs',import.meta.url),'utf8');
   const tracker=readFileSync(new URL('../src-tauri/src/background_tasks.rs',import.meta.url),'utf8');
   assert.equal(BACKGROUND_TASK_EVENT,'background-tasks-updated');
-  assert.match(app,/<BackgroundActivity desktop=\{desktop\}\/>/);
+  // Issue #162: the activity control lives in the masthead status cluster.
+  assert.match(readFileSync(new URL('../src/ui/Masthead.tsx',import.meta.url),'utf8'),/<BackgroundActivity desktop=\{desktop\}\/>/);
   assert.match(view,/subscribeBackgroundTasks\(tasks =>/);
   assert.doesNotMatch(view, /@tauri-apps\/api\/event/);
   assert.match(service, /import \{ listen \} from '@tauri-apps\/api\/event'/);

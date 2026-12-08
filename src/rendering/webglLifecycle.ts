@@ -12,6 +12,7 @@
 export interface ReleasableWebGLRenderer {
   dispose(): void;
   forceContextLoss(): void;
+  getContext(): { isContextLost(): boolean };
 }
 
 export function releaseWebGLRenderer(renderer: ReleasableWebGLRenderer): void {
@@ -21,7 +22,9 @@ export function releaseWebGLRenderer(renderer: ReleasableWebGLRenderer): void {
   } finally {
     // WEBGL_lose_context frees the browser-side context slot immediately.
     // The actual WebGLRenderer method safely no-ops if the extension is absent.
-    renderer.forceContextLoss();
+    // A browser-lost context already released its slot. Losing it again
+    // produces INVALID_OPERATION, including during automatic recovery.
+    if (!renderer.getContext().isContextLost()) renderer.forceContextLoss();
   }
 }
 

@@ -7,6 +7,7 @@ import { RING_RECIPE_VERSION, ringModel } from './planetaryRings.ts';
 import { BELT_RECIPE_VERSION, beltProvenanceFacts, beltSystemModel } from './asteroidBelts.ts';
 import type { OrbitingBand } from './orbitingBands.ts';
 import type { BodyNode, BodyTree, RawScan } from './types.ts';
+import { bodyDesignation } from './barycentreName.ts';
 
 const AU_METRES = 149_597_870_700;
 const LIGHT_SECOND_METRES = 299_792_458;
@@ -22,15 +23,9 @@ export interface FactSection {
   title: string;
   facts: BodyFact[];
 }
-export interface BodyInsight {
-  title: string;
-  description: string;
-  provenance: 'Journal' | 'Derived' | 'System comparison';
-}
 export interface BodyReport {
   classification: string;
   sections: FactSection[];
-  insights: BodyInsight[];
 }
 
 const fmt = (value: number, decimals = 2) =>
@@ -196,101 +191,6 @@ function organics(value: unknown): BodyFact[] {
     .map((item, i) => fact('Organic ' + (i + 1), item.name + ' (' + item.stage + ')'));
 }
 
-function systemInsights(node: BodyNode, tree: BodyTree): BodyInsight[] {
-  const insights: BodyInsight[] = [];
-  const scan = node.scan;
-  if (isAsteroidBeltCluster(node)) insights.push({
-    title: 'Asteroid belt cluster',
-    description: 'The journal identifies this as a belt cluster, not a planet or moon. ' +
-      'Its location is represented by the parent belt when radial data is available.',
-    provenance: 'Journal'
-  });
-  const terraform = terraformingLabel(textField(scan, 'TerraformState'));
-  if (terraform) insights.push({
-    title: terraform, description: 'Terraforming state recorded in the journal.',
-    provenance: 'Journal'
-  });
-  if (scan.TidalLock === true) insights.push({
-    title: 'Tidally locked', description: 'The body is recorded as tidally locked.',
-    provenance: 'Journal'
-  });
-  const volcanism = textField(scan, 'Volcanism');
-  if (volcanism && !/^(none|no volcanism)$/i.test(volcanism)) insights.push({
-    title: 'Volcanic activity', description: volcanism, provenance: 'Journal'
-  });
-  const bands = orbitingBands(scan);
-  if (bands.rings.length) insights.push({
-    title: 'Ringed body', description: fmt(bands.rings.length, 0) +
-      ' confirmed ring band(s) recorded.', provenance: 'Journal'
-  });
-  if (bands.asteroidBelts.length) insights.push({
-    title: 'Asteroid belts', description: fmt(bands.asteroidBelts.length, 0) +
-      ' asteroid belt(s) recorded; these are not planetary rings.', provenance: 'Journal'
-  });
-  if (bands.unclassified.length) insights.push({
-    title: 'Unclassified orbital structures',
-    description: fmt(bands.unclassified.length, 0) +
-      ' Scan.Rings record(s) without a recognizable Ring/Belt name; type not assumed.',
-    provenance: 'Journal'
-  });
-  const reportedSignals = [
-    ...listObjects(scan.FSSSignals),
-    ...listObjects(scan.SAAObservations).flatMap(row => listObjects(row.Signals))
-  ];
-  const signalNames = reportedSignals.map(row => textField(row, 'Type_Localised') ??
-    textField(row, 'Type') ?? '').join(' ').toLowerCase();
-  if (signalNames.includes('biological')) insights.push({
-    title: 'Biological signals', description: 'Biological signatures were recorded by FSS or surface scanning.',
-    provenance: 'Journal'
-  });
-  if (organics(scan.OrganicObservations).length) insights.push({
-    title: 'Organic specimens recorded', description:
-      fmt(organics(scan.OrganicObservations).length, 0) +
-      ' distinct organic varieties have journal entries.',
-    provenance: 'Journal'
-  });
-  if (node.orbit.geometry && node.orbit.geometry.eccentricity >= 0.5) insights.push({
-    title: 'Highly eccentric orbit', description: 'Recorded orbital eccentricity is ' +
-      fmt(node.orbit.geometry.eccentricity, 3) + ' (threshold: 0.5).', provenance: 'Derived'
-  });
-
-  // Compare only bodies with recorded measurements, never unknown catalog
-  // entries. This reports an observation among scans, not a universal record.
-  const scanned = [...tree.nodes.values()].filter(body => !body.inferred);
-  function rank(
-    key: string, predicate: (body: BodyNode) => boolean,
-    title: string, highest: boolean
-  ): void {
-    const candidates = scanned.filter(predicate)
-      .map(body => ({ id: body.id, value: numberField(body.scan, key) }))
-      .filter((row): row is { id: number; value: number } => row.value !== null);
-    if (candidates.length < 2) return;
-    const sorted = candidates.sort((a, b) => highest ? b.value - a.value : a.value - b.value);
-    if (sorted[0].id === node.id && sorted[0].value !== sorted[1].value) {
-      insights.push({ title, description: 'Among ' + candidates.length +
-        ' bodies with recorded ' + key + ' in this system.',
-        provenance: 'System comparison' });
-    }
-  }
-  rank('Radius', body => body.kind === node.kind && body.kind !== 'Barycentre',
-    'Largest scanned ' + (node.kind === 'Star' ? 'star' : 'world'), true);
-  rank('SurfaceTemperature', body => body.kind === node.kind && body.kind !== 'Barycentre',
-    'Hottest scanned ' + (node.kind === 'Star' ? 'star' : 'world'), true);
-  rank('SurfaceTemperature', body => body.kind === node.kind && body.kind !== 'Barycentre',
-    'Coldest scanned ' + (node.kind === 'Star' ? 'star' : 'world'), false);
-  if (node.kind === 'Planet') {
-    rank('SurfaceGravity', body => body.kind === 'Planet',
-      'Highest-gravity scanned world', true);
-    rank('MassEM', body => body.kind === 'Planet',
-      'Most massive scanned world', true);
-  }
-  if (node.kind === 'Star') {
-    rank('StellarMass', body => body.kind === 'Star',
-      'Most massive scanned star', true);
-  }
-  return insights;
-}
-
 function bandFacts(bands: OrbitingBand[], type: 'Ring' | 'Belt' | 'Unclassified'): BodyFact[] {
   const facts: BodyFact[] = [];
   for (const [index, band] of bands.entries()) {
@@ -426,7 +326,8 @@ export function buildBodyReport(node: BodyNode, tree: BodyTree): BodyReport {
 
   const orbital: BodyFact[] = [];
   const parent = node.parentId === null ? null : tree.nodes.get(node.parentId);
-  orbital.push(fact('Parent', parent?.name ?? (node.parentId === null
+  // Issue #178 C: a barycentre parent is named after its members, not "Unknown body".
+  orbital.push(fact('Parent', (parent && parent.kind === 'Barycentre' ? bodyDesignation(tree, parent).short : parent?.name) ?? (node.parentId === null
     ? 'System reference' : 'Unresolved parent')));
   orbital.push(fact('Orbit data', node.orbit.quality === 'full' ? 'Geometry and phase available'
     : node.orbit.quality === 'geometryOnly' ? 'Geometry only; position unverified'
@@ -506,6 +407,5 @@ export function buildBodyReport(node: BodyNode, tree: BodyTree): BodyReport {
   signals.push(...organics(scan.OrganicObservations));
   pushSection('SIGNALS & ORGANIC LIFE', signals);
 
-  return { classification: bodyClassLabel(node, tree.nodes), sections,
-    insights: systemInsights(node, tree) };
+  return { classification: bodyClassLabel(node, tree.nodes), sections };
 }

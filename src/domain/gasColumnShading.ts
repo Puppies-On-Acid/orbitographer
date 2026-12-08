@@ -1,4 +1,5 @@
 import type { Rgb } from './atmosphereOptics.ts';
+import { GAS_DISPLAY_LIMITS } from './gasGiantPhysics.ts';
 import type { GasColumnOptics } from './gasGiantPhysics.ts';
 
 /**
@@ -13,7 +14,9 @@ import type { GasColumnOptics } from './gasGiantPhysics.ts';
  *     single scattering of a homogeneous layer above a Lambertian deck
  *     (Chandrasekhar 1960; thin limit omega P tau / (4 mu)).
  * m = airmass(mu) = 1 / sqrt(mu^2 + 1/cap^2): plane-parallel 1/mu, capped by
- * the spherical shell (cap = sqrt(pi R / 2H)) so the limb stays finite.
+ * the spherical shell (cap = sqrt(pi R / 2H)) so the limb stays finite. The view
+ * path m of drawn giants uses the DISPLAY H of their limb shell (`limbAirmassCap`,
+ * gasLimbHaze.ts, gas-column-5); the incidence path m0 keeps the physical cap.
  *
  * Nadir anchoring: the baked cloud map is the approved appearance seen
  * straight down. The deck albedo is solved so that at nadir (mu = mu0 = 1,
@@ -32,8 +35,31 @@ import type { GasColumnOptics } from './gasGiantPhysics.ts';
  * Scattering of the layer fades in over mu0 in [0, TWILIGHT_MU0] so the
  * self-shadowed night side receives none.
  */
-export const GAS_COLUMN_SHADING_VERSION = 'gas-column-2';
+// gas-column-5 (Issue #102 limb haze): the VIEW-path airmass cap is the display
+// geometry shared with the limb shell (gasLimbHaze.ts, `limbAirmassCap`); the
+// incidence path keeps the physical cap (accepted terminator); formula unchanged.
+export const GAS_COLUMN_SHADING_VERSION = 'gas-column-5';
 export const TWILIGHT_MU0 = 0.02;
+
+/**
+ * gas-column-3 (Issue #102): illustrative localized emission (fictional game
+ * lore: rare bioluminescent upper-cloud radioplankton; exact radiance and
+ * spectrum UNMEASURED). The map's alpha packs a mask (1 - alpha); emission is
+ * added AFTER reflected light, so it is independent of stellar irradiance,
+ * eclipses and ring shadows, and is attenuated only by the column above it
+ * along the VIEW path. With mask 0 (every non-emissive map) it is exactly zero.
+ * Radiance is in display units relative to the reference exposure (the
+ * display key irradiance is 5): calibrate against in-game observations.
+ */
+export const GGG_EMISSION_RADIANCE = 0.3;
+export function gasColumnEmission(mask: number, emissionLinear: Rgb, scale: number, optics: GasColumnOptics | null, muRaw: number): Rgb {
+  const extinction = optics?.extinctionTau ?? [0, 0, 0];
+  const m = gasAirmass(Math.max(muRaw, 0), optics ? viewCap(optics) : GAS_DISPLAY_LIMITS.defaultAirmassCap);
+  return [0, 1, 2].map(i => mask * scale * emissionLinear[i] * Math.exp(-extinction[i] * m)) as unknown as Rgb;
+}
+
+/** View-path airmass cap (gas-column-5): the limb shell's display geometry when set. */
+export const viewCap = (optics: GasColumnOptics) => optics.limbAirmassCap ?? optics.airmassCap;
 
 export function gasAirmass(mu: number, cap: number): number {
   // Same finite floor as the GLSL (a star on the horizon must not yield NaN).
@@ -59,14 +85,14 @@ export function gasLayerScatter(optics: GasColumnOptics, m0: number, m: number, 
 
 /** Per-body constants (uploaded as uniforms): nadir scatter and transmission. */
 export function gasNadir(optics: GasColumnOptics): { scatter: Rgb; transmission: Rgb } {
-  const m = gasAirmass(1, optics.airmassCap);
+  const m0 = gasAirmass(1, optics.airmassCap), m = gasAirmass(1, viewCap(optics));
   return {
-    scatter: gasLayerScatter(optics, m, m, -1),
-    transmission: optics.extinctionTau.map(t => Math.exp(-t * 2 * m)) as unknown as Rgb
+    scatter: gasLayerScatter(optics, m0, m, -1),
+    transmission: optics.extinctionTau.map(t => Math.exp(-t * (m0 + m))) as unknown as Rgb
   };
 }
 
-/** Largest share of the family's cloud albedo the layer may supply at nadir. */
+/** Largest share of the giant's mean cloud albedo the layer may supply at nadir. */
 export const MAP_CONSISTENCY_FRACTION = 0.5;
 
 /**
@@ -103,7 +129,7 @@ export function gasColumnReflectance(mapAlbedo: Rgb, mu0Raw: number, muRaw: numb
   const mu0 = Math.max(mu0Raw, 0), mu = Math.max(muRaw, 0);
   if (!optics) return mapAlbedo.map(a => a * mu0) as unknown as Rgb;
   const nadir = gasNadir(optics);
-  const m0 = gasAirmass(mu0, optics.airmassCap), m = gasAirmass(mu, optics.airmassCap);
+  const m0 = gasAirmass(mu0, optics.airmassCap), m = gasAirmass(mu, viewCap(optics));
   const scatter = gasLayerScatter(optics, m0, m, cosScatter);
   const twilight = smoothstep(0, TWILIGHT_MU0, mu0);
   return [0, 1, 2].map(i => {

@@ -11,7 +11,9 @@ import { useTerrestrialLibrary } from './terrestrialView.ts';
 import { useRenderFeatures } from './renderFeatureView.ts';
 import { renderPlan } from '../domain/renderFeatures.ts';
 import { CRATER_MODEL_VERSION } from '../domain/craters.ts';
-import { clearCloudCache, cloudCacheUsage, trimTerrestrialCache } from './terrestrialTextureCache.ts';
+import { atmospherePhysicalRadius } from '../domain/atmosphereOptics.ts';
+import { clearCloudCache, cloudCacheUsage, observeDecodedBaseRenderer, trimTerrestrialCache } from './terrestrialTextureCache.ts';
+import { canLookUpMaterials, setTerrestrialPersistenceSuspended, terrainResearch } from './terrestrialPersistence.ts';
 import { applyTerrestrialComposition, createTerrestrialShells, createTerrestrialTextures, needsTerrestrialBake } from './terrestrialMaterial.ts';
 import type { TerrestrialShells, TerrestrialTextures } from './terrestrialMaterial.ts';
 import { configureAtmosphericLighting, createAtmosphereShell } from './atmosphereMaterial.ts';
@@ -37,14 +39,17 @@ import type { EnvironmentFit } from '../domain/youngStarEnvironment.ts';
 import * as THREE from 'three';
 import { createRenderDiagnostics } from './renderDiagnostics.ts';
 import { releaseWebGLRenderer, resetSceneDiagnostics } from './webglLifecycle.ts';
-import { loadDecodedTexture, uploadsDrained, uploadTexturesWithinBudget } from './uploadBudget.ts';
+import { clearIdleAuthoredTextures, createAuthoredEvictionProbe, loadDecodedTexture, noteAuthoredUploadDraw, registerAuthoredResidencyProbe, retainIdleAuthoredTexture, takeIdleAuthoredTexture, uploadsDrained, uploadTexturesWithinBudget } from './uploadBudget.ts';
 import { compileSubmissionsDrained, createRetirement, prepareSceneAsync } from './scenePreparation.ts';
 import type { Retirement } from './scenePreparation.ts';
 import { observeRenderVisibility } from './renderVisibility.ts';
 import { installOrbitGestures } from './orbitGestures.ts';
 import { createOrientationGizmo } from './orientationGizmo.ts';
 import { classifyAppearance } from '../domain/appearance.ts';
-import { configureGasMaterial, createGasTexture, gasTextureKey } from './gasMaterial.ts';
+import { bindGasMap, configureGasMaterial, gasEmissionColor, gasReliefOf, createGasTexture, gasTextureKey } from './gasMaterial.ts';
+import { gasLimbOptics } from '../domain/gasLimbHaze.ts';
+import { registerGasGpuView, releaseLiveGasRenderer } from './gasGpuLive.ts';
+import { gasGpuSubmissionPending } from './gasGpuPrototype.ts';
 import { configureStellarMaterial, createStellarTexture, createStellarEffects } from './stellarMaterial.ts';
 import type { StellarMaterialUpdate } from './stellarMaterial.ts';
 import { ultracoolLighting, ultracoolSummary } from './ultracoolLighting.ts';
@@ -76,16 +81,17 @@ import { beltNameForCluster, isAsteroidBeltCluster } from '../domain/orbitingBan
 import { beltClearance, beltDisplayMapping, beltSpriteRadius } from '../domain/asteroidBeltPlaceholder.ts';
 import { applySystemParticleBudget, beltParticles, beltSystemModel } from '../domain/asteroidBelts.ts';
 import type { ResolvedBelt } from '../domain/asteroidBelts.ts';
-import { createBeltBoundsGeometry, createBeltView } from './asteroidBeltView.ts';
+import { createBeltView } from './asteroidBeltView.ts';
 import type { BeltView } from './asteroidBeltView.ts';
 import { beltLightInputs } from './asteroidBeltShading.ts';
 import { beltPlaneForHost } from '../domain/beltOrientation.ts';
 import { offsetAtE } from '../domain/kepler.ts';
 import { buildSystemDisplayScaleContext, mapParentOffset, type SystemDisplayScaleContext } from '../domain/visualScaleV2.ts';
-import { advanceClock } from '../domain/clock.ts';
+import { advanceSimulationClock } from '../domain/clock.ts';
+import { isSupportedSimulationTime } from '../domain/eliteTime.ts';
 import {
   LAYOUT_EASE_MS, blendHierarchyPositions, blendPathVertices,
-  cameraFlightDuration, cameraFlightPose, hasNewPositionedBody,
+  cameraFlightDuration, cameraFlightPose,
   motionEase, overviewCameraDistance, scaleContextChanged,
   scanOverviewFlightDuration
 } from '../domain/layoutMotion.ts';
@@ -94,7 +100,9 @@ import {
   bodyRadiusInScene, displayOffset, metresPerLinearUnit, ringDisplayMapping,
   type BodySizeMode, type DistanceMode
 } from '../domain/displayScale.ts';
-import { followAfterInspect, inspectCancelsFlight } from '../domain/bodySelection.ts';
+import { followAfterInspect, inspectCancelsFlight, SceneCommandQueue } from '../domain/bodySelection.ts';
+import { barycentreMemberBodies, groupCameraDistance, groupFrame } from '../domain/groupFraming.ts';
+import { bodyDesignation } from '../domain/barycentreName.ts';
 import type { CameraIntent } from '../domain/bodySelection.ts';
 import { isManualPanDrag, isSceneBodyPick, labelActivation, nearestTinyBodyPick, panSpeedForCloseView } from '../domain/cameraInteraction.ts';
 import { layoutSceneLabels } from '../domain/sceneLabels.ts';
@@ -141,7 +149,10 @@ type SceneProps = {
   resetOrientationToken?: number;
   seekRequest: { utcMs: number; revision: number } | null;
   onSelect: (id: number) => void;
+  /** Issue #178 C: a barycentre focus framed `framed` of its `total` member bodies. */
+  onGroupFrame?: (barycentreId: number, result: { framed: number; total: number }) => void;
   onTime: (utcMs: number) => void;
+  onTimeLimit?: () => void;
   /** Orrery room for each enabled young-star environment (inspector notice). */
   onEnvironmentFit?: (fits: Record<number, EnvironmentFit>) => void;
   /**
@@ -172,7 +183,6 @@ type SceneProps = {
 type SceneObject = {
   group: THREE.Group;
   body: THREE.Mesh;
-  selectedRing: THREE.Group;
   sourceRadiusMetres: number | null;
   isMoon: boolean;
   siblingMoons: number;
@@ -184,6 +194,10 @@ type SceneObject = {
   /** Display body radius multiplier: black-hole shadow / journal radius. */
   radiusFactor: number;
   symbolic?: boolean;
+  /** Issue #162 (UI-06): an approximate-geometry construction marker (a
+   * barycentre or inferred node placed by the schematic), not a body. It is
+   * shown with the orbit lines and hidden with them. */
+  geometryMarker?: boolean;
 };
 type OrbitLine = { line: THREE.LineLoop; parentId: number | null };
 
@@ -206,6 +220,9 @@ type CameraFlight = {
   fromTarget: THREE.Vector3;
   direction: THREE.Vector3;
   standoff: number;
+  /** Issue #178 C: a barycentre group flight eases towards the CURRENT
+   * centre of these member bodies (bodyId is null). */
+  group?: number[];
 };
 type OrientationMotion = {
   from: THREE.Quaternion;
@@ -226,6 +243,8 @@ type SceneContinuity = {
   minDistance: number;
   maxDistance: number;
   trackedId: number | null;
+  /** Issue #178 C: the barycentre group the camera follows (members' centre). */
+  trackedGroup?: { id: number; members: number[] } | null;
   cameraFlight: CameraFlight | null;
   cameraQuaternion: THREE.Quaternion;
   cameraRotation: CameraRotationMode;
@@ -407,16 +426,43 @@ function releaseOrrerySurface(surface: OrrerySurface) {
   // context this waits (bounded) for programs still linking; after context
   // loss it runs at once.
   surface.retirement.teardown(() => {
+    clearIdleAuthoredTextures(renderer, true);
     releaseGalacticSkyKit(renderer);
     releaseLensSkyKit(renderer);
-    releaseWebGLRenderer(renderer);
+    void releaseLiveGasRenderer(renderer).finally(() => releaseWebGLRenderer(renderer));
   });
+}
+
+function buildSceneInSlices(
+  build: (onAbandon: (release: () => void) => void) => Generator<void, (() => void) | undefined>,
+) {
+  let release: (() => void) | undefined;
+  const steps = build(rollback => { release = rollback; });
+  const step = () => {
+    const deadline = performance.now() + 12;
+    do {
+      const next = steps.next();
+      if (next.done) {
+        release = next.value;
+        return;
+      }
+    } while (performance.now() < deadline);
+    task = window.setTimeout(step, 0);
+  };
+  // Leave the React commit before constructing models so input and layout
+  // work do not share a task with orbit geometry and ring profiles.
+  let task = window.setTimeout(step, 0);
+  return () => {
+    window.clearTimeout(task);
+    steps.return(undefined);
+    release?.();
+  };
 }
 
 export function OrreryScene({
   tree, workspaceView = 'orrery', schematicLayout, estimatedLighting = true, selectedId, warp, distanceMode, bodySizeMode, showOrbitLines, showBodyLabels,
   surfaceMode, precisionPair, focusToken, cameraIntent = 'focus', resetTimeToken, fitSystemToken = 0,
-  cameraRotation = 'unrestricted', resetOrientationToken = 0, seekRequest, onSelect, onTime, onEnvironmentFit,
+  cameraRotation = 'unrestricted', resetOrientationToken = 0, seekRequest, onSelect, onGroupFrame, onTime, onTimeLimit, onEnvironmentFit,
   galacticContext = null, skyLayers = NO_SKY_LAYERS, skyLayersFor, reviewAtmosphere = true,
   reviewRings = true, reviewBelts = true, reviewView
 }: SceneProps) {
@@ -461,11 +507,18 @@ export function OrreryScene({
   // Replaced only after a context loss (webglGeneration) or on unmount.
   const surfaceRef = useRef<OrrerySurface | null>(null);
   const selectedRef = useRef(selectedId);
+  const sceneCommands = useRef(new SceneCommandQueue({
+    address: tree.address, id: selectedId, revision: 0,
+    intent: cameraIntent, fitRevision: 0, resetRevision: 0, seek: null
+  }));
   const workspaceViewRef = useRef(workspaceView);
   const warpRef = useRef(warp);
   const modeRef = useRef<DistanceMode>(distanceMode);
   const sizeRef = useRef<BodySizeMode>(bodySizeMode);
   const rotationModeRef = useRef(cameraRotation);
+  const requestedDistanceMode = useRef(distanceMode);
+  const requestedSizeMode = useRef(bodySizeMode);
+  const requestedOrientationReset = useRef(resetOrientationToken);
   const appliedOrientationReset = useRef(0);
   const orbitLinesRef = useRef(showOrbitLines);
   const precisionPairRef = useRef(precisionPair);
@@ -476,10 +529,14 @@ export function OrreryScene({
   // camera pose and projection so that the new scene begins without a jump.
   const continuityRef = useRef<SceneContinuity | null>(null);
   const onSelectRef = useRef(onSelect);
+  const onGroupFrameRef = useRef(onGroupFrame);
+  onGroupFrameRef.current = onGroupFrame;
   const onTimeRef = useRef(onTime);
+  const onTimeLimitRef = useRef(onTimeLimit);
   const sceneActions = useRef<{
     select: (id: number | null, focus?: boolean) => void;
     inspect: (id: number | null) => void;
+    observe: (id: number | null) => void;
     resetNow: () => void;
     fitSystem: () => void;
     resetOrientation: () => void;
@@ -496,13 +553,9 @@ export function OrreryScene({
     setSky: (view: SkyView) => void;
     setSkyLayers: (layers: readonly SkyBakeLayer[]) => void;
   } | null>(null);
-  // A repeated focus request on the already-selected body restores tracking;
-  // an inspect request highlights it without moving the camera.
-  useEffect(() => {
-    selectedRef.current = selectedId;
-    if (cameraIntent === 'inspect') sceneActions.current?.inspect(selectedId);
-    else sceneActions.current?.select(selectedId);
-  }, [selectedId, focusToken, cameraIntent]);
+  // Update bake priority and the initial selection before a replacement scene is
+  // built. Camera commands must instead be delivered AFTER that scene exists.
+  useEffect(() => { selectedRef.current = selectedId; }, [selectedId]);
   // Changing playback speed only changes rate, never the simulated epoch.
   useEffect(() => { warpRef.current = warp; }, [warp]);
   useEffect(() => {
@@ -515,8 +568,14 @@ export function OrreryScene({
     workspaceViewRef.current = workspaceView;
     sceneActions.current?.setWorkspaceView(workspaceView);
   }, [workspaceView]);
-  useEffect(() => { sceneActions.current?.setMode(distanceMode); }, [distanceMode]);
-  useEffect(() => { sceneActions.current?.setSizeMode(bodySizeMode); }, [bodySizeMode]);
+  useEffect(() => {
+    requestedDistanceMode.current = distanceMode;
+    sceneActions.current?.setMode(distanceMode);
+  }, [distanceMode]);
+  useEffect(() => {
+    requestedSizeMode.current = bodySizeMode;
+    sceneActions.current?.setSizeMode(bodySizeMode);
+  }, [bodySizeMode]);
   useEffect(() => {
     orbitLinesRef.current = showOrbitLines;
     sceneActions.current?.setOrbitLines(showOrbitLines);
@@ -550,31 +609,22 @@ export function OrreryScene({
     sceneActions.current?.setSkyLayers(skyLayers);
   }, [skyLayers, skyLayersFor]);
   useEffect(() => {
-    if (resetTimeToken > 0) sceneActions.current?.resetNow();
-  }, [resetTimeToken]);
-  useEffect(() => {
-    if (fitSystemToken > 0) sceneActions.current?.fitSystem();
-  }, [fitSystemToken]);
-  useEffect(() => {
     rotationModeRef.current = cameraRotation;
     sceneActions.current?.setCameraRotation(cameraRotation);
   }, [cameraRotation]);
   useEffect(() => {
+    requestedOrientationReset.current = resetOrientationToken;
     if (!sceneActions.current || resetOrientationToken === appliedOrientationReset.current) return;
     sceneActions.current.resetOrientation();
     appliedOrientationReset.current = resetOrientationToken;
   }, [resetOrientationToken]);
-  useEffect(() => {
-    if (!seekRequest) return;
-    simulatedUtcRef.current = seekRequest.utcMs;
-    sceneActions.current?.seekTime(seekRequest.utcMs);
-  }, [seekRequest]);
   useEffect(() => { onSelectRef.current = onSelect; }, [onSelect]);
   useEffect(() => { onTimeRef.current = onTime; }, [onTime]);
+  useEffect(() => { onTimeLimitRef.current = onTimeLimit; }, [onTimeLimit]);
   const onEnvironmentFitRef = useRef(onEnvironmentFit);
   useEffect(() => { onEnvironmentFitRef.current = onEnvironmentFit; }, [onEnvironmentFit]);
 
-  useEffect(() => {
+  useEffect(() => buildSceneInSlices(function* (onAbandon) {
     const element = host.current;
     if (!element) return;
     // Rebuilding the same system preserves its timeline; switching systems
@@ -613,6 +663,7 @@ export function OrreryScene({
     }
       surfaceRef.current = { renderer, generation: webglGeneration, retirement: createRetirement(renderer) };
       maxPointSizeOf(renderer); // once, with the new context (GPU process idle)
+      observeDecodedBaseRenderer('orrery', renderer.getContext() as WebGL2RenderingContext);
     }
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.setClearColor(SCENE_BACKGROUND);
@@ -702,9 +753,26 @@ export function OrreryScene({
     const atmosphereOn = reviewAtmosphere && plan.atmospheres;
     // Low / Lightweight: no terrestrial bakes are used, so release the cached
     // 2K bake arrays (up to the 256 MiB budget) instead of holding them.
+    setTerrestrialPersistenceSuspended(plan.minimal);
     if (plan.minimal) trimTerrestrialCache(0);
+    if (plan.minimal) clearIdleAuthoredTextures(renderer);
     if (!plan.clouds) clearCloudCache();
     const tracker = new Map<number, SceneObject>();
+    // Issue #178 C: the members' displayed positions (LOCAL frame) and
+    // extents; members without a known position are left out, never invented.
+    const groupPoints = (members: readonly number[]) => members.flatMap(memberId => {
+      const item = tracker.get(memberId);
+      if (!item || !item.group.visible || item.geometryMarker) return [];
+      const rings = item.rings.map(ring => ring.outerDisplayRadius());
+      const extent = Math.max(item.body.visible ? item.body.scale.x : 0, ...rings);
+      return [{ x: item.group.position.x, y: item.group.position.y, z: item.group.position.z, extent }];
+    });
+    const groupCentre = (members: readonly number[]) => {
+      const frame = groupFrame(groupPoints(members));
+      return frame ? new THREE.Vector3(frame.centre.x, frame.centre.y, frame.centre.z) : null;
+    };
+    const geometryMarkers = import.meta.env.DEV ? new Array<THREE.Group>() : null;
+    let reportedMarkers = -1;
     const paths = new Map<number, OrbitLine>();
     const pickables: THREE.Mesh[] = [];
     const linearMetresPerUnit = Math.max(metresPerLinearUnit(tree), schematicLayout?.linearMetresPerUnit ?? 0);
@@ -725,7 +793,10 @@ export function OrreryScene({
           ...previousScene.cameraFlight,
           fromPosition: previousScene.cameraFlight.fromPosition.clone(),
           fromTarget: previousScene.cameraFlight.fromTarget.clone(),
-          direction: previousScene.cameraFlight.direction.clone()
+          direction: previousScene.cameraFlight.direction.clone(),
+          // A group flight follows the rebuilt tree's members (R178 M6).
+          ...(previousScene.cameraFlight.group && previousScene.trackedGroup
+            ? { group: barycentreMemberBodies(tree, previousScene.trackedGroup.id) } : {})
         }
       : null;
     let orientationMotion = previousScene?.orientationMotion ?? null;
@@ -752,8 +823,17 @@ export function OrreryScene({
       Math.min(3.5 * radius, 1.4 * (scaleContext.families.get(hostId)?.innerScene ?? 8))
     );
     let trackedId: number | null = previousScene?.trackedId ?? null;
+    // Issue #178 C: following a barycentre group keeps its members' centre
+    // fixed on screen. Every path that releases a body follow releases it too.
+    let trackedGroup: { id: number; members: number[] } | null = previousScene?.trackedGroup
+      ? { id: previousScene.trackedGroup.id, members: barycentreMemberBodies(tree, previousScene.trackedGroup.id) } : null;
     const textures = new Map<string, THREE.Texture>();
+    const gasGpuView = registerGasGpuView(renderer);
+    let gasFirstDraw = false;
+    const authoredEviction = createAuthoredEvictionProbe(renderer, scene, undefined, undefined,
+      texture => !plan.minimal && retainIdleAuthoredTexture(renderer, texture, textures));
     let dirty = true;
+    let prev = performance.now();
     // Set when a material's shader variant changes after preparation (e.g. a
     // terrestrial overlay bake swaps in its maps): the frame loop compiles the
     // new variant asynchronously before drawing again, never inside a frame.
@@ -770,6 +850,11 @@ export function OrreryScene({
       if (path === null) return null;
       const cached = textures.get(path);
       if (cached) return cached;
+      const reused = !plan.minimal ? takeIdleAuthoredTexture(renderer, path, dataMap) : null;
+      if (reused) {
+        textures.set(path, reused); // exclusive ownership, no needsUpdate or second decode
+        return reused;
+      }
       // Package B-R: decoded off the main thread before it is marked for upload.
       const loaded = loadDecodedTexture(path, () => { dirty = true; }, () => { dirty = true; });
       // Normal and roughness are linear data, never sRGB albedo.
@@ -795,13 +880,14 @@ export function OrreryScene({
     // still-queued jobs drop to background (`bakeDemotion`, fired in cleanup)
     // instead of keeping scene priority until the scene is finally released.
     const bakeDemotion = new AbortController();
+    const firstDraw = terrainResearch || canLookUpMaterials() ? new AbortController() : undefined;
     const bakePolicy = (id: number): BakePolicy => ({ priority: BAKE_PRIORITY.scene,
       rank: id === selectedRef.current ? BAKE_RANK.selected : BAKE_RANK.normal, demote: bakeDemotion.signal });
     const terrainFor = (recipe: TerrestrialRecipe, id: number) => {
       const key = recipe.surfaceKey ?? recipe.key;
       let terrain = terrains.get(key);
       if (!terrain) {
-        terrain = createTerrestrialTextures(recipe, renderer.capabilities.getMaxAnisotropy(), bakePolicy(id));
+        terrain = createTerrestrialTextures(recipe, renderer.capabilities.getMaxAnisotropy(), bakePolicy(id), firstDraw?.signal);
         terrain.onSettled(() => { dirty = true; });
         terrains.set(key, terrain);
       }
@@ -811,7 +897,7 @@ export function OrreryScene({
     const physicalLights = new Map<number, (set: DisplayLightSet | null) => void>();
     // M5 Package E (ORR-089): shaded extent of each planet/moon in its own
     // radii (surface, cloud deck, atmosphere top, rings) for eclipse culling.
-    const eclipseBounds = new Map<number, number>();
+    const eclipseBounds = new Map<number, { solidAndRings: number; atmosphere: number }>();
     // M3 Priority 6: rings around STARS are lit by the host itself (grazing)
     // plus the other stars; ring models are kept for DEV diagnostics.
     const starRingViews = new Map<number, RingSystemView>();
@@ -831,16 +917,8 @@ export function OrreryScene({
     const sphere = new THREE.SphereGeometry(1, 40, 24);
     const allMaterials: THREE.Material[] = [];
     const freeGeometry: THREE.BufferGeometry[] = [];
-    // Four understated camera-facing gold arcs replace the old transparent
-    // wireframe sphere/grid. Share one small geometry and material across
-    // all bodies; only the selected group's arcs are visible.
-    const selectionArc = new THREE.RingGeometry(1.14, 1.165, 24, 1, -0.23, 0.46);
-    const selectionMaterial = new THREE.MeshBasicMaterial({
-      color: 0xe5b677, side: THREE.DoubleSide, transparent: true,
-      opacity: 0.7, depthWrite: false, depthTest: true
-    });
-    allMaterials.push(selectionMaterial);
-    freeGeometry.push(selectionArc);
+    // Issue #177 (owner decision 2026-12-06): no persistent selection reticle.
+    // The Body Inspector and the hierarchy row identify the selected body.
     // M3 Priority 8: resolve every host's recorded belts first so one
     // per-system particle budget is shared (pools are cached per belt).
     const beltPlan = new Map<number, ResolvedBelt[]>();
@@ -853,8 +931,6 @@ export function OrreryScene({
       const budgeted = applySystemParticleBudget(all.map(entry => entry.belt));
       all.forEach((entry, index) => beltPlan.set(entry.hostId, [...(beltPlan.get(entry.hostId) ?? []), budgeted[index]]));
     }
-    const beltBounds = createBeltBoundsGeometry();
-    freeGeometry.push(beltBounds);
     const maxPointSize = maxPointSizeOf(renderer);
     const beltHosts = new Map<number, BeltView[]>();
     // EXAG host radius in scene units, for the (non-star) legacy belt curve.
@@ -894,7 +970,45 @@ export function OrreryScene({
       }
       return new THREE.Mesh(symbolicGeometry, symbolicMaterial);
     };
+    const disposeModels = () => {
+      sphere.dispose();
+      haloMap.dispose();
+      for (const texture of textures.values()) texture.dispose();
+      for (const terrain of terrains.values()) terrain.dispose();
+      for (const shells of terrainShells) shells.dispose();
+      for (const sky of atmosphereShells) sky.dispose();
+      for (const item of tracker.values()) for (const ring of item.rings) ring.dispose();
+      for (const views of beltHosts.values()) for (const view of views) view.dispose();
+      for (const geometry of freeGeometry) geometry.dispose();
+      for (const material of allMaterials) material.dispose();
+      for (const effects of stellarEffects.values()) effects.dispose();
+    };
+    let disposed = false;
+    const onWebglContextLost = (event: Event) => {
+      event.preventDefault();
+      if (disposed) return;
+      // A renderer-specific failure must not reset system identity or UTC.
+      clearIdleAuthoredTextures(renderer, true);
+      console.warn('Orbitographer: WebGL orrery context lost; rebuilding this view.');
+      setWebglGeneration(current => current + 1);
+    };
+    renderer.domElement.addEventListener('webglcontextlost', onWebglContextLost);
+    const stopModelWork = () => {
+      disposed = true;
+      bakeDemotion.abort();
+      gasGpuView.stop();
+      authoredEviction.cancel();
+      renderer.domElement.removeEventListener('webglcontextlost', onWebglContextLost);
+      renderVisibility.dispose();
+      gizmo.dispose();
+      profiler?.dispose();
+    };
+    onAbandon(() => {
+      stopModelWork();
+      disposeModels();
+    });
     for (const node of tree.nodes.values()) {
+      yield;
       const schematic = schematicLayout?.entries.has(node.id) === true;
       const { geometry, parentId } = orbitPath(node, schematicLayout);
       if (geometry) {
@@ -917,14 +1031,15 @@ export function OrreryScene({
         const group = new THREE.Group();
         const body = symbolicMesh();
         body.scale.setScalar(node.inferred ? 0.36 : 0.55);
-        const selectedRing = new THREE.Group();
-        group.add(body, selectedRing);
+        group.add(body);
+        body.userData.geometryMarker = true;
         if (!node.inferred) {
           body.userData.bodyId = node.id;
           pickables.push(body);
         }
-        tracker.set(node.id, { group, body, selectedRing, sourceRadiusMetres: null,
-          isMoon: false, siblingMoons: 0, rings: [], belts: [], radiusFactor: 1, symbolic: true });
+        tracker.set(node.id, { group, body, sourceRadiusMetres: null,
+          isMoon: false, siblingMoons: 0, rings: [], belts: [], radiusFactor: 1, symbolic: true, geometryMarker: true });
+        geometryMarkers?.push(group);
         systemFrame.add(group);
         continue;
       }
@@ -944,11 +1059,11 @@ export function OrreryScene({
       let surfaceMap: THREE.Texture | null;
       if (surface.stellar) {
         const key = stellarTextureKey(surface.stellar);
-        surfaceMap = textures.get(key) ?? createStellarTexture(surface.stellar, () => { dirty = true; }, renderer.capabilities.getMaxAnisotropy(), bakePolicy(node.id));
+        surfaceMap = textures.get(key) ?? createStellarTexture(surface.stellar, () => { dirty = true; }, renderer.capabilities.getMaxAnisotropy(), bakePolicy(node.id), firstDraw?.signal);
         textures.set(key, surfaceMap);
       } else if (surface.gas) {
         const key = gasTextureKey(surface.gas);
-        surfaceMap = textures.get(key) ?? createGasTexture(surface.gas, () => { dirty = true; }, renderer.capabilities.getMaxAnisotropy(), bakePolicy(node.id));
+        surfaceMap = textures.get(key) ?? createGasTexture(surface.gas, () => { dirty = true; }, renderer.capabilities.getMaxAnisotropy(), bakePolicy(node.id), firstDraw?.signal, gasGpuView);
         textures.set(key, surfaceMap);
       } else surfaceMap = getTexture(surface.texturePath);
       let normalMap = getTexture(surface.normalTexturePath, true);
@@ -1007,12 +1122,13 @@ export function OrreryScene({
             roughness: surface.roughness,
             metalness: surface.metalness
           });
+      if (surface.gas && surfaceMap) bindGasMap(surfaceMap,material);
       if (material instanceof THREE.MeshStandardMaterial) {
         if (surfaceMap && surface.terrestrial) applyTerrestrialComposition(material, surface.terrestrial, surface.roughness);
         const optics = surface.gas || !atmosphereOn ? null : surface.atmosphere?.optics ?? null;
         // Gas giants: journal-derived column layer (pre-M6), off with the review
         // atmosphere A/B or the Atmospheres & clouds switch. Low has no gas recipe.
-        const writeSurface = surface.gas ? configureGasMaterial(material, ringShadow, atmosphereOn ? surface.gas.optics : null)
+        const writeSurface = surface.gas ? configureGasMaterial(material, ringShadow, atmosphereOn ? surface.gas.optics : null, gasEmissionColor(surface.gas), gasReliefOf(surface.gas))
           : optics ? configureAtmosphericLighting(material, optics, 'surface', 1, ringShadow, surface.aerosol) : configurePhysicalLighting(material, ringShadow);
         const shells = createTerrestrialShells(surface.cloudDeck, optics, ringShadow, surface.aerosol,
           renderer.capabilities.getMaxAnisotropy(), () => { dirty = true; }, bakePolicy(node.id), true);
@@ -1020,14 +1136,20 @@ export function OrreryScene({
           terrainShells.push(shells);
           if (surface.cloudDeck?.bake.kind === 'chemistry') resolvedClouds.set(node.id, shells);
         }
-        const sky = optics ? createAtmosphereShell(optics, surface.aerosol) : null;
+        // Issue #102 limb haze: a gas giant's own column above its cloud tops is
+        // drawn by the same limb shell as a terrestrial atmosphere (gasLimbHaze.ts).
+        const skyOptics = optics ?? (surface.gas && atmosphereOn ? gasLimbOptics(surface.gas) : null);
+        const sky = skyOptics ? createAtmosphereShell(skyOptics, optics ? surface.aerosol : null) : null;
         if (sky) {
           atmosphereShells.push(sky);
           pendingAtmospheres.push(sky);
           if (shells) atmosphereDecks.set(sky, shells.mesh);
         }
-        eclipseBounds.set(node.id, Math.max(1, shells?.radius ?? 1, optics ? 1 + optics.topAltitude : 1,
-          ringData?.profile && sourceRadiusMetres ? ringData.profile.outerM / sourceRadiusMetres : 1));
+        const ringBound = ringData?.profile && sourceRadiusMetres ? ringData.profile.outerM / sourceRadiusMetres : 1;
+        eclipseBounds.set(node.id, {
+          solidAndRings: Math.max(ringBound, optics ? 1 : shells?.radius ?? 1),
+          atmosphere: skyOptics ? atmospherePhysicalRadius(skyOptics, Math.max(1 + skyOptics.topAltitude, shells?.radius ?? 1)) : 1
+        });
         physicalLights.set(node.id, shells || sky || ringView
           ? (set: DisplayLightSet | null) => { writeSurface(set); shells?.updateLights(set); sky?.updateLights(set); ringView?.updateLights(set); }
           : writeSurface);
@@ -1036,6 +1158,7 @@ export function OrreryScene({
           // bake is ready; a failed bake simply keeps the composite.
           terrain.onSettled(state => {
             if (state !== 'ready') return;
+            authoredEviction.noteReplacement([material.map, material.normalMap, material.roughnessMap]);
             material.map = terrain.map; material.normalMap = terrain.normalMap; material.roughnessMap = terrain.roughnessMap;
             material.needsUpdate = true;
             needsPrepare = true;
@@ -1066,17 +1189,8 @@ export function OrreryScene({
       for (const shells of pendingShells.splice(0)) mesh.add(shells.group);
       for (const sky of pendingAtmospheres.splice(0)) mesh.add(sky.mesh);
 
-      const marker = new THREE.Group();
-      for (let index = 0; index < 4; index++) {
-        const arc = new THREE.Mesh(selectionArc, selectionMaterial);
-        arc.rotation.z = index * Math.PI / 2 + Math.PI / 4;
-        marker.add(arc);
-      }
-      marker.scale.setScalar(bodyRadius);
-      marker.visible = false;
-      group.add(marker);
       const item: SceneObject = {
-        group, body: mesh, selectedRing: marker, sourceRadiusMetres,
+        group, body: mesh, sourceRadiusMetres,
         isMoon, siblingMoons, rings: [], belts: [], radiusFactor, symbolic
       };
 
@@ -1128,7 +1242,7 @@ export function OrreryScene({
       beltHostRadius.set(node.id, radius);
       for (const belt of beltPlan.get(node.id) ?? []) {
         const record = (node.scan.Rings as Record<string, unknown>[])[belt.index];
-        const view = createBeltView(belt, beltParticles(belt), maxPointSize, beltBounds, beltPlaneForHost(tree, node.id, record).normal);
+        const view = createBeltView(belt, beltParticles(belt), maxPointSize, beltPlaneForHost(tree, node.id, record).normal);
         const mapping = beltMapping(node.id, belt, sourceRadiusMetres);
         if (mapping) view.setDisplay(mapping, beltSpriteRadius(sizeRef.current, linearMetresPerUnit));
         view.group.visible = mapping !== null;
@@ -1139,6 +1253,7 @@ export function OrreryScene({
       systemFrame.add(group);
       tracker.set(node.id, item);
     }
+    yield;
 
     // M3 P9 Phase B background: Galactic (default), Classic or Off. The sky
     // owns its GPU resources and the matching lens cube, so lensed and
@@ -1149,7 +1264,7 @@ export function OrreryScene({
       // Phase D: nebula layers that waited for their programs to compile have just been baked in.
       onAsyncRebuild: () => { refreshLenses(); reportSky(); needsPrepare = true; dirty = true; },
       // Package B-R: pending uploads drained and no compile submission still in the GPU process.
-      gpuReady: () => uploadsDrained(renderer) && compileSubmissionsDrained()
+      gpuReady: () => !gasGpuSubmissionPending() && uploadsDrained(renderer) && compileSubmissionsDrained()
     });
     builtSkyAddressRef.current = tree.address;
     // Package E performance correction: the sky is NOT applied here. A
@@ -1240,22 +1355,12 @@ export function OrreryScene({
 
     // Keep the timeline through a system refresh and renderer reconstruction.
     let clock = simulatedUtcRef.current;
-    let prev = performance.now();
+    prev = performance.now();
     // Phase D: redraw pacing (average 30 fps on any refresh rate, see renderPacing.ts).
     let renderDue = 0;
     let latestClockReport = 0;
     let pendingMotionMs = 0;
     let rafId = 0;
-    let disposed = false;
-    const onWebglContextLost = (event: Event) => {
-      event.preventDefault();
-      if (disposed) return;
-      // A renderer-specific failure must not reset system identity or UTC:
-      // the scene effect's continuity snapshot carries both across rebuilds.
-      console.warn('Orbitographer: WebGL orrery context lost; rebuilding this view.');
-      setWebglGeneration(current => current + 1);
-    };
-    renderer.domElement.addEventListener('webglcontextlost', onWebglContextLost);
 
     // Labels are viewport-space controls, not larger planet meshes. A known
     // orbital position stays usable even when REAL size makes the sphere tiny
@@ -1401,7 +1506,8 @@ export function OrreryScene({
         const selected = selectedRef.current === id;
         const labelOffset = mapEntry ? (labelAbove ? -1 : 1) * (radius + 15) : 0;
         const label: SceneLabelCandidate = {
-          id, name: mapEntry ? systemMapLabel(node, tree.name) : sceneBodyName(node.name, tree.name),
+          id, name: mapEntry ? systemMapLabel(node, tree.name, tree)
+            : node.kind === 'Barycentre' ? bodyDesignation(tree, node).short : sceneBodyName(node.name, tree.name),
           x, y: y + labelOffset,
           centered: showingMap, depth, selected,
           star: node.kind === 'Star'
@@ -1434,7 +1540,8 @@ export function OrreryScene({
           button.type = 'button';
           button.className = 'scene-body-label';
           button.dataset.bodyId = String(item.id);
-          button.title = tree.nodes.get(item.id)?.name ?? item.name;
+          const titled = tree.nodes.get(item.id);
+          button.title = titled ? (titled.kind === 'Barycentre' ? bodyDesignation(tree, titled).full : titled.name) : item.name;
           const name = document.createElement('span');
           name.className = 'scene-body-label-text';
           name.textContent = item.name;
@@ -1444,7 +1551,7 @@ export function OrreryScene({
         }
         const mapIncomplete = showingMap && mapView?.layout.entries.get(item.id)?.incomplete === true;
         const node = tree.nodes.get(item.id)!;
-        const spokenName = showingMap ? item.name : node.name;
+        const spokenName = showingMap || node.kind === 'Barycentre' ? item.name : node.name;
         const label = (node.inferred ? 'Focus ' : 'Select ') + spokenName + (mapIncomplete ? '. Incomplete journal data.' : '');
         if (button.getAttribute('aria-label') !== label) button.setAttribute('aria-label', label);
         button.classList.toggle('map-incomplete', mapIncomplete);
@@ -1460,14 +1567,6 @@ export function OrreryScene({
     const draw = () => {
       const activeMap = showingMap ? mapView : undefined;
       const activeCamera = activeMap?.camera ?? camera;
-      // Billboard the sparse arcs so selection remains legible when orbiting,
-      // without putting a wireframe over the body's texture or intercepting picks.
-      for (const item of tracker.values()) {
-        if (item.selectedRing.visible) {
-          item.selectedRing.quaternion.copy(frameInverse).multiply(activeCamera.quaternion);
-          if (activeMap) item.selectedRing.quaternion.premultiply(portraitRotation.copy(item.group.quaternion).invert());
-        }
-      }
       for (const update of stellarUpdates.values()) update(clock, warpRef.current);
       const crossingDisks: { center: THREE.Vector3; radius: number }[] = [];
       // Displayed star positions this frame (stars only; hidden = unknown phase).
@@ -1583,6 +1682,7 @@ export function OrreryScene({
         renderer.domElement.dataset.bakesPending = String([...textures.values()].filter(t => t.userData.stellarState === 'generating' || t.userData.gasState === 'generating').length
           + [...terrains.values()].filter(t => t.state() === 'generating').length + pendingClouds());
         // Pre-M6 QA: gas giants still showing only the flat placeholder (no preview or 2K map yet).
+        renderer.domElement.dataset.gasBackends = JSON.stringify([...textures.values()].filter(t => t.userData.gasState !== undefined).map(t => ({state:t.userData.gasState,backend:t.userData.gasBackend ?? 'pending',preview:!!t.userData.gasPreview})));
         renderer.domElement.dataset.gasUnshown = String([...textures.values()].filter(t => t.userData.gasState === 'generating' && !t.userData.gasPreview).length);
       } else renderer.render(scene, activeCamera);
       renderer.autoClear = true;
@@ -1590,10 +1690,20 @@ export function OrreryScene({
       if (!showingMap) gizmo.draw(camera.quaternion);
       if (import.meta.env.DEV) {
         renderer.domElement.dataset.mapState = activeMap ? JSON.stringify({ ...activeMap.pose(), nodes: activeMap.layout.entries.size }) : '';
+        // UI-06 QA: count only the Orrery markers and update the diagnostic when visibility changes.
+        if (geometryMarkers) {
+          let visible = 0;
+          if (!showingMap) for (const marker of geometryMarkers) if (marker.visible) visible++;
+          if (visible !== reportedMarkers) {
+            renderer.domElement.dataset.geometryMarkers = JSON.stringify({ total: geometryMarkers.length, visible });
+            reportedMarkers = visible;
+          }
+        }
         // DEV-only native QA hook (absent from production builds): the exact
         // camera pose and follow/flight state, to verify inspect-vs-focus.
         renderer.domElement.dataset.cameraState = JSON.stringify({
           position: camera.position.toArray(), target: navigation.target.toArray(), trackedId,
+          trackedGroup: trackedGroup?.id ?? null,
           flight: cameraFlight ? cameraFlight.bodyId ?? 'overview' : null,
           up: new THREE.Vector3().copy(CAMERA_UP).applyQuaternion(camera.quaternion).toArray(),
           quaternion: camera.quaternion.toArray(), pole: pole.toArray(), rotationMode,
@@ -1667,10 +1777,11 @@ export function OrreryScene({
         const occluders = !plan.eclipses || (import.meta.env.DEV && renderer.domElement.dataset.eclipseReview === 'off') ? null : eclipseBodies(tree, physical);
         for (const [id, update] of physicalLights) {
           const illumination = computeSystemIllumination(tree, clock, id, geometry);
+          const bounds = eclipseBounds.get(id);
           // A receiver outside the absolute frame uses the occluders of its own
           // EXACT frame; estimated geometry never casts a shadow.
           const set = withEclipses(planetaryDisplay(displayLightSet(illumination, lightingExposure), planetDisplayRef.current),
-            id, occluders && !physical.get(id) ? eclipseBodiesFor(tree, geometry, id) : occluders, eclipseBounds.get(id) ?? 1);
+            id, occluders && !physical.get(id) ? eclipseBodiesFor(tree, geometry, id) : occluders, bounds?.solidAndRings, bounds?.atmosphere);
           update(sceneLightSet(set));
           if (lightingDiagnostics) summary.push(lightingSummary(illumination, set));
           if (lightingDiagnostics && set.eclipse) eclipseReport.push({ id, occluders: set.eclipse.occluders.map(o => o.id),
@@ -1687,6 +1798,7 @@ export function OrreryScene({
       if (showingMap) return;
       const trackedBefore = followSelection && cameraFlight === null && trackedId !== null
         ? tracker.get(trackedId)?.group.position.clone() : null;
+      const groupBefore = followSelection && cameraFlight === null && trackedGroup ? groupCentre(trackedGroup.members) : null;
       const finalPositions = displayPositionsAt(
         tree, clock, modeRef.current, linearMetresPerUnit, scaleContext, schematicLayout);
       const positions = activeLayoutSource
@@ -1696,7 +1808,8 @@ export function OrreryScene({
       for (const [id, item] of tracker) {
         const point = positions.get(id);
         if (!point) { item.group.visible = false; continue; }
-        item.group.visible = true;
+        // UI-06: construction markers follow the Orbit lines setting.
+        item.group.visible = !item.geometryMarker || orbitLinesRef.current;
         addVec(item.group.position, point);
       }
       if (trackedBefore && trackedId !== null) {
@@ -1704,6 +1817,14 @@ export function OrreryScene({
         if (tracked?.group.visible) {
           // Local-frame displacement -> world (camera) displacement.
           const shift = tracked.group.position.clone().sub(trackedBefore).applyQuaternion(frameQuat);
+          camera.position.add(shift);
+          navigation.target.add(shift);
+        }
+      }
+      if (groupBefore && trackedGroup) {
+        const after = groupCentre(trackedGroup.members);
+        if (after) {
+          const shift = after.sub(groupBefore).applyQuaternion(frameQuat);
           camera.position.add(shift);
           navigation.target.add(shift);
         }
@@ -1779,16 +1900,23 @@ export function OrreryScene({
           mapView!.focus(node && isAsteroidBeltCluster(node) ? node.parentId ?? id : id);
         }
         if (trackedId !== id) { trackedId = null; cameraFlight = null; }
+        trackedGroup = null;
       }
       if (showingMap) mapLabelsDirty = true;
       const cameraFocus = focus && !showingMap;
       const beltCluster = id === null ? undefined : beltClusters.get(id);
-      if (cameraFocus) trackedId = beltCluster?.hostId ?? id;
-      for (const [bodyId, item] of tracker) {
-        item.selectedRing.visible = bodyId === id && item.body.visible;
-        for (const belt of item.belts) belt.setSelected(beltCluster?.belt === belt);
-      }
+      if (cameraFocus) { trackedId = beltCluster?.hostId ?? id; trackedGroup = null; }
       if (cameraFocus) cameraFlight = null;
+      // Issue #178 C: focusing a barycentre frames the bodies orbiting it
+      // instead of treating it as an opaque sphere.
+      if (cameraFocus && id !== null && tree.nodes.get(id)?.kind === 'Barycentre') {
+        // Never follow the barycentre itself (R178 H3): framing either follows
+        // the group or, with nothing positioned, leaves the camera unfollowed.
+        trackedId = null;
+        onGroupFrameRef.current?.(id, focusGroup(id));
+        dirty = true;
+        return;
+      }
       if (cameraFocus && id !== null) {
         const hostId = beltCluster?.hostId ?? id;
         const item = tracker.get(hostId);
@@ -1940,9 +2068,40 @@ export function OrreryScene({
       navigation.target.set(0, 0, 0);
       placeCamera(distance);
     };
+    /** Frame every resolvable body orbiting a barycentre (nested members
+     * included), then follow the group's centre. Returns what was framed. */
+    const focusGroup = (barycentreId: number): { framed: number; total: number } => {
+      const members = barycentreMemberBodies(tree, barycentreId);
+      const points = groupPoints(members);
+      const frame = groupFrame(points);
+      if (!frame) return { framed: 0, total: members.length };
+      const viewportAspect = Math.max(1, element.clientWidth) / Math.max(1, element.clientHeight);
+      const distance = groupCameraDistance(frame.reach, camera.fov, viewportAspect);
+      const direction = camera.position.clone().sub(navigation.target);
+      if (!(direction.lengthSq() > 1e-30)) direction.set(1, 0.6, 1).applyQuaternion(frameQuat);
+      direction.normalize();
+      const centre = new THREE.Vector3(frame.centre.x, frame.centre.y, frame.centre.z).applyQuaternion(frameQuat);
+      trackedId = null;
+      trackedGroup = { id: barycentreId, members };
+      cameraFlight = {
+        bodyId: null, group: members, elapsedMs: 0,
+        durationMs: scanOverviewFlightDuration(camera.position.distanceTo(centre.clone().addScaledVector(direction, distance))),
+        fromPosition: camera.position.clone(), fromTarget: navigation.target.clone(),
+        direction, standoff: distance
+      };
+      navigation.minDistance = Math.min(navigation.minDistance, Math.max(frame.reach * 0.05, 1e-9));
+      navigation.maxDistance = Math.max(navigation.maxDistance, distance * 4);
+      // Clip planes for the framed group (R178 M6): never pinned to an earlier
+      // close-up's tiny near plane, and far enough from the current pose too.
+      camera.near = Math.max(1e-9, Math.min(0.1, distance * 1e-3));
+      camera.far = Math.max(2000, (camera.position.distanceTo(centre) + distance + frame.reach) * 8);
+      camera.updateProjectionMatrix();
+      dirty = true;
+      return { framed: points.length, total: members.length };
+    };
     const startScanOverviewFlight = () => {
       // Discovery intentionally releases body-follow to reveal the whole
-      // observed system; keep the selected body/inspector highlighted.
+      // observed system; the selection and the inspector are kept.
       // Starting from the actual current pose avoids a camera teleport.
       // M5 Package E (ORR-086): the Fit System control reuses this exact
       // flight: same envelope (systemReach: every positioned body, complete
@@ -1960,6 +2119,7 @@ export function OrreryScene({
       const travelDistance = camera.position.distanceTo(destination) +
         navigation.target.length();
       trackedId = null;
+      trackedGroup = null;
       cameraFlight = {
         bodyId: null,
         elapsedMs: 0,
@@ -2010,8 +2170,6 @@ export function OrreryScene({
         item.body.visible = shownRadius !== null;
         const factor = mode === 'real' ? item.radiusFactor : 1;
         item.body.scale.setScalar(radius * factor);
-        item.selectedRing.scale.setScalar(radius * factor);
-        item.selectedRing.visible = id === selectedRef.current && item.body.visible;
         if (item.glow) {
           item.glow.visible = mode === 'exaggerated' && item.body.visible;
           item.glow.scale.set(haloDiameter(id, radius), haloDiameter(id, radius), 1);
@@ -2123,7 +2281,7 @@ export function OrreryScene({
       layoutAlpha = 1;
       modeRef.current = mode;
       for (const id of paths.keys()) rebuildOrbit(id, detailedOrbitIds.has(id));
-      if (!showingMap) trackedId = null;
+      if (!showingMap) { trackedId = null; trackedGroup = null; }
       // EXAG clearances depend on the distance mapping: re-limit the sizes.
       exagRadii = exaggeratedSpacingRadii(tree, mode, linearMetresPerUnit, scaleContext);
       if (sizeRef.current === 'exaggerated') applySizes('exaggerated');
@@ -2159,7 +2317,17 @@ export function OrreryScene({
       select(id, false);
       const hostId = id === null ? null : beltClusters.get(id)?.hostId ?? id;
       trackedId = followAfterInspect(trackedId, hostId);
+      if (trackedGroup && trackedGroup.id !== id) trackedGroup = null;
+      // A group flight towards another barycentre stops where it is (R178 H4).
+      if (cameraFlight?.group && trackedGroup === null) cameraFlight = null;
       if (cameraFlight && inspectCancelsFlight(cameraFlight.bodyId, hostId)) cameraFlight = null;
+      dirty = true;
+    };
+    // Issue #178: an automatic live-scan selection. Same selection effects as
+    // inspect (orbit refinement, belt and label state), but the camera pose,
+    // the follow target and any flight are left exactly as they are.
+    const observe = (id: number | null) => {
+      select(id, false);
       dirty = true;
     };
     const orientTo = (to: Readonly<THREE.QuaternionLike>, reason: OrientationMotion['reason']) => {
@@ -2185,6 +2353,7 @@ export function OrreryScene({
     sceneActions.current = {
       select,
       inspect,
+      observe,
       setMode,
       setSizeMode,
       setOrbitLines,
@@ -2213,6 +2382,7 @@ export function OrreryScene({
         const el = view.elevationDeg * Math.PI / 180, az = view.azimuthDeg * Math.PI / 180;
         cameraFlight = null;
         trackedId = view.fitIds[0];
+        trackedGroup = null;
         // Elevation/azimuth stay defined in the LOCAL frame (XY = orbital
         // plane) and the review camera keeps its pre-M5 up axis (local +Y), so
         // DEV review canvases frame the system exactly as their approved
@@ -2260,34 +2430,30 @@ export function OrreryScene({
         dirty = true;
       },
       seekTime: (utcMs: number) => {
-        if (!Number.isFinite(utcMs)) return;
+        if (!isSupportedSimulationTime(utcMs)) return;
         clock = utcMs;
         simulatedUtcRef.current = clock;
+        updatePositions(false);
         onTimeRef.current(clock);
         dirty = true;
       }
     };
     updatePositions(false);
     if (trackedId !== null && !tracker.get(trackedId)?.group.visible) trackedId = null;
+    if (trackedGroup && groupCentre(trackedGroup.members) === null) trackedGroup = null;
     select(selectedRef.current, false);
-    if (previousScene) {
-      const projected = displayPositionsAt(
-        tree, clock, modeRef.current, linearMetresPerUnit, scaleContext, schematicLayout);
-      if (workspaceViewRef.current === 'orrery' && hasNewPositionedBody(previousScene.projection.tree, tree, projected)) {
-        // A new positioned star/world deserves a smooth system overview,
-        // whether or not its Scan changed the LOG family extrema.
-        startScanOverviewFlight();
-      }
-    } else {
-      // A newly opened system begins at the established system overview.
-      fitView();
-    }
+    // Issue #178 (owner decision 2026-12-06): a newly scanned body, star or
+    // world, never repositions the camera; the automatic scan overview of
+    // ADR-0014 is retired. Follow and pose carry over from the previous scene.
+    // A newly opened system begins at the established system overview, and
+    // Fit System keeps the same overview flight as explicit navigation.
+    if (!previousScene) fitView();
     // Preferences and the reset command may arrive in the same commit as a
     // live-scan or quality rebuild, while the old scene's actions are gone.
     sceneActions.current.setCameraRotation(rotationModeRef.current);
-    if (resetOrientationToken !== appliedOrientationReset.current) {
+    if (requestedOrientationReset.current !== appliedOrientationReset.current) {
       sceneActions.current.resetOrientation();
-      appliedOrientationReset.current = resetOrientationToken;
+      appliedOrientationReset.current = requestedOrientationReset.current;
     }
 
     const advanceVisualMotion = (elapsedMs: number) => {
@@ -2324,12 +2490,17 @@ export function OrreryScene({
         cameraFlight = null;
         return;
       }
+      const groupTarget = flight.group ? groupCentre(flight.group)?.applyQuaternion(frameQuat) ?? null : null;
+      if (flight.group && !groupTarget) {
+        cameraFlight = null;
+        return;
+      }
       flight.elapsedMs += elapsedMs;
       const fraction = motionEase(flight.elapsedMs, flight.durationMs);
       const arriving = flight.elapsedMs >= flight.durationMs;
       const pose = cameraFlightPose(
         flight.fromPosition, flight.fromTarget,
-        body ? worldOf(body) : { x: 0, y: 0, z: 0 },
+        body ? worldOf(body) : groupTarget ?? { x: 0, y: 0, z: 0 },
         flight.direction, flight.standoff, fraction
       );
       camera.position.set(pose.position.x, pose.position.y, pose.position.z);
@@ -2344,7 +2515,7 @@ export function OrreryScene({
       gizmo.show();
       if (arriving) {
         cameraFlight = null;
-        if (flight.bodyId === null) {
+        if (flight.bodyId === null && !flight.group) {
           // Overview reached (ORR-086): restore the finite overview clipping
           // range. A tiny REAL-size near plane kept from a close-up would
           // otherwise waste depth precision across the whole system.
@@ -2420,6 +2591,7 @@ export function OrreryScene({
         // A meaningful right-drag, including one starting over a label,
         // disengages camera following without changing body selection.
         trackedId = null;
+        trackedGroup = null;
         pointerDown = null;
       }
     };
@@ -2455,7 +2627,9 @@ export function OrreryScene({
         -((event.clientY - rect.top) / rect.height) * 2 + 1
       );
       raycaster.setFromCamera(mouse, pickCamera);
-      const found = raycaster.intersectObjects(pickables, false)[0];
+      // Hidden construction markers (Orbit lines off, UI-06) are not pickable.
+      const found = raycaster.intersectObjects(orbitLinesRef.current || showingMap ? pickables
+        : pickables.filter(object => !object.userData.geometryMarker), false)[0];
       if (found && typeof found.object.userData.bodyId === 'number') {
         onSelectRef.current(found.object.userData.bodyId);
         return;
@@ -2611,16 +2785,61 @@ export function OrreryScene({
         reportSky(); dirty = true;
       });
     };
+    let preparationElapsed = 0;
     const markReady = (failed?: unknown) => {
       if (disposed) return;
       if (failed) console.warn('Orbitographer: async program preparation failed; drawing directly.', failed);
       ready = true;
       releaseRetired(surfaceRef.current, renderer);
+      if (terrainResearch && !preparationElapsed) preparationElapsed = performance.now() - preparationStarted;
       if (import.meta.env.DEV) renderer.domElement.dataset.scenePreparedMs = String(Math.round(performance.now() - preparationStarted));
       dirty = true;
     };
+    const stopResidencyProbe = registerAuthoredResidencyProbe('orrery', renderer, scene, () => textures.values(), () => {
+      const surface = surfaceRef.current;
+      return surface?.renderer === renderer ? surface.retirement.pending() : null;
+    });
     const preparationStarted = performance.now();
     if (import.meta.env.DEV) { renderer.domElement.dataset.scenePreparedMs = ''; renderer.domElement.dataset.bakesPending = ''; renderer.domElement.dataset.sceneAddress = tree.address; }
+    const terrainProbe = terrainResearch ? {
+      first: 0, finalTerrain: 0, finalMaterials: 0, preparedMs: 0, terrains: terrains.size,
+      gas: [...textures.values()].filter(texture => texture.userData.gasState !== undefined).length,
+      stellar: [...textures.values()].filter(texture => texture.userData.issue130Stellar).length,
+      failed: 0, failedMaterials: 0, address: tree.address,
+    } : null;
+    if (terrainProbe) renderer.domElement.dataset.issue130Frames = JSON.stringify(terrainProbe);
+    let terrainDrawn = false, materialsDrawn = false, firstDrawn = false;
+    const reportTerrainDraw = () => {
+      if (!terrainProbe || materialsDrawn || showingMap || renderer.getContext().isContextLost()) return;
+      const first = !firstDrawn;
+      const terrainStates = [...terrains.values()].map(t => t.state());
+      const finalTerrain = !terrainDrawn && terrainStates.every(state => state !== 'generating');
+      const otherStates = [...textures.values()].flatMap(t => [t.userData.stellarState, t.userData.gasState]);
+      const finalMaterials = (finalTerrain || terrainDrawn) && otherStates.every(state => state !== 'generating') && !pendingClouds();
+      firstDrawn = true;
+      terrainDrawn ||= finalTerrain;
+      materialsDrawn ||= finalMaterials;
+      if (!first && !finalTerrain && !finalMaterials) return;
+      // The next animation callback follows the frame that submitted this
+      // draw. Keep the probe separate from program preparation and upload time.
+      requestAnimationFrame(() => {
+        if (disposed) return;
+        const visibleAt = performance.now();
+        if (first) {
+          terrainProbe.first = visibleAt;
+          terrainProbe.preparedMs = preparationElapsed;
+        }
+        if (finalTerrain) {
+          terrainProbe.finalTerrain = visibleAt;
+          terrainProbe.failed = terrainStates.filter(state => state === 'failed').length;
+        }
+        if (finalMaterials) {
+          terrainProbe.finalMaterials = visibleAt;
+          terrainProbe.failedMaterials = otherStates.filter(state => state === 'failed').length;
+        }
+        renderer.domElement.dataset.issue130Frames = JSON.stringify(terrainProbe);
+      });
+    };
     // Package B-R (BRA-B-001): this scene-construction task ends here. The
     // Galactic sky's CPU inputs are computed in the sky-input worker and its
     // bake/lens programs compile asynchronously; only then, in a later task,
@@ -2638,6 +2857,9 @@ export function OrreryScene({
         if (renderVisibility.visible()) {
           prepare().then(markReady, markReady);
         } else markReady();
+        // Issue #102: this scene's programs are submitted (or it is hidden);
+        // the gas bake program may now compile alongside them.
+        gasGpuView.allowPreparation();
       });
     }, 0);
 
@@ -2649,8 +2871,14 @@ export function OrreryScene({
       prev = now;
       // Hidden/minimized window: no GPU rendering, no simulation backlog.
       if (renderVisibility.visible() && warpRef.current > 0) {
-        clock = advanceClock(clock, elapsed, warpRef.current);
+        const advanced = advanceSimulationClock(clock, elapsed, warpRef.current);
+        clock = advanced.utcMs;
         simulatedUtcRef.current = clock;
+        if (advanced.reachedLimit) {
+          warpRef.current = 0;
+          onTimeRef.current(clock);
+          onTimeLimitRef.current?.();
+        }
         dirty = true;
       }
       if (renderVisibility.visible() && (activeLayoutSource || (!showingMap && (cameraFlight || orientationMotion)))) {
@@ -2687,22 +2915,37 @@ export function OrreryScene({
           else animateCameraFlight(motionStep);
         }
         draw();
+        gasFirstDraw = true;
+        if (!firstDraw?.signal.aborted) firstDraw?.abort();
+        if (terrainProbe) reportTerrainDraw();
+        noteAuthoredUploadDraw(renderer, scene);
+        // #150: after a successful orrery draw with all surface
+        // replacements settled, submit a fence before any early release.
+        if (authoredEviction.pending() && !showingMap && !needsPrepare &&
+            [...terrains.values()].every(terrain => terrain.state() !== 'generating')) authoredEviction.afterDraw();
         renderDue = nextRenderDue(renderDue, now);
+      }
+      if (authoredEviction.canStep() && ready && !needsPrepare && !uploadsPending &&
+          !showingMap && renderVisibility.visible() && uploadsDrained(renderer) && compileSubmissionsDrained()) {
+        const pendingRetirement = surfaceRef.current?.retirement.pending();
+        if (pendingRetirement?.retained === 0 && pendingRetirement.deferred === 0) authoredEviction.step();
       }
       if (now - latestClockReport > (precisionPairRef.current ? 150 : 500)) {
         onTimeRef.current(clock);
         latestClockReport = now;
       }
+      gasGpuView.frame(gasFirstDraw && ready && !needsPrepare && !uploadsPending && renderVisibility.visible());
       rafId = requestAnimationFrame(frame);
     }
+    setMode(requestedDistanceMode.current);
+    setSizeMode(requestedSizeMode.current);
+    // Consume requests only after the destination scene is fully constructed.
+    sceneCommands.current.deliver(tree.address, sceneActions.current);
     rafId = requestAnimationFrame(frame);
     return () => {
-      disposed = true;
-      bakeDemotion.abort(); // queued bakes of this replaced scene become background work
+      stopModelWork();
       clearTimeout(skyTimer);
-      renderer.domElement.removeEventListener('webglcontextlost', onWebglContextLost);
       cancelAnimationFrame(rafId);
-      renderVisibility.dispose();
       // React reconstructs a new WebGL scene for every accepted journal
       // snapshot. Transfer the visible projection (even if mid-transition)
       // and camera pose to the next instance; different systems discard it.
@@ -2721,6 +2964,7 @@ export function OrreryScene({
         minDistance: navigation.minDistance,
         maxDistance: navigation.maxDistance,
         trackedId,
+        trackedGroup,
         cameraQuaternion: camera.quaternion.clone(),
         cameraRotation: rotationMode,
         orientationMotion,
@@ -2731,6 +2975,7 @@ export function OrreryScene({
           direction: cameraFlight.direction.clone()
         } : null
       };
+      stopResidencyProbe();
       sceneActions.current = null;
       // Package B-R: a replaced scene starts no further sky work and publishes no
       // canvas state (pending commits, prewarm, async rebuilds); its GPU objects
@@ -2740,18 +2985,8 @@ export function OrreryScene({
       // Retire (don't dispose) this scene's GPU resources: the next scene may
       // share its programs and textures' slots until its own compile is done.
       const retire = () => {
-        sphere.dispose();
-        haloMap.dispose();
-        for (const texture of textures.values()) texture.dispose();
-        for (const terrain of terrains.values()) terrain.dispose();
         atmosphereRingCompositor?.dispose();
-        for (const shells of terrainShells) shells.dispose();
-        for (const sky of atmosphereShells) sky.dispose();
-        for (const item of tracker.values()) for (const ring of item.rings) ring.dispose();
-        for (const views of beltHosts.values()) for (const view of views) view.dispose();
-        for (const geometry of freeGeometry) geometry.dispose();
-        for (const material of allMaterials) material.dispose();
-        for (const effects of stellarEffects.values()) effects.dispose();
+        disposeModels();
         for (const lens of lenses.values()) lens.dispose();
         sceneSky.dispose();
         mapView?.dispose();
@@ -2761,12 +2996,10 @@ export function OrreryScene({
       document.removeEventListener('visibilitychange', visibilityChanged);
       element.removeEventListener('keydown', mapKeys);
       removeOrbitGestures();
-      gizmo.dispose();
       labelLayer.removeEventListener('click', keyboardActivateLabel);
       labelButtons.clear();
       labelLayer.remove();
       statusBadge.remove();
-      profiler?.dispose();
       const surface = surfaceRef.current;
       if (surface && surface.renderer === renderer) {
         // Bounded: at most two retired scenes are kept; older ones and, when the
@@ -2775,8 +3008,19 @@ export function OrreryScene({
         surface.retirement.retire(retire);
       } else retire();
     };
-  }, [tree, schematicLayout, webglGeneration, surfaceMode, brownEnhanced, youngEnvironment, evolvedEnvironment, compactEffects, terrestrialLibrary, reviewAtmosphere, reviewRings, reviewBelts,
+  }), [tree, schematicLayout, webglGeneration, surfaceMode, brownEnhanced, youngEnvironment, evolvedEnvironment, compactEffects, terrestrialLibrary, reviewAtmosphere, reviewRings, reviewBelts,
     featureCraters, featureAtmospheres, featurePlasma, featureLensing, featureBelts]);
+  // Capture navigation independently of asynchronous construction.
+  // The completed destination scene also drains this queue before its frame loop.
+  useEffect(() => {
+    sceneCommands.current.observe({
+      address: tree.address, id: selectedId, revision: focusToken,
+      intent: cameraIntent, fitRevision: fitSystemToken,
+      resetRevision: resetTimeToken, seek: seekRequest ?? null
+    });
+    sceneCommands.current.deliver(tree.address, sceneActions.current);
+  }, [tree.address, selectedId, focusToken, cameraIntent,
+    fitSystemToken, resetTimeToken, seekRequest]);
   // Declared AFTER the scene effect so, on unmount, the scene's cleanup has
   // retired its resources before the persistent surface is released.
   useEffect(() => () => {

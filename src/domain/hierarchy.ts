@@ -65,7 +65,8 @@ export function buildHierarchy(system: SystemSnapshot): BodyTree {
   for (const node of nodes.values()) {
     if (node.parentId !== null) nodes.get(node.parentId)?.children.push(node.id);
   }
-  return { name: system.name, address: system.address, nodes };
+  return { name: system.name, address: system.address, nodes, ...(system.gasObservations ? { gasObservations: system.gasObservations } : {}),
+    ...(system.gasCatalogue ? { gasCatalogue: system.gasCatalogue } : {}) };
 }
 
 /**

@@ -1,0 +1,158 @@
+/*
+ * Orbitographer design tokens (Issue #162, Beta 0.7.0).
+ *
+ * One source for every interface colour, type size, spacing step, radius,
+ * control dimension, elevation and state. Components reference these custom
+ * properties only; a future theme would override this block, nothing else.
+ *
+ * Scope: INTERFACE chrome. Scientifically meaningful rendering (stellar and
+ * planetary appearance, spectral colours, orbit and nebula artwork, body
+ * classification swatches) never reads these tokens and is not re-themed.
+ *
+ * Owner-approved starting palette (2026-12-02): deep #101113, panel #191B1E,
+ * raised #25282B, accent #E6AD50, secondary #B58B55, divider #36383C, text
+ * #F0EBE0 / #B9B5AD / #898C90, success #5BB99A, caution #E4B35E, error #D96A70.
+ * Adjustments are documented inline; tests/designTokens.test.ts checks WCAG
+ * contrast for the text/surface pairs actually used.
+ */
+:root {
+  color-scheme: dark;
+
+  /* Surfaces, darkest to lightest. */
+  --ob-bg: #101113;
+  --ob-panel: #191b1e;
+  --ob-panel-sunken: #141517;
+  --ob-raised: #25282b;
+  --ob-raised-hover: #2e3135;
+  --ob-overlay: #1d1f22;
+  --ob-scrim: rgba(6, 7, 8, 0.62);
+
+  /* Lines. */
+  --ob-border: #36383c;
+  --ob-border-subtle: #2a2c30;
+  --ob-border-strong: #4a4d52;
+
+  /* Text. Muted is lifted from #898C90 to #8F9296 so it keeps 4.5:1 on the
+     raised surface as well as on panels (small captions use it). */
+  --ob-text: #f0ebe0;
+  --ob-text-secondary: #b9b5ad;
+  --ob-text-muted: #8f9296;
+  --ob-text-disabled: #65686c;
+  --ob-text-on-accent: #17130b;
+
+  /* Accent: active controls, selection and key interaction states only. */
+  --ob-accent: #e6ad50;
+  --ob-accent-hover: #f0bd66;
+  --ob-accent-pressed: #d39a3f;
+  --ob-accent-secondary: #b58b55;
+  --ob-accent-tint: rgba(230, 173, 80, 0.12);
+  --ob-accent-tint-strong: rgba(230, 173, 80, 0.2);
+  --ob-selection-bar: #e6ad50;
+
+  /* Semantic status. Caution is shifted towards yellow (#E2C064) so it does
+     not read as the amber accent/selection; it also always carries a glyph. */
+  --ob-success: #5bb99a;
+  --ob-success-tint: rgba(91, 185, 154, 0.13);
+  --ob-caution: #e2c064;
+  --ob-caution-tint: rgba(226, 192, 100, 0.12);
+  /* Error is lifted from #D96A70 to #DC6E74: 4.6:1 on the raised surface too. */
+  --ob-error: #dc6e74;
+  --ob-error-tint: rgba(217, 106, 112, 0.14);
+  /* Scientific provenance (distinct from status). */
+  --ob-illustrative: #93abc4;     /* schematic / illustrative geometry */
+  --ob-inherited: #b9a3db;        /* position unknown via an ancestor */
+  --ob-derived: #c7a777;          /* calculated from recorded values */
+  --ob-recorded: var(--ob-text);  /* recorded journal measurements */
+
+  /* Record ranks: metal treatments for 1-3, neutral for 4-10. The rank
+     number is always printed; colour is never the only indicator. */
+  --ob-rank-gold: #e5c06a;
+  --ob-rank-gold-tint: rgba(229, 192, 106, 0.16);
+  --ob-rank-silver: #c9ccd1;
+  --ob-rank-silver-tint: rgba(201, 204, 209, 0.13);
+  --ob-rank-bronze: #cf946a;
+  --ob-rank-bronze-tint: rgba(207, 148, 106, 0.15);
+  --ob-rank-neutral: #a9acb1;
+  --ob-rank-neutral-tint: rgba(169, 172, 177, 0.1);
+
+  /* Focus: a light amber ring, distinct from the selection fill. */
+  --ob-focus: #f3cd86;
+  --ob-focus-width: 2px;
+  --ob-focus-offset: 2px;
+
+  /* Typography. Segoe UI Variable ships with Windows 11 (Segoe UI on 10);
+     no font assets are bundled. Numbers use tabular figures where aligned. */
+  --ob-font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --ob-font-display: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --ob-font-mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
+  --ob-text-2xs: 10px;
+  --ob-text-xs: 11px;
+  --ob-text-sm: 12px;
+  --ob-text-md: 13px;
+  --ob-text-lg: 15px;
+  --ob-text-xl: 18px;
+  --ob-text-2xl: 21px;
+  --ob-weight-regular: 400;
+  --ob-weight-medium: 560;
+  --ob-weight-strong: 650;
+  --ob-tracking-label: 0.02em;
+  --ob-leading: 1.45;
+
+  /* Spacing (4 px base). */
+  --ob-space-1: 2px;
+  --ob-space-2: 4px;
+  --ob-space-3: 6px;
+  --ob-space-4: 8px;
+  --ob-space-5: 10px;
+  --ob-space-6: 12px;
+  --ob-space-7: 16px;
+  --ob-space-8: 20px;
+  --ob-space-9: 24px;
+
+  /* Radii: restrained, never pills for ordinary controls. */
+  --ob-radius-sm: 3px;
+  --ob-radius: 4px;
+  --ob-radius-lg: 6px;
+
+  /* Control dimensions. */
+  --ob-control-sm: 24px;
+  --ob-control: 30px;
+  --ob-control-lg: 34px;
+  --ob-icon-sm: 14px;
+  --ob-icon: 16px;
+  --ob-icon-lg: 18px;
+  --ob-masthead-height: 58px;
+  --ob-transport-height: 56px;
+  --ob-record-row-height: 46px;
+  --ob-tree-row-height: 38px;
+
+  /* Elevation: only floating layers cast shadows. */
+  --ob-shadow-popover: 0 10px 28px rgba(0, 0, 0, 0.5), 0 1px 0 rgba(255, 255, 255, 0.02) inset;
+  --ob-shadow-dialog: 0 24px 64px rgba(0, 0, 0, 0.6);
+  --ob-z-panel: 2;
+  --ob-z-canvas-ui: 4;
+  --ob-z-masthead: 30;
+  --ob-z-popover: 60;
+  --ob-z-overlay: 70;
+  --ob-z-dialog: 90;
+  --ob-z-tooltip: 100;
+
+  /* Interaction states. */
+  --ob-hover: rgba(240, 235, 224, 0.05);
+  --ob-pressed: rgba(240, 235, 224, 0.09);
+  --ob-disabled-opacity: 0.42;
+  --ob-duration: 120ms;
+
+  /* Tooltips. */
+  --ob-tooltip-bg: #2b2e32;
+  --ob-tooltip-text: #f0ebe0;
+  --ob-tooltip-max: 300px;
+
+  /* Scrollbars. */
+  --ob-scrollbar: #3c3f44;
+  --ob-scrollbar-hover: #55585e;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --ob-duration: 0ms; }
+}

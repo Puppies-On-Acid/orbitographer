@@ -23,7 +23,7 @@
  *              approved composite renders exactly as before.
  */
 import { craterRegime, type CraterRegime } from './craters.ts';
-import type { BodyRecord } from './types.ts';
+import type { BodyRecord, HardwareCapacity } from './types.ts';
 import { appearanceSeed } from './materialCatalog.ts';
 import type { TerrestrialClass, TerrestrialConditions, Zone } from './terrestrialLibrary.ts';
 import {
@@ -780,4 +780,37 @@ export function terrestrialSummary(recipe: TerrestrialRecipe): string {
     frozen: 'frozen NH₃ plains', unknown: 'NH₃ phase unknown (P or T not recorded)' })[g.ammoniaState]);
   parts.push(recipe.library ? 'Quixel detail library' : 'procedural detail');
   return parts.join(' · ');
+}
+
+/** Issue #149 explicit DEV experiment: unrecognized values use zero bytes. */
+export function decodedBaseBudget(value: unknown): number {
+  return (value === '24' ? 24 : value === '48' ? 48 : 0) * 1024 * 1024;
+}
+
+/** Windows WebView2 ANGLE reports the adapter PCI device ID in its D3D
+ * renderer description. Match that ID and vendor to DXGI, never infer
+ * VRAM from a marketing name or count shared memory. Unrecognized,
+ * software or ambiguous renderer descriptions fail closed.
+ */
+export function dedicatedRendererBytes(hardware: HardwareCapacity | null, renderer: string | null): number | null {
+  if (!hardware || !Array.isArray(hardware.adapters) || hardware.adapters.length > 64 || typeof renderer !== 'string') return null;
+  if (hardware.adapters.some(a => !a || !Number.isSafeInteger(a.vendorId) || !Number.isSafeInteger(a.deviceId) ||
+    !Number.isSafeInteger(a.dedicatedVideoBytes) || a.dedicatedVideoBytes < 0)) return null;
+  const angle = /^ANGLE \(([^,]+), .+?\(0x([0-9a-f]{4,8})\) Direct3D(?:11|12)\b/i.exec(renderer);
+  if (!angle) return null;
+  const vendor = angle[1].trim().toLowerCase();
+  const vendorId = vendor === 'nvidia' ? 0x10de : vendor === 'amd' || vendor === 'ati' ? 0x1002 : vendor === 'intel' ? 0x8086 : null;
+  if (vendorId === null) return null;
+  const deviceId = Number.parseInt(angle[2], 16);
+  const matches = hardware.adapters.filter(a => a.vendorId === vendorId && a.deviceId === deviceId);
+  if (!matches.length) return null;
+  // Identical PCI IDs can have different capacities. Only enable if every
+  // possible match qualifies, using the lowest reported dedicated capacity.
+  return Math.min(...matches.map(a => a.dedicatedVideoBytes));
+}
+export function productionDecodedBaseBudget(hardware: HardwareCapacity | null, renderers: readonly (string | null)[]): number {
+  const ram = hardware?.installedRamBytes;
+  return Number.isSafeInteger(ram) && ram! >= 32 * 2 ** 30 && renderers.length > 0 &&
+    renderers.every(renderer => (dedicatedRendererBytes(hardware, renderer) ?? 0) >= 8 * 2 ** 30)
+    ? 48 * 2 ** 20 : 0;
 }

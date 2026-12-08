@@ -67,7 +67,8 @@ test('ORR-086: Fit System is a camera-only, accessible scene control distinct fr
   assert.match(app, /onClick=\{\(\) => setFitSystemToken\(token => token \+ 1\)\}/);
   assert.match(app, /fitSystemToken=\{fitSystemToken\}/);
   // Distinct from the time-warp control.
-  assert.match(app, /FIT ORBIT <strong>30s<\/strong>/);
+  // Issue #162: the time control lives in the transport bar.
+  assert.match(read('../src/ui/TransportBar.tsx'), /Fit orbit <strong>30 s<\/strong>/);
   const fitHandler = app.slice(app.indexOf('fit-system-button'), app.indexOf('</button>', app.indexOf('fit-system-button')));
   assert.doesNotMatch(fitHandler, /setWarp|setResetTimeToken|setSeek|selectBody|setSelected/);
   // The scene action reuses the overview flight and touches no clock/selection.
@@ -79,7 +80,7 @@ test('ORR-086: Fit System is a camera-only, accessible scene control distinct fr
   assert.match(flight, /systemFitDistance\(\)/);
   assert.doesNotMatch(flight, /clock =|selectedRef\.current =/);
   // Overview arrival restores a finite near/far range.
-  assert.match(scene, /if \(flight\.bodyId === null\) \{[\s\S]{0,400}camera\.near = 0\.1;/);
+  assert.match(scene, /if \(flight\.bodyId === null && !flight\.group\) \{[\s\S]{0,400}camera\.near = 0\.1;/);
 });
 
 test('ORR-086: overview distance frames the reach for wide, narrow and tiny windows', () => {

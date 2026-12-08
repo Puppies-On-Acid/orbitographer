@@ -55,8 +55,12 @@ const ATM = 101325;
 /** Display scale height floor and ceiling as a fraction of the displayed radius. */
 export const DISPLAY_MIN_SCALE_HEIGHT = 0.007;
 export const DISPLAY_MAX_SCALE_HEIGHT = 0.05;
+// In spherical gravity the isothermal potential increment is g0*h/(1+h/R).
+// Bound the relative correction to the constant-g exponent to 10%.
+const MAX_COLUMN_POTENTIAL_CORRECTION = 0.10;
+export const MAX_LOCAL_ATMOSPHERE_ALTITUDE = MAX_COLUMN_POTENTIAL_CORRECTION / (1 - MAX_COLUMN_POTENTIAL_CORRECTION);
 /** Illustrative display scale height when temperature/radius/gravity are not recorded. */
-const DISPLAY_DEFAULT_SCALE_HEIGHT = 0.01;
+export const DISPLAY_DEFAULT_SCALE_HEIGHT = 0.01;
 
 interface GasData { label: string; refractivity: number; king: number; molarMass: number }
 /** STP refractivity (n-1) near 550 nm, King correction factor, molar mass (g/mol). */
@@ -177,6 +181,8 @@ export interface AtmosphereOptics {
   multipleScattering: Rgb;
   /** Gas scale height of the display geometry, in planet radii. */
   displayScaleHeight: number;
+  /** Hydrostatic gas scale height before display adjustment, in planet radii. */
+  physicalScaleHeight?: number;
   /** Aerosol scale height of the display geometry, in planet radii. */
   hazeScaleHeight: number;
   /** Shell top altitude above the surface, in planet radii. */
@@ -186,6 +192,23 @@ export interface AtmosphereOptics {
   /** Haze is always illustrative (no recorded aerosol data). */
   hazeLabel: string;
   geometryProvenance: 'derived' | 'illustrative';
+}
+
+/** Scale the entire rendered column into the local domain of the
+ * constant-gravity model. Extended or unresolved profiles are optical-column
+ * proxies. Their modelled visual thickness does not specify a bound atmosphere. */
+export function atmosphereAltitudeScale(o: AtmosphereOptics): number {
+  const nominalScale = (o.physicalScaleHeight ?? o.displayScaleHeight) / o.displayScaleHeight;
+  return Math.min(nominalScale, MAX_LOCAL_ATMOSPHERE_ALTITUDE / o.topAltitude);
+}
+
+export function atmospherePhysicalRadius(o: AtmosphereOptics, displayedRadius: number): number {
+  return 1 + Math.min(MAX_LOCAL_ATMOSPHERE_ALTITUDE, Math.max(0, displayedRadius - 1) * atmosphereAltitudeScale(o));
+}
+
+export function usesCompactAtmosphere(o: AtmosphereOptics): boolean {
+  const nominalScale = (o.physicalScaleHeight ?? o.displayScaleHeight) / o.displayScaleHeight;
+  return nominalScale * o.topAltitude > MAX_LOCAL_ATMOSPHERE_ALTITUDE;
 }
 
 export interface AtmosphereAssessment {
@@ -404,6 +427,7 @@ export function assessAtmosphere(scan: RawScan): AtmosphereAssessment | null {
 
   // ---- Scale height and display geometry -----------------------------------
   let displayScaleHeight = DISPLAY_DEFAULT_SCALE_HEIGHT;
+  let physicalScaleHeight: number | undefined;
   let geometryProvenance: AtmosphereOptics['geometryProvenance'] = 'illustrative';
   if (facts.temperatureK !== null && facts.temperatureK > 0 && gravity.value !== null && facts.meanMolarMass && facts.radiusM !== null) {
     facts.scaleHeightM = (R_GAS / (facts.meanMolarMass / 1000)) * (facts.temperatureK / gravity.value);
@@ -413,6 +437,7 @@ export function assessAtmosphere(scan: RawScan): AtmosphereAssessment | null {
       return { ...base, state: 'atmosphere', optics: null, summary: 'Atmospheric optics unavailable · scale height outside model' };
     }
     const ratio = facts.scaleHeightM / facts.radiusM;
+    if (Number.isFinite(ratio) && ratio > 0) physicalScaleHeight = ratio;
     displayScaleHeight = Math.min(DISPLAY_MAX_SCALE_HEIGHT, Math.max(DISPLAY_MIN_SCALE_HEIGHT, ratio));
     geometryProvenance = compositionIsDerived ? 'derived' : 'illustrative';
     notes[geometryProvenance].push('Scale height H = RT/(Mg) ≈ ' + fmt(facts.scaleHeightM / 1000, 3) + ' km (' + fmt(ratio * 100, 2) + '% of the radius).');
@@ -441,20 +466,25 @@ export function assessAtmosphere(scan: RawScan): AtmosphereAssessment | null {
     return multipleScatteringFactor(scattering, extinction, g);
   }) as [number, number, number];
   const hazeScaleHeight = displayScaleHeight * haze.heightRatio;
-  // Top: where the grazing optical depth of each profile falls below ~0.002.
-  const topFor = (tau: number, height: number) => tau > 0
-    ? height * Math.max(6, Math.log(tau * Math.sqrt(2 * Math.PI / height) / 0.002)) : 0;
-  const topAltitude = Math.min(0.4, Math.max(topFor(Math.max(...rayleigh) + Math.max(...absorption), displayScaleHeight),
-    topFor(Math.max(...hazeTau), hazeScaleHeight), 6 * displayScaleHeight));
+  const topAltitude = atmosphereTopAltitude(Math.max(...rayleigh) + Math.max(...absorption), Math.max(...hazeTau), displayScaleHeight, hazeScaleHeight);
 
   const optics: AtmosphereOptics = {
     version: ATMOSPHERE_MODEL_VERSION, rayleighTau: rayleigh, absorptionTau: absorption, hazeTau, hazeAlbedo: haze.albedo, hazeG: haze.g,
-    multipleScattering: multiple, displayScaleHeight, hazeScaleHeight, topAltitude, rayleighProvenance, hazeLabel: haze.label, geometryProvenance
+    multipleScattering: multiple, displayScaleHeight, physicalScaleHeight, hazeScaleHeight, topAltitude, rayleighProvenance, hazeLabel: haze.label, geometryProvenance
   };
   const totalTau = rayleigh[1] + absorption[1] + hazeTau[1];
   const summary = 'Atmosphere τ₅₅₀ ' + fmt(totalTau, 2) + ' · Rayleigh ' + (rayleighProvenance === 'derived'
     ? 'from recorded ' + (pressure !== null ? fmtAtm(pressure) : '') : 'ILLUSTRATIVE (column or composition assumptions)') + ' · haze illustrative';
   return { ...base, state: 'atmosphere', optics, summary };
+}
+
+/** Shell top altitude (planet radii): where the grazing optical depth of each
+ * exponential profile falls below ~0.002, at least six gas scale heights,
+ * at most 0.4. Shared with the gas-giant limb shell (`gasLimbHaze.ts`). */
+export function atmosphereTopAltitude(gasTau: number, hazeTau: number, scaleHeight: number, hazeScaleHeight: number): number {
+  const topFor = (tau: number, height: number) => tau > 0
+    ? height * Math.max(6, Math.log(tau * Math.sqrt(2 * Math.PI / height) / 0.002)) : 0;
+  return Math.min(0.4, Math.max(topFor(gasTau, scaleHeight), topFor(hazeTau, hazeScaleHeight), 6 * scaleHeight));
 }
 
 /** Total vertical extinction optical depth per channel. */

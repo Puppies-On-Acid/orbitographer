@@ -532,7 +532,7 @@ test('mode switches use the live scene and scientific lighting remains on the st
   assert.match(source, /const geometry = lightingGeometryAt\(tree, clock, \{ estimates \}\);\s*const physical = geometry\.physical/);
   assert.match(source, /mapView\?\.dispose\(\)/);
   assert.match(source, /element\.removeEventListener\('keydown', mapKeys\)/);
-  const effectDependencies = source.match(/\}, \[tree, schematicLayout, webglGeneration[^\]]+\]/)?.[0];
+  const effectDependencies = source.match(/\}\), \[tree, schematicLayout, webglGeneration[^\]]+\]/)?.[0];
   assert.ok(effectDependencies);
   assert.doesNotMatch(effectDependencies, /workspaceView/);
 });
