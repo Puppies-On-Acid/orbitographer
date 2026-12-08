@@ -6,7 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and
 
 ## [Unreleased]
 
-Orbitographer 0.7.0 is the second public Beta. It brings layered gas giant atmospheres and Green Gas Giants, an exploration discovery engine and a redesigned workspace.
+Orbitographer 0.7.0 is the second public Beta. It brings layered gas giant atmospheres and Green Gas Giants, an exploration discovery engine, a redesigned workspace, and an optional cache for generated materials.
 
 **First launch after updating.** Orbitographer upgrades your catalog once, building new discovery and record indexes from the scans it already holds. In testing on copies of very large catalogs, building the discovery index took about 18 seconds, and a separate records indexing step took about 3 seconds and grew the catalog by roughly 7%. Migration time varies with catalog size and hardware. Your journal files are only read, never changed.
 
@@ -42,6 +42,7 @@ Binary, contact and Trojan results, and the multiple-star eclipse samples, are m
 - **Record badges.** Choose which Galactic Record badges appear in the body hierarchy and inspector. Notable records is the default and shows top-ten rankings shared by at most ten bodies. View Settings also offers all top-ten badges, sole holders only, or badges off.
 - **Record shortcuts.** In the body hierarchy, press R to open a body's primary Galactic Record or Shift+R to see all of its achievements.
 - **Remembered inspector sections.** Body Inspector sections remember whether you expanded or collapsed them, separately for stars, planets and moons, barycentres and belts.
+- **Optional generated-material cache.** An optional cache for generated terrestrial, full-resolution gas and stellar materials, with controls for capacity, location and clearing. It is off by default; when enabled its capacity is 5 GiB by default (1–20 GiB), it contains only results generated on your PC, and it pauses at Low quality and with the Lightweight preset.
 
 ### Changed
 
@@ -67,6 +68,10 @@ Binary, contact and Trojan results, and the multiple-star eclipse samples, are m
 - **Texture reuse between systems.** On GPUs with enough dedicated memory, a bounded cache of planetary base textures is reused across systems instead of being uploaded again. Its capacity adapts to detected dedicated GPU memory and installed RAM, and Low quality releases idle textures.
 
 To size these caches and decide when GPU texture generation is used, Orbitographer reads your PC's installed RAM and dedicated graphics memory. The values stay on your computer. These changes were measured on a high-end PC; performance on lower-tier hardware and alongside Elite Dangerous has not been measured systematically for them.
+
+#### Installation
+
+- **Upgrades and uninstalling.** Installing 0.7.0 over an earlier Beta replaces the previous version in place. Uninstall preserves exploration data and offers separate options for preferences and the default generated material cache.
 
 ### Removed
 
