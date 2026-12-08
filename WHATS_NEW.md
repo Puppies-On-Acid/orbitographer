@@ -6,6 +6,20 @@ Release headings follow [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 
 ## [Unreleased]
 
+### Added
+
+Orbitographer 0.7.0 is the second public Beta for Windows x64. Here is what it brings.
+
+- **Gas giants with depth, and Green Gas Giants.** Gas giants now have layered atmospheres, more varied colours and storms, and illustrative cloud shadows. Orbitographer predicts which worlds may be Green Gas Giants using EDGGG's research. It matches EDGGG's catalogue of documented Green Gas Giants against your own scans, and you can record your own observations. Predictions are never presented as confirmed. Catalogue data and prediction research: EDGGG (https://ed-ggg.github.io/edggg/).
+- **A discovery engine for your journals.** Find 33 kinds of exploration discovery, from unusual worlds and rings to candidate binaries and co-orbiting bodies. Set your own thresholds, inspect the measurements behind each find, and compare 22 new Galactic Records categories. Orbital relationships are modeled from your recorded orbits, not confirmed configurations.
+- **A redesigned workspace.** A calmer dark and amber interface, resizable panels that remember their layout, Focus mode, Back and Forward navigation (Alt+Left / Alt+Right), galactic coordinates with distances from Sol and Sagittarius A*, and a choice of which record badges to show.
+- **Scans open in the inspector.** Newly scanned or mapped planets and moons appear in the Body Inspector automatically while you follow your system, and the camera stays where you put it.
+- **Clearer barycentres.** Barycentres are named after the bodies that orbit each other, and focusing one frames the bodies with known positions.
+- **Exploring further in time.** The simulation calendar now runs past Elite year 9999, up to year 99999.
+- **Improved resource management.** Several texture caches and generation paths make better use of large amounts of memory, many-core CPUs and capable GPUs. Performance on lower-tier hardware has not been measured systematically.
+
+**First launch after updating** upgrades your catalog once; on very large catalogs this takes a short while. See the [changelog](CHANGELOG.md) for the full list of changes and limitations.
+
 ## [0.6.0] - 2026-11-29
 
 ### Added

@@ -6,6 +6,82 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and
 
 ## [Unreleased]
 
+Orbitographer 0.7.0 is the second public Beta. It brings layered gas giant atmospheres and Green Gas Giants, an exploration discovery engine and a redesigned workspace.
+
+**First launch after updating.** Orbitographer upgrades your catalog once, building new discovery and record indexes from the scans it already holds. In testing on copies of very large catalogs, building the discovery index took about 18 seconds, and a separate records indexing step took about 3 seconds and grew the catalog by roughly 7%. Migration time varies with catalog size and hardware. Your journal files are only read, never changed.
+
+### Added
+
+#### Gas giants and Green Gas Giants
+
+- **Layered atmospheres.** Introduced multilayer gas giant atmospheres with scientifically motivated candidate cloud decks and atmospheric hazes.
+- **Cloud depth.** Added illustrative cloud-depth shading, including directional cloud shadows, elevated cloud illumination and atmospheric depth cues at Standard and High texture quality.
+- **Green Gas Giant predictions.** Added an independent implementation of the EDGGG-researched Green Gas Giant prediction model.
+- **EDGGG catalogue.** Integrated an offline catalogue of documented Green Gas Giants from EDGGG.
+- **Your observations.** Added local user observations that can be recorded, changed or retracted.
+- **Finding Green Gas Giants.** Added Green Gas Giant discovery filters, System Highlights and inspector information, clearly distinguishing catalogued bodies, predictions, uncertain candidates and personal observations.
+- **Bioluminescence.** Introduced procedurally generated bioluminescent atmospheric structures, including localized night-side emission that remains visible during eclipses.
+
+Atmospheric colors, cloud elevations and bioluminescence are illustrative models rather than measured planetary properties. Green Gas Giant predictions are not presented as confirmed discoveries, and catalogue confirmations are matched against locally scanned bodies. Gas giant atmospheres retain static cloud structures. Catalogue data and prediction research provided by EDGGG (https://ed-ggg.github.io/edggg/).
+
+#### Exploration and discovery
+
+- **Discovery engine.** Find 33 kinds of exploration discovery, from unusual worlds and rings to candidate binaries, co-orbiting bodies and close orbital relationships. They appear in catalog filters, System Highlights and the Body Inspector. You can also require all selected Contents criteria to occur on the same body.
+- **Your own thresholds.** Set and restore personal thresholds: 23 numeric controls across 19 discoveries. Catalog searches, System Highlights and the Body Inspector all use them.
+- **Discovery evidence.** Inspect the measurements behind each discovery and where they came from, and move the timeline to sampled multiple-star eclipses.
+- **More Galactic Records.** 22 additional record categories compare, for example, landable-world extremes, rotation that is not tidally locked, normalized ring sizes, modeled orbital and binary relationships, irradiation contrast, recorded Guardian signals and synthesis-material coverage.
+- **Automatic inspection of new scans.** Newly scanned or surface-mapped planets and moons are selected automatically in the Body Inspector while you follow your current system. The camera never moves for a scan. Turn this off with View Settings > Automatically inspect scanned and mapped bodies.
+
+Binary, contact and Trojan results, and the multiple-star eclipse samples, are modeled screenings of your recorded orbits. They are not confirmed configurations or a complete list of events, and Trojan candidates are not tested for long-term stability.
+
+#### Workspace and navigation
+
+- **Panels.** Collapsible and resizable explorer and inspector panels, remembered between launches, with Focus mode and Reset layout.
+- **Back and Forward.** Back and Forward navigation (Alt+Left / Alt+Right) between the systems and bodies you choose; automatic journal following updates a single history entry, and history navigation does not change the simulation clock.
+- **Galactic coordinates.** System details show recorded galactic coordinates, with a copy button for full-precision values and derived distances from Sol and Sagittarius A* when the journal position is reliable.
+- **Record badges.** Choose which Galactic Record badges appear in the body hierarchy and inspector. Notable records is the default and shows top-ten rankings shared by at most ten bodies. View Settings also offers all top-ten badges, sole holders only, or badges off.
+- **Record shortcuts.** In the body hierarchy, press R to open a body's primary Galactic Record or Shift+R to see all of its achievements.
+- **Remembered inspector sections.** Body Inspector sections remember whether you expanded or collapsed them, separately for stars, planets and moons, barycentres and belts.
+
+### Changed
+
+- **Gas giant variety.** Significantly expanded procedural color diversity, atmospheric bands, turbulence, storms, polar structures and variation within individual gas giant classes.
+- **Interface.** Redesigned interface with a restrained dark and amber workstation style: system search and the Contents Filter now sit in the top bar, the system overview is more compact, the body list is a collapsible orbital hierarchy, the body inspector arranges properties in columns when widened, and the time controls and tooltips are more consistent.
+- **Body preview and View Settings.** The resizable body preview remembers its height, places metadata alongside the model in a wide inspector, and keeps it readable when narrow. View Settings uses collapsible groups that remember what you opened. Approximate geometry markers follow Orbit lines.
+- **Galactic Records lists.** Galactic Records list every qualifying record with continuous scrolling and correct shared ranks across the whole list. Find a category by search or by family; the separate category dropdown has been removed.
+- **System Highlights and the Body Inspector.**
+  - System Highlights now focuses on Exploration discoveries and Interesting Quirks, and groups paired candidates under their shared identity. Its Records section has been removed; Galactic Records remains available.
+  - In the Body Inspector, the selected body's applicable discoveries and Interesting Quirks replace the Noteworthy Characteristics section.
+- **Selection.** Selecting a body or asteroid belt no longer draws a marker or highlight around it in the orrery or System Map; the Body Inspector and the highlighted Body Hierarchy row show the selection.
+- **Scans and the camera.** Newly scanned bodies no longer move the camera to a system overview; use Fit System for that view.
+- **Barycentres.** Barycentres are named after the bodies that orbit each other (for example 'A + B Barycentre'), and focusing one frames its bodies with known positions.
+- **Feedback form.** The hardware and performance form adds an optional standard check and a question about first visits to systems with gas giants.
+
+#### Performance and resource management
+
+- **GPU-generated gas giant textures.** Gas giant textures can now be generated directly on eligible GPUs, with automatic CPU fallback and existing cached textures preserved. In testing, dense systems did not finish preparing faster overall.
+- **Responsive scene building.** Dense systems build their scenes in shorter steps so the interface stays more responsive during navigation.
+- **Terrestrial generation on many-core CPUs.** On CPUs with 32 or more logical threads, more terrestrial textures are generated in parallel for the system you are viewing, so large planetary systems can finish preparing sooner. Background processing limits are unchanged.
+- **Less repeated decoding.** On PCs with at least 32 GiB of installed RAM and 8 GiB of dedicated graphics memory, decoded terrestrial textures are kept in a bounded in-memory cache instead of being decoded again.
+- **Lower GPU memory use.** Reduced GPU memory use in detailed star systems by releasing unused base planetary textures after their procedural surfaces are ready, while preserving fallback textures and visual quality.
+- **Texture reuse between systems.** On GPUs with enough dedicated memory, a bounded cache of planetary base textures is reused across systems instead of being uploaded again. Its capacity adapts to detected dedicated GPU memory and installed RAM, and Low quality releases idle textures.
+
+To size these caches and decide when GPU texture generation is used, Orbitographer reads your PC's installed RAM and dedicated graphics memory. The values stay on your computer. These changes were measured on a high-end PC; performance on lower-tier hardware and alongside Elite Dangerous has not been measured systematically for them.
+
+### Removed
+
+- **Water Giant with Life filter.** Removed the unused Water Giant with Life classification from planetary discovery filters.
+
+### Fixed
+
+- **System picker.** The system picker now shows newly indexed systems without needing a filter, including after the journal or database connection is changed while indexing.
+- **Atmospheric eclipses.** Atmospheric eclipses now preserve light from unobscured stars and avoid false dark patches on worlds whose modeled atmospheres are unusually extended. Two limitations remain: eclipse shadows on planets with optically thick atmospheres can still look wrong, with an abrupt dark edge, and a ring behind two overlapping foreground atmospheres can still show through them.
+- **Calendar beyond year 9999.** Simulation time now continues past Elite year 9999. You can enter and seek to dates from year 0000 to 99999, and playback pauses with a notice at the upper limit. This range is a numerical and display limit; positions far from your scan dates are Keplerian extrapolations, not predictions of in-game positions over millennia.
+- **Galactic dust banding.** Diffuse Galactic dust in the sky background shows less tonal banding. It is now stored at higher precision where the graphics hardware supports it and finely dithered everywhere, with the sky's appearance otherwise unchanged.
+- **Texture memory.** Texture data from systems and inspected bodies you have moved away from is now released.
+- **Record badges.** Opening a Galactic Record from a body badge works for ties and newly updated rankings, and keeps your current system, selection, camera and simulation time.
+- **Third-party notices.** The notices now reproduce the MIT licence of Inigo Quilez's GLSL value-noise hash, which is used in the Body Inspector's black-hole sky and the optional young-star environment. The xxHash credit now lists every file that uses its constants, and the notices include the EDGGG credit.
+
 ## [0.6.0] - 2026-11-29
 
 The first public Beta. This entry consolidates development from the privately distributed Alpha through this release; **Changed** and **Fixed** describe differences from the Alpha that earlier testers may notice.
