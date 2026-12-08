@@ -17,6 +17,7 @@ Orbitographer 0.7.0 is the second public Beta for Windows x64. Here is what it b
 - **Clearer barycentres.** Barycentres are named after the bodies that orbit each other, and focusing one frames the bodies with known positions.
 - **Exploring further in time.** The simulation calendar now runs past Elite year 9999, up to year 99999.
 - **Improved resource management.** Several texture caches and generation paths make better use of large amounts of memory, many-core CPUs and capable GPUs. Performance on lower-tier hardware has not been measured systematically.
+- **An optional material cache.** Turn on a cache for generated materials so revisited systems can reuse them. It is off by default and you control its size, location and clearing.
 
 **First launch after updating** upgrades your catalog once; on very large catalogs this takes a short while. See the [changelog](CHANGELOG.md) for the full list of changes and limitations.
 
