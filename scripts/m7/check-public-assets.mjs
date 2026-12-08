@@ -4,7 +4,7 @@
  *
  * This is intentionally separate from the private Alpha's source-fingerprint
  * and installer audits. It uses only hashes of approved, derived application
- * assets; it neither needs nor embeds original Quixel source fingerprints.
+ * assets and catalogues. It neither needs nor embeds original Quixel source fingerprints.
  *
  * Run in the curated public checkout:
  *   node scripts/m7/check-public-assets.mjs --phase source
@@ -244,9 +244,17 @@ export function checkTrackedSource(root, paths, images = DOCUMENTATION_IMAGES) {
       }
     }
   }
-  for (const required of [pins.derived_nebula.path,
+  const edggg = pins.derived_edggg;
+  for (const required of [pins.derived_nebula.path, edggg.path,
     ...approvedPngs, ...manifestNames, 'scripts/m7/approved-public-runtime-assets.v1.json']) {
     if (!paths.includes(required)) fail('required public source file not tracked: ' + required);
+  }
+  // Rust embeds this catalogue at compile time. It is a source input, not a Vite JSON chunk.
+  const catalogue = path.join(root, edggg.path);
+  if (!lstatSync(catalogue).isFile()) fail('EDGGG runtime catalogue must be a regular file');
+  const bytes = readFileSync(catalogue);
+  if (bytes.length !== edggg.bytes || sha256(bytes) !== edggg.sha256) {
+    fail('approved EDGGG runtime catalogue differs from pinned source');
   }
   if (paths.includes('src-tauri/tauri.alpha.conf.json')) fail('private Alpha config tracked in public repository');
   return { trackedSourceFiles: paths.length, documentationImages };
