@@ -53,7 +53,9 @@ Current capabilities include:
 
 Explore the [Screenshot Showcase](docs/SHOWCASE.md) to see Orbitographer in action, or visit [What's New](WHATS_NEW.md) for the latest released features.
 
-**[Download Orbitographer Beta](https://github.com/Puppies-On-Acid/orbitographer/releases)**
+**[Download Orbitographer Beta 0.6.0](https://github.com/Puppies-On-Acid/orbitographer/releases/tag/v0.6.0)**
+
+Beta 0.7.0, The Exploration Update, is in preparation. Its [Unreleased highlights](WHATS_NEW.md#unreleased) cover the exploration tools, workspace and gas giant changes planned for the next Windows Beta.
 
 ---
 

@@ -8,7 +8,7 @@ Orbitographer runs locally. It reads your journal files without changing them, k
 
 **[Download Beta v0.6.0](https://github.com/Puppies-On-Acid/orbitographer/releases/tag/v0.6.0)** · [Installation guide](docs/INSTALL.md) · [What's New](WHATS_NEW.md) · [Roadmap](ROADMAP.md) · [Screenshot showcase](docs/SHOWCASE.md)
 
-**Source code:** [Browse the released v0.6.0 source](https://github.com/Puppies-On-Acid/orbitographer/tree/v0.6.0) (the tagged source for the published installer) · [Browse latest reviewed development source](https://github.com/Puppies-On-Acid/orbitographer/tree/main). The `main` branch may include improvements not yet available in a packaged Beta. Contributors should start from `main`.
+**Source code:** [Browse the released v0.6.0 source](https://github.com/Puppies-On-Acid/orbitographer/tree/v0.6.0) (the tagged source for the published installer) · [Browse latest reviewed development source](https://github.com/Puppies-On-Acid/orbitographer/tree/main). Contributors should start from `main`. Beta 0.7.0, The Exploration Update, is in preparation. See the [Unreleased highlights](WHATS_NEW.md#unreleased).
 
 ![Complex multi-star orrery](docs/images/showcase/hero-orrery.webp)
 
@@ -32,7 +32,7 @@ Orbitographer runs locally. It reads your journal files without changing them, k
 
 **[Read the installation guide](docs/INSTALL.md)** before installing. It explains how to download the installer from the [releases page](https://github.com/Puppies-On-Acid/orbitographer/releases), verify its SHA-256 checksum, install it for your Windows user, connect your journals and keep a backup of your catalogue.
 
-The Beta is an unsigned Windows x64 build, so Windows may show a security warning; the guide explains what to check, and you never need to turn off Windows security protections. Orbitographer does not update itself: install a newer Beta over the existing one, and your settings and catalogue are kept.
+The published Beta is an unsigned Windows x64 build, so Windows may show a security warning. The guide explains how to verify the download while leaving Windows security protections enabled. Orbitographer does not update itself.
 
 How Orbitographer runs on your computer helps the Beta, and reports that it runs well are as welcome as problem reports. Use the [hardware and performance form](https://github.com/Puppies-On-Acid/orbitographer/issues/new?template=hardware_performance.yml).
 
