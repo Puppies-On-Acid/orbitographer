@@ -9,6 +9,7 @@ import { DOCUMENTATION_IMAGES, auditPublicAssets, checkOutputFiles, checkTracked
   from '../scripts/m7/check-public-assets.mjs';
 
 const pins = JSON.parse(readFileSync(new URL('../scripts/m7/approved-public-runtime-assets.v1.json', import.meta.url), 'utf8'));
+const edgggBytes = readFileSync(new URL('../src/data/ggg/edggg-catalogue.v1.json', import.meta.url));
 
 test('public runtime pins include only 30 approved composites and 29 detail PNGs', () => {
   assert.equal(pins.schema, 1);
@@ -62,15 +63,31 @@ const shotPath = 'docs/images/showcase/fixture-shot.webp';
 const fixturePins = [{ path: shotPath, bytes: shot.length, sha256: sha256(shot) }];
 const toFull = (root: string, rel: string) => path.join(root, ...rel.split('/'));
 function sourceTree(root: string, files: Record<string, Buffer | string>) {
-  const required = [pins.derived_nebula.path, 'public/textures/m3-preview/manifest.json',
+  const required: string[] = [pins.derived_nebula.path, 'public/textures/m3-preview/manifest.json',
     'public/textures/m3-library/manifest.json', 'scripts/m7/approved-public-runtime-assets.v1.json'];
-  for (const [rel, bytes] of [...required.map(rel => [rel, '{}'] as const), ...Object.entries(files)]) {
+  const edgggPath = 'src/data/ggg/edggg-catalogue.v1.json';
+  const fixtures: Record<string, Buffer | string> = {
+    ...Object.fromEntries(required.map(rel => [rel, '{}'])), [edgggPath]: edgggBytes, ...files
+  };
+  for (const [rel, bytes] of Object.entries(fixtures)) {
     mkdirSync(path.dirname(toFull(root, rel)), { recursive: true });
     writeFileSync(toFull(root, rel), bytes);
   }
   // Approved runtime PNGs are checked by name here (their bytes by checkPngs).
-  return [...[...pins.maps, ...pins.tiles].map((pin: { path: string }) => pin.path), ...required, ...Object.keys(files)];
+  return [...[...pins.maps, ...pins.tiles].map((pin: { path: string }) => pin.path), ...Object.keys(fixtures)];
 }
+
+test('EDGGG catalogue must be tracked at its reviewed path with exact bytes', () => withRoot(root => {
+  const edgggPath = 'src/data/ggg/edggg-catalogue.v1.json';
+  const paths = sourceTree(root, {});
+  assert.deepEqual(pins.derived_edggg, { path: edgggPath, bytes: edgggBytes.length, sha256: sha256(edgggBytes) });
+  assert.equal(checkTrackedSource(root, paths).trackedSourceFiles, paths.length);
+  assert.throws(() => checkTrackedSource(root, paths.filter(rel => rel !== edgggPath)), /required public source file not tracked:.*edggg/);
+  const modified = Buffer.from(edgggBytes);
+  modified[0] ^= 1;
+  writeFileSync(toFull(root, edgggPath), modified);
+  assert.throws(() => checkTrackedSource(root, paths), /EDGGG runtime catalogue differs from pinned source/);
+}));
 
 test('documentation screenshot pins are exact showcase WebP paths with byte-level hashes', () => {
   assert.equal(DOCUMENTATION_IMAGES.length, 10);

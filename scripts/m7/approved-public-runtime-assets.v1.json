@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "description": "Public-safe hashes of approved DERIVED Orbitographer application texture assets only. Never add original Quixel scans or source filenames. This is not a licence grant.",
+  "description": "Public-safe hashes of approved derived Orbitographer application textures and catalogues. Never add original Quixel scans or source files. This is not a licence grant.",
   "preview_catalog": "m3-quixel-terrestrial-2k-v01",
   "library_catalog": "m3-terrestrial-library-v2",
   "derived_nebula": {
@@ -16,6 +16,11 @@
     "credit": "EDAstro, CMDR Orvidius and CMDR Marx",
     "git_blob_sha1": "b7cb4c303576d612d9d05f5053cdf5d2003779af",
     "bytes": 521604
+  },
+  "derived_edggg": {
+    "path": "src/data/ggg/edggg-catalogue.v1.json",
+    "bytes": 22926,
+    "sha256": "1bb9bb8e46db8f412d560fa8ea45cc9933f56f2556178ab14858f37b30f0d173"
   },
   "maps": [
     {
