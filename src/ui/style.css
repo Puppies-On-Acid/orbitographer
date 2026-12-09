@@ -1084,3 +1084,11 @@ html.is-resizing-preview, html.is-resizing-preview * { cursor: row-resize !impor
 .connection-choice input { width: auto; accent-color: var(--ob-accent); }
 .connection-panel .connection-error { color: var(--ob-error); overflow-wrap: anywhere; }
 .connection-panel .settings-hint { overflow-wrap: anywhere; }
+.connection-recovery-box { margin: var(--ob-space-6) 0; padding: var(--ob-space-6); border: 1px solid var(--ob-border); border-left: 3px solid var(--ob-error); border-radius: var(--ob-radius); background: var(--ob-panel-sunken); }
+.connection-recovery-heading { margin: 0 0 var(--ob-space-3); color: var(--ob-error); font-weight: var(--ob-weight-strong); font-size: var(--ob-text-md); }
+.connection-recovery-path { margin: 0 0 var(--ob-space-4); font-family: var(--ob-font-mono); font-size: var(--ob-text-xs); color: var(--ob-text); overflow-wrap: anywhere; }
+.connection-recovery-message { margin: 0; font-size: var(--ob-text-sm); color: var(--ob-text-secondary); overflow-wrap: anywhere; }
+.connection-recovery-actions { display: flex; flex-wrap: wrap; gap: var(--ob-space-4); margin-top: var(--ob-space-7); }
+.connection-confirm { margin-top: var(--ob-space-7); padding: var(--ob-space-5) var(--ob-space-6); border: 1px solid var(--ob-border); border-radius: var(--ob-radius); background: var(--ob-panel-sunken); }
+.connection-confirm .connection-confirm-label { display: flex; align-items: flex-start; gap: var(--ob-space-4); margin: 0; font-size: var(--ob-text-sm); font-weight: normal; color: var(--ob-text); cursor: pointer; }
+.connection-confirm input[type="checkbox"] { width: auto; height: auto; margin-top: 3px; flex: 0 0 auto; accent-color: var(--ob-accent); }

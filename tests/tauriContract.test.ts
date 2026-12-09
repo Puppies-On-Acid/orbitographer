@@ -87,7 +87,7 @@ test('Rust payload structs and their TypeScript mirror types have the same field
     ['EclipseSample', 'EclipseSample'], ['EclipseOverlap', 'EclipseOverlap'],
     ['AvailableRecord', 'AvailableRecord'], ['RecordHolder', 'RecordHolder'],
     ['RecordLeaderboard', 'RecordLeaderboard'], ['BodyRecordBadge', 'BodyRecordBadge'], ['RecordPosition', 'RecordPosition'],
-    ['BackgroundTask', 'BackgroundTask'], ['DataConnection', 'DataConnection'],
+    ['BackgroundTask', 'BackgroundTask'], ['DataConnection', 'DataConnection'], ['StartupRecovery', 'StartupRecovery'],
     ['HardwareCapacity', 'HardwareCapacity'], ['GraphicsCapacity', 'GraphicsCapacity']
   ];
   for (const [rust, ts] of pairs) assert.deepEqual(tsFields(ts), rustFields(rust), `${rust} <-> ${ts}`);

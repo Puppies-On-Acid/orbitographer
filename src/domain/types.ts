@@ -111,6 +111,73 @@ export interface LiveBodyScan {
   event: 'Scan' | 'SAAScanComplete';
 }
 
+export type StartupRecoveryReason =
+  | 'missing'
+  | 'disconnected'
+  | 'inaccessible'
+  | 'locked'
+  | 'corrupted'
+  | 'invalidConfig';
+
+export type RecoveryMode = 'existing' | 'new';
+
+export interface StartupRecovery {
+  reason: StartupRecoveryReason;
+  message: string;
+  savedDatabasePath: string;
+  savedDatabaseDirectory: string;
+  defaultDatabaseDirectory: string;
+  savedCatalogPresent: boolean;
+}
+
+export function recoveryTitle(reason: StartupRecoveryReason): string {
+  switch (reason) {
+    case 'missing': return 'Saved catalog not found';
+    case 'disconnected': return 'Saved catalog drive or location is disconnected';
+    case 'inaccessible': return 'Saved catalog cannot be accessed';
+    case 'locked': return 'Saved catalog is currently in use';
+    case 'corrupted': return 'Saved catalog appears corrupted or unrecognized';
+    case 'invalidConfig': return 'Saved connection configuration is invalid';
+  }
+}
+
+export function recoveryGuidance(recovery: StartupRecovery): string {
+  switch (recovery.reason) {
+    case 'disconnected':
+      return 'Reconnect the drive or network share and click Try again, or explicitly choose another catalog below.';
+    case 'locked':
+      return 'Close any other Orbitographer window or program using this file and click Try again, or choose another catalog.';
+    case 'inaccessible':
+      return 'Check folder and file permissions (including read-only attributes) and click Try again, or choose another catalog.';
+    case 'corrupted':
+      return 'Back up the existing file before changing your connection. Creating a new catalog requires an unused folder and will not overwrite the existing file.';
+    case 'invalidConfig':
+      return 'Your saved connection file could not be read. Locate your existing catalog or create a new one to replace the invalid configuration.';
+    case 'missing':
+      return 'Restore the original file and click Try again, locate the catalog if you moved it, or create a new catalog.';
+  }
+}
+
+export function initialRecoveryDatabaseDirectory(recovery: StartupRecovery, mode: RecoveryMode): string {
+  if (mode === 'existing') {
+    return recovery.reason === 'invalidConfig' ? recovery.defaultDatabaseDirectory : recovery.savedDatabaseDirectory;
+  }
+  return recovery.defaultDatabaseDirectory;
+}
+
+export function canSubmitConnection(options: {
+  processing: boolean;
+  recoveryMode: RecoveryMode | null;
+  confirmReplace: boolean;
+  journalDirectory: string;
+  databaseDirectory: string;
+}): boolean {
+  if (options.processing) return false;
+  if (!options.journalDirectory.trim() || !options.databaseDirectory.trim()) return false;
+  if (options.recoveryMode !== null && !options.confirmReplace) return false;
+  return true;
+}
+
 export interface DataConnection {
   configured: boolean;
   journalDirectory: string;
@@ -118,6 +185,7 @@ export interface DataConnection {
   databasePath: string;
   effectiveJournalDirectory: string;
   databaseOverride: boolean;
+  recovery?: StartupRecovery;
 }
 export interface CoordinateBackfillReport {
   filesScanned: number;

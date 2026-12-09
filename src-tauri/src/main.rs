@@ -295,11 +295,12 @@ async fn save_data_connection(
     journal_directory: String,
     database_directory: String,
     use_existing: bool,
+    confirm_replace: bool,
 ) -> Result<DataConnection, String> {
     let storage = state.storage.clone();
     tauri::async_runtime::spawn_blocking(move || {
         storage
-            .apply(Path::new(&journal_directory), Path::new(&database_directory), use_existing)
+            .apply(Path::new(&journal_directory), Path::new(&database_directory), use_existing, confirm_replace)
             .map_err(|err| err.to_string())
     })
     .await
