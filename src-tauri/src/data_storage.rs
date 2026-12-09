@@ -32,6 +32,17 @@ struct SavedConnection {
     database_directory: PathBuf,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartupRecovery {
+    pub reason: String,
+    pub message: String,
+    pub saved_database_path: PathBuf,
+    pub saved_database_directory: PathBuf,
+    pub default_database_directory: PathBuf,
+    pub saved_catalog_present: bool,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DataConnection {
@@ -41,6 +52,8 @@ pub struct DataConnection {
     pub database_path: PathBuf,
     pub effective_journal_directory: PathBuf,
     pub database_override: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recovery: Option<StartupRecovery>,
 }
 
 pub struct ActiveCatalog {
@@ -49,9 +62,15 @@ pub struct ActiveCatalog {
     _lease: File,
 }
 
+struct RecoveryState {
+    saved_journal: PathBuf,
+    info: StartupRecovery,
+}
+
 enum Session {
     Unchecked,
     FirstRun,
+    Recovery(RecoveryState),
     Ready(ActiveCatalog),
 }
 
@@ -112,7 +131,7 @@ impl DataStorage {
 
     pub fn connection(&self) -> Result<DataConnection> {
         let mut session = self.session.write().map_err(|_| "Catalog state is unavailable.")?;
-        if matches!(*session, Session::Unchecked) {
+        if matches!(*session, Session::Unchecked | Session::Recovery(_)) {
             *session = self.bootstrap()?;
         }
         Ok(self.describe(&session))
@@ -150,23 +169,38 @@ impl DataStorage {
         let config = self.config_dir.join(CONFIG_NAME);
         match fs::read(&config) {
             Ok(bytes) => {
-                let saved: SavedConnection =
-                    serde_json::from_slice(&bytes).map_err(|err| format!("Cannot read {}: {err}", config.display()))?;
+                let saved: SavedConnection = match serde_json::from_slice(&bytes) {
+                    Ok(parsed) => parsed,
+                    Err(err) => {
+                        return Ok(self.recovery_session(
+                            "invalidConfig",
+                            format!("Cannot read saved connection configuration at {}: {err}", config.display()),
+                            config,
+                            self.default_database_dir.clone(),
+                            self.default_journal.clone(),
+                            false,
+                        ));
+                    }
+                };
                 if saved.version != 1
                     || !saved.database_directory.is_absolute()
                     || !saved.journal_directory.is_absolute()
                 {
-                    return Err(format!("Invalid catalog configuration at {}.", config.display()).into());
+                    let preserved_journal = if saved.journal_directory.is_absolute() {
+                        saved.journal_directory
+                    } else {
+                        self.default_journal.clone()
+                    };
+                    return Ok(self.recovery_session(
+                        "invalidConfig",
+                        format!("Invalid catalog configuration at {}.", config.display()),
+                        config,
+                        self.default_database_dir.clone(),
+                        preserved_journal,
+                        false,
+                    ));
                 }
-                let path = existing_database(&saved.database_directory.join(DATABASE_NAME))?;
-                let lease = catalog_lease(&path)?;
-                check_catalog(&open_readonly(&path)?)?;
-                catalog::initialize_existing(&path)?;
-                return Ok(Session::Ready(ActiveCatalog {
-                    database: path,
-                    journal: saved.journal_directory,
-                    _lease: lease,
-                }));
+                return Ok(self.open_saved_catalog(&saved.database_directory, saved.journal_directory));
             }
             Err(err) if err.kind() == io::ErrorKind::NotFound => {}
             Err(err) => return Err(err.into()),
@@ -177,13 +211,176 @@ impl DataStorage {
             check_destination(&legacy)?;
             return Ok(Session::FirstRun);
         }
-        let database = existing_database(&legacy)?;
-        let lease = catalog_lease(&database)?;
-        check_catalog(&open_readonly(&database)?)?;
-        let journal = self.legacy_journal(&database)?;
-        catalog::initialize_existing(&database)?;
-        self.save(&journal, parent(&database)?)?;
-        Ok(Session::Ready(ActiveCatalog { database, journal, _lease: lease }))
+        let opened = self.open_saved_catalog(&self.default_database_dir, self.default_journal.clone());
+        match opened {
+            Session::Ready(mut active) => {
+                let journal = self.legacy_journal(&active.database)?;
+                self.save(&journal, parent(&active.database)?)?;
+                active.journal = journal;
+                Ok(Session::Ready(active))
+            }
+            recovery => Ok(recovery),
+        }
+    }
+
+    fn recovery_session(
+        &self,
+        reason: &str,
+        message: String,
+        saved_database_path: PathBuf,
+        saved_database_directory: PathBuf,
+        saved_journal: PathBuf,
+        saved_catalog_present: bool,
+    ) -> Session {
+        Session::Recovery(RecoveryState {
+            saved_journal,
+            info: StartupRecovery {
+                reason: reason.to_owned(),
+                message,
+                saved_database_path,
+                saved_database_directory,
+                default_database_directory: self.default_database_dir.clone(),
+                saved_catalog_present,
+            },
+        })
+    }
+
+    fn open_saved_catalog(&self, saved_directory: &Path, saved_journal: PathBuf) -> Session {
+        let expected_path = saved_directory.join(DATABASE_NAME);
+        let fail = |reason: &str, message: String, present: bool| {
+            self.recovery_session(
+                reason,
+                message,
+                expected_path.clone(),
+                saved_directory.to_path_buf(),
+                saved_journal.clone(),
+                present,
+            )
+        };
+
+        if let Some(root) = volume_root(saved_directory) {
+            if let Err(err) = fs::metadata(&root) {
+                if err.kind() == io::ErrorKind::PermissionDenied {
+                    return fail(
+                        "inaccessible",
+                        format!(
+                            "Access was denied to the saved catalog location at {}. Check permissions and try again, or choose another catalog.",
+                            expected_path.display()
+                        ),
+                        false,
+                    );
+                }
+                if err.kind() == io::ErrorKind::NotFound || is_disconnected_io_error(&err) {
+                    return fail(
+                        "disconnected",
+                        format!(
+                            "The drive or location for the saved catalog at {} is not connected. Reconnect the drive and try again, or choose another catalog.",
+                            expected_path.display()
+                        ),
+                        false,
+                    );
+                }
+            }
+        }
+
+        match fs::symlink_metadata(&expected_path) {
+            Err(err) if err.kind() == io::ErrorKind::PermissionDenied => {
+                return fail(
+                    "inaccessible",
+                    format!(
+                        "Cannot access the saved catalog at {} (permission denied). Check folder permissions and try again, or choose another catalog.",
+                        expected_path.display()
+                    ),
+                    false,
+                );
+            }
+            Err(err) if is_disconnected_io_error(&err) => {
+                return fail(
+                    "disconnected",
+                    format!(
+                        "The drive or location for the saved catalog at {} is not connected. Reconnect the drive and try again, or choose another catalog.",
+                        expected_path.display()
+                    ),
+                    false,
+                );
+            }
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                let message = match fs::metadata(saved_directory) {
+                    Err(dir_err) if dir_err.kind() == io::ErrorKind::PermissionDenied => {
+                        return fail(
+                            "inaccessible",
+                            format!(
+                                "Cannot access the saved catalog folder at {} (permission denied). Check folder permissions and try again, or choose another catalog.",
+                                saved_directory.display()
+                            ),
+                            false,
+                        );
+                    }
+                    Err(dir_err) if is_disconnected_io_error(&dir_err) => {
+                        return fail(
+                            "disconnected",
+                            format!(
+                                "The drive or location for the saved catalog at {} is not connected. Reconnect the drive and try again, or choose another catalog.",
+                                expected_path.display()
+                            ),
+                            false,
+                        );
+                    }
+                    Ok(meta) if meta.is_dir() => format!(
+                        "Catalog not found at {}. The file may have been deleted or moved. Restore the file, locate a moved catalog, or create a new catalog.",
+                        expected_path.display()
+                    ),
+                    _ => format!(
+                        "Catalog not found at {} because its saved folder no longer exists. Restore the folder, locate a moved catalog, or create a new catalog.",
+                        expected_path.display()
+                    ),
+                };
+                return fail("missing", message, false);
+            }
+            Err(err) => {
+                return fail(
+                    "inaccessible",
+                    format!("Cannot access the saved catalog at {}: {err}", expected_path.display()),
+                    false,
+                );
+            }
+            Ok(_) => {}
+        }
+
+        let resolved = match existing_database(&expected_path) {
+            Ok(path) => path,
+            Err(err) => {
+                return fail("inaccessible", err.to_string(), true);
+            }
+        };
+
+        let lease = match catalog_lease_classified(&resolved) {
+            Ok(lease) => lease,
+            Err((reason, message)) => return fail(reason, message, true),
+        };
+
+        if let Err((reason, message)) = verify_database_file_access(&resolved) {
+            return fail(reason, message, true);
+        }
+
+        let readonly = match open_readonly(&resolved) {
+            Ok(conn) => conn,
+            Err(err) => {
+                let (reason, message) = classify_sqlite_error(&resolved, &err);
+                return fail(reason, message, true);
+            }
+        };
+        if let Err((reason, message)) = check_catalog_classified(&resolved, &readonly) {
+            return fail(reason, message, true);
+        }
+        drop(readonly);
+
+        if let Err(err) = catalog::initialize_existing(&resolved) {
+            let (reason, message) = classify_sqlite_error(&resolved, &err);
+            return fail(reason, message, true);
+        }
+
+        Session::Ready(ActiveCatalog { database: resolved, journal: saved_journal, _lease: lease })
     }
 
     fn legacy_journal(&self, database: &Path) -> Result<PathBuf> {
@@ -196,17 +393,37 @@ impl DataStorage {
     }
 
     fn describe(&self, session: &Session) -> DataConnection {
-        let (configured, journal, database) = match session {
-            Session::Ready(active) => (true, active.journal.clone(), active.database.clone()),
-            _ => (false, self.default_journal.clone(), self.default_database_dir.join(DATABASE_NAME)),
+        let (configured, journal, database_dir, database_path, recovery) = match session {
+            Session::Ready(active) => (
+                true,
+                active.journal.clone(),
+                active.database.parent().unwrap_or(&self.default_database_dir).to_path_buf(),
+                active.database.clone(),
+                None,
+            ),
+            Session::Recovery(state) => (
+                false,
+                state.saved_journal.clone(),
+                state.info.saved_database_directory.clone(),
+                state.info.saved_database_path.clone(),
+                Some(state.info.clone()),
+            ),
+            _ => (
+                false,
+                self.default_journal.clone(),
+                self.default_database_dir.clone(),
+                self.default_database_dir.join(DATABASE_NAME),
+                None,
+            ),
         };
         DataConnection {
             configured,
             journal_directory: journal.clone(),
-            database_directory: database.parent().unwrap_or(&self.default_database_dir).into(),
-            database_path: database,
+            database_directory: database_dir,
+            database_path,
             effective_journal_directory: self.journal_override.as_ref().unwrap_or(&journal).clone(),
             database_override: self.database_override.is_some(),
+            recovery,
         }
     }
 
@@ -245,12 +462,16 @@ impl DataStorage {
         journal_directory: &Path,
         database_directory: &Path,
         use_existing: bool,
+        confirm_replace: bool,
     ) -> Result<DataConnection> {
         let operation = Operation::begin(&self.operation)?;
         let mut session = self.session.write().map_err(|_| "Catalog state is unavailable.")?;
         operation.check()?;
         if matches!(*session, Session::Unchecked) {
             return Err("Open the data connection screen before confirming setup.".into());
+        }
+        if matches!(*session, Session::Recovery(_)) && !confirm_replace {
+            return Err("Confirm replacing the saved catalog connection before continuing.".into());
         }
         let journal = canonical_display(&absolute_directory(journal_directory)?)
             .map_err(|err| format!("Cannot find the journal folder {}: {err}", journal_directory.display()))?;
@@ -261,6 +482,9 @@ impl DataStorage {
         // inspecting any journal entries or opening files.
         fs::read_dir(&journal).map_err(|err| format!("Cannot read the journal folder {}: {err}", journal.display()))?;
         let requested_directory = absolute_directory(database_directory)?;
+        if crate::material_cache::location::inside_cache(&requested_directory) {
+            return Err("Choose a catalogue folder outside the material cache.".into());
+        }
         if let Session::Ready(active) = &*session {
             if use_existing {
                 return Err("Use a new destination folder to migrate the active catalog.".into());
@@ -271,7 +495,13 @@ impl DataStorage {
                 return Err("Database relocation is unavailable with the debug database override.".into());
             }
         }
-        let directory = ensure_directory(&requested_directory)?;
+        let directory = if use_existing {
+            canonical_display(&requested_directory).map_err(|err| {
+                format!("Catalog folder {} was not found or cannot be accessed: {err}", requested_directory.display())
+            })?
+        } else {
+            ensure_directory(&requested_directory)?
+        };
         if crate::material_cache::location::inside_cache(&directory) {
             return Err("Choose a catalogue folder outside the material cache.".into());
         }
@@ -289,12 +519,15 @@ impl DataStorage {
                     active.journal = journal;
                 }
             }
-            Session::FirstRun if use_existing => {
+            Session::FirstRun | Session::Recovery(_) if use_existing => {
                 let database = existing_database(&database)?;
-                let lease = catalog_lease(&database)?;
-                check_catalog(&open_readonly(&database)?)?;
+                let lease = catalog_lease_classified(&database).map_err(|(_, msg)| msg)?;
+                verify_database_file_access(&database).map_err(|(_, msg)| msg)?;
+                let readonly = open_readonly(&database).map_err(|err| classify_sqlite_error(&database, &err).1)?;
+                check_catalog_classified(&database, &readonly).map_err(|(_, msg)| msg)?;
+                drop(readonly);
                 operation.commit()?;
-                catalog::initialize_existing(&database)?;
+                catalog::initialize_existing(&database).map_err(|err| classify_sqlite_error(&database, &err).1)?;
                 self.save(&journal, &directory)?;
                 *session = Session::Ready(ActiveCatalog { database, journal, _lease: lease });
             }
@@ -324,11 +557,14 @@ impl DataStorage {
                 drop(staged.persist_noclobber(&database).map_err(|err| err.error)?);
                 if let Err(cause) = self.save(&journal, &directory) {
                     if let Err(cleanup) = fs::remove_file(&database) {
-                        return Err(format!(
-                            "{cause}. The original connection is active. A copy remains at {}: {cleanup}",
-                            database.display()
-                        )
-                        .into());
+                        let status = if matches!(*session, Session::Ready(_)) {
+                            "The original connection is active."
+                        } else {
+                            "The previous connection was preserved."
+                        };
+                        return Err(
+                            format!("{cause}. {status} A copy remains at {}: {cleanup}", database.display()).into()
+                        );
                     }
                     return Err(cause);
                 }
@@ -445,6 +681,165 @@ fn existing_database(path: &Path) -> Result<PathBuf> {
         return Err("Select the folder containing the actual orbitographer.sqlite3 file.".into());
     }
     Ok(resolved)
+}
+
+fn volume_root(path: &Path) -> Option<PathBuf> {
+    let mut components = path.components();
+    match (components.next(), components.next()) {
+        (Some(std::path::Component::Prefix(prefix)), Some(std::path::Component::RootDir)) => {
+            let mut root = PathBuf::from(prefix.as_os_str());
+            root.push(std::path::MAIN_SEPARATOR_STR);
+            Some(root)
+        }
+        _ => None,
+    }
+}
+
+fn is_disconnected_io_error(err: &io::Error) -> bool {
+    #[cfg(windows)]
+    {
+        // ERROR_INVALID_DRIVE (15), ERROR_NOT_READY (21), ERROR_BAD_NETPATH (53),
+        // ERROR_DEV_NOT_EXIST (55), ERROR_BAD_NET_NAME (67),
+        // ERROR_DEVICE_NOT_CONNECTED (1167), ERROR_NETWORK_UNREACHABLE (1231),
+        // ERROR_HOST_UNREACHABLE (1232)
+        matches!(err.raw_os_error(), Some(15 | 21 | 53 | 55 | 67 | 1167 | 1231 | 1232))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = err;
+        false
+    }
+}
+
+fn is_sharing_or_lock_io_error(err: &io::Error) -> bool {
+    #[cfg(windows)]
+    {
+        // ERROR_SHARING_VIOLATION (32), ERROR_LOCK_VIOLATION (33)
+        matches!(err.raw_os_error(), Some(32 | 33))
+    }
+    #[cfg(not(windows))]
+    {
+        err.kind() == io::ErrorKind::WouldBlock
+    }
+}
+
+fn catalog_lease_classified(path: &Path) -> std::result::Result<File, (&'static str, String)> {
+    let lock_path = sidecar(path, ".lock");
+    let file =
+        OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&lock_path).map_err(|err| {
+            let reason = if is_sharing_or_lock_io_error(&err) {
+                "locked"
+            } else if is_disconnected_io_error(&err) {
+                "disconnected"
+            } else {
+                "inaccessible"
+            };
+            (reason, format!("Cannot access {}: {err}", lock_path.display()))
+        })?;
+    file.try_lock().map_err(|err| {
+        (
+            "locked",
+            format!(
+                "Cannot lock {}: {err}. Close any other Orbitographer instance using this catalog and click Try again.",
+                lock_path.display()
+            ),
+        )
+    })?;
+    Ok(file)
+}
+
+fn verify_database_file_access(path: &Path) -> std::result::Result<(), (&'static str, String)> {
+    OpenOptions::new().read(true).write(true).open(path).map(|_| ()).map_err(|err| {
+        if is_sharing_or_lock_io_error(&err) {
+            (
+                "locked",
+                format!(
+                    "The catalog at {} is locked by another program. Close that program and try again, or choose another catalog.",
+                    path.display()
+                ),
+            )
+        } else if is_disconnected_io_error(&err) {
+            (
+                "disconnected",
+                format!(
+                    "The drive or location for the catalog at {} is not connected. Reconnect it and try again, or choose another catalog.",
+                    path.display()
+                ),
+            )
+        } else {
+            (
+                "inaccessible",
+                format!(
+                    "Cannot open the catalog at {} for reading and writing ({err}). Check file permissions or read-only attributes and try again.",
+                    path.display()
+                ),
+            )
+        }
+    })
+}
+
+fn classify_sqlite_error(path: &Path, err: &rusqlite::Error) -> (&'static str, String) {
+    use rusqlite::ErrorCode;
+    match err {
+        rusqlite::Error::SqliteFailure(ffi, _)
+            if matches!(ffi.code, ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked) =>
+        {
+            (
+                "locked",
+                format!(
+                    "The catalog at {} is currently locked by another process ({err}). Close it and try again, or choose another catalog.",
+                    path.display()
+                ),
+            )
+        }
+        rusqlite::Error::SqliteFailure(ffi, _)
+            if matches!(ffi.code, ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase) =>
+        {
+            (
+                "corrupted",
+                format!(
+                    "The catalog at {} appears corrupted or is not a valid SQLite database ({err}). Back up the file before replacing this connection, or locate another catalog.",
+                    path.display()
+                ),
+            )
+        }
+        rusqlite::Error::SqliteFailure(ffi, _)
+            if matches!(ffi.code, ErrorCode::CannotOpen | ErrorCode::PermissionDenied | ErrorCode::ReadOnly) =>
+        {
+            (
+                "inaccessible",
+                format!(
+                    "Cannot open the catalog at {} ({err}). Check permissions and try again, or choose another catalog.",
+                    path.display()
+                ),
+            )
+        }
+        _ => (
+            "corrupted",
+            format!(
+                "The catalog at {} could not be opened as a valid Orbitographer catalog ({err}). Back up the file before replacing this connection, or locate another catalog.",
+                path.display()
+            ),
+        ),
+    }
+}
+
+fn check_catalog_classified(path: &Path, conn: &Connection) -> std::result::Result<(), (&'static str, String)> {
+    for (table, fields) in [
+        ("systems", "address,name,updated_at"),
+        ("bodies", "system_address,body_id,scan_json"),
+        ("cursors", "file_path,byte_offset"),
+        ("settings", "key,value"),
+    ] {
+        if let Err(err) = conn.prepare(&format!("SELECT {fields} FROM {table} LIMIT 0")) {
+            let (reason, _) = classify_sqlite_error(path, &err);
+            return Err((
+                reason,
+                format!("The file at {} is not a valid Orbitographer catalog ({table}): {err}", path.display()),
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn lock_file(path: &Path) -> Result<File> {

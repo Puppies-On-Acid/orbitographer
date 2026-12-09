@@ -59,8 +59,13 @@ export async function getHardwareCapacity(): Promise<HardwareCapacity | null> {
 export function getDataConnection(): Promise<DataConnection> {
   return invoke<DataConnection>('get_data_connection');
 }
-export function saveDataConnection(journalDirectory: string, databaseDirectory: string, useExisting: boolean): Promise<DataConnection> {
-  return invoke<DataConnection>('save_data_connection', { journalDirectory, databaseDirectory, useExisting });
+export function saveDataConnection(
+  journalDirectory: string,
+  databaseDirectory: string,
+  useExisting: boolean,
+  confirmReplace = false
+): Promise<DataConnection> {
+  return invoke<DataConnection>('save_data_connection', { journalDirectory, databaseDirectory, useExisting, confirmReplace });
 }
 export function cancelDataConnectionChange(): Promise<boolean> {
   return invoke<boolean>('cancel_data_connection_change');
