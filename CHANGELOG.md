@@ -79,6 +79,7 @@ To size these caches and decide when GPU texture generation is used, Orbitograph
 
 ### Fixed
 
+- **Startup recovery for unavailable catalogs.** If your saved catalog is missing, moved, on a disconnected drive, locked, inaccessible or unreadable, Orbitographer now lets you retry, locate an existing catalog, create a new catalog with explicit confirmation, or exit while preserving your saved journal folder and never overwriting existing files.
 - **System picker.** The system picker now shows newly indexed systems without needing a filter, including after the journal or database connection is changed while indexing.
 - **Atmospheric eclipses.** Atmospheric eclipses now preserve light from unobscured stars and avoid false dark patches on worlds whose modeled atmospheres are unusually extended. Two limitations remain: eclipse shadows on planets with optically thick atmospheres can still look wrong, with an abrupt dark edge, and a ring behind two overlapping foreground atmospheres can still show through them.
 - **Calendar beyond year 9999.** Simulation time now continues past Elite year 9999. You can enter and seek to dates from year 0000 to 99999, and playback pauses with a notice at the upper limit. This range is a numerical and display limit; positions far from your scan dates are Keplerian extrapolations, not predictions of in-game positions over millennia.
