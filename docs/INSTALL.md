@@ -29,7 +29,7 @@ Close Orbitographer Beta before replacing a build or making a backup. Keep copie
 
 In Beta 0.6.0, leave **Delete the application data** unchecked when uninstalling to preserve the data stored by Orbitographer.
 
-Keep an external backup. After reinstalling, confirm the selected database in **Journal & Database Connection** before indexing. If a configured database becomes unavailable, restore or reconnect the intended catalog before continuing.
+Keep an external backup. After reinstalling, confirm the selected database in **Journal & Database Connection** before indexing. If a configured database becomes unavailable (missing, moved, disconnected, locked, inaccessible or unreadable), startup recovery shows the unavailable path while preserving your saved journal folder and connection metadata so you can retry after restoring or reconnecting it, locate an existing catalog, explicitly confirm creating a new catalog in an unused folder, or exit.
 
 For rollback, use a backup made with the earlier Beta version and retain the newer database separately. Verify the backup and prior installer before replacing files. Database changes across versions can affect compatibility. Restore into a separate directory and select the restored copy where possible.
 
