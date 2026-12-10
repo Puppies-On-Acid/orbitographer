@@ -11,18 +11,78 @@ $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
 $log = Join-Path $workDir ("build-" + $stamp + ".log")
 $priorTarget = $env:CARGO_TARGET_DIR
 $priorSevenzip = $env:SEVENZIP
-Start-Transcript -Path $log -Force | Out-Null
+$priorPrivacyRoots = $env:ORBITOGRAPHER_RELEASE_BUILD_ROOTS
+$encodedFlagsSet = $false
+$buildRoots = @($repo, $env:USERPROFILE, $env:HOME, $env:CARGO_HOME, $env:RUSTUP_HOME,
+    $env:TEMP, $env:TMP, $env:VCToolsInstallDir, $env:WindowsSdkDir, $env:VCINSTALLDIR)
 
+function Write-BuildLine {
+    param([string]$Text)
+    foreach ($location in ($buildRoots | Where-Object { $_ } | Sort-Object Length -Descending)) {
+        $Text = $Text -ireplace [regex]::Escape($location), "<build-root>"
+        $Text = $Text -ireplace [regex]::Escape($location.Replace("\", "/")), "<build-root>"
+    }
+    $Text = $Text -ireplace '(?i)(?<![a-z])[a-z]:[\\/](?!/)[^\s"''<>|]+', '<absolute-path>'
+    Add-Content -LiteralPath $log -Value $Text -Encoding UTF8
+    Write-Host $Text
+}
 function Run {
     param([string]$Label, [string]$Exe, [string[]]$Arguments)
-    Write-Host ("=== " + $Label + " ===") -ForegroundColor Cyan
-    & $Exe @Arguments
-    if ($LASTEXITCODE -ne 0) { throw ($Label + " failed (" + $LASTEXITCODE + ")") }
-    Write-Host ("PASS: " + $Label) -ForegroundColor Green
+    Write-BuildLine ("=== " + $Label + " ===")
+    $previousErrorPreference = $ErrorActionPreference
+    try {
+        # Windows PowerShell treats native stderr as ErrorRecords in pipelines.
+        $ErrorActionPreference = "Continue"
+        & $Exe @Arguments 2>&1 | ForEach-Object { Write-BuildLine ([string]$_) }
+        $result = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $previousErrorPreference
+    }
+    if ($result -ne 0) { throw ($Label + " failed (" + $result + ")") }
+    Write-BuildLine ("PASS: " + $Label)
+}
+
+function Get-ReleaseFlags {
+    param($PathMappings)
+    # Encoded flags preserve the argument boundaries for paths containing spaces.
+    # Cargo gives them precedence over its other flag sources. Refuse unexpected
+    # overrides instead of silently ignoring them, and carry through the checked-in flags.
+    $overrides = @(Get-ChildItem Env: | Where-Object {
+        $_.Name -match '^(RUSTFLAGS|CARGO_ENCODED_RUSTFLAGS|CARGO_BUILD_RUSTFLAGS|CARGO_TARGET_.+_RUSTFLAGS)$'
+    })
+    if ($overrides.Count) { throw "Remove custom Cargo Rust flag overrides for the qualified Beta build." }
+    $homeDir = [Environment]::GetFolderPath("UserProfile")
+    $cargoHome = if ($env:CARGO_HOME) { [IO.Path]::GetFullPath($env:CARGO_HOME) } else { Join-Path $homeDir ".cargo" }
+    $configs = @((Join-Path $cargoHome "config"), (Join-Path $cargoHome "config.toml"))
+    for ($parent = (Get-Item -LiteralPath $repo).Parent; $parent; $parent = $parent.Parent) {
+        $configs += @((Join-Path $parent.FullName ".cargo\config"), (Join-Path $parent.FullName ".cargo\config.toml"))
+    }
+    $configs += Join-Path $repo ".cargo\config"
+    foreach ($file in $configs) {
+        if ((Test-Path -LiteralPath $file) -and (Get-Content -Raw -LiteralPath $file) -match '(?m)\brustflags\b\s*=') {
+            throw "External Cargo configuration sets Rust flags. Use the checked-in Windows flags for release packaging."
+        }
+    }
+    $checkedIn = Get-Content -Raw -LiteralPath (Join-Path $repo ".cargo\config.toml")
+    $targetSection = [regex]::Match($checkedIn, '(?m)^\[target\.x86_64-pc-windows-msvc\]\s*\r?\n([^\[]*?(?:^\s*rustflags\s*=\s*)(\[[^\r\n]+\]))')
+    if (-not $targetSection.Success) { throw "Cannot read checked-in Windows MSVC compiler flags." }
+    $flags = [string[]](ConvertFrom-Json -InputObject $targetSection.Groups[2].Value)
+    $flags += @("-C", "link-arg=/PDBALTPATH:%_PDB%")
+    foreach ($mapping in $PathMappings) {
+        $flags += "--remap-path-prefix=$($mapping.from)=$($mapping.to)"
+    }
+    return $flags -join [char]31
 }
 function Hash {
     param([string]$File)
-    return (Get-FileHash -LiteralPath $File -Algorithm SHA256).Hash.ToLowerInvariant()
+    $stream = [IO.File]::OpenRead($File)
+    try {
+        $sha256 = [Security.Cryptography.SHA256]::Create()
+        try { return [BitConverter]::ToString($sha256.ComputeHash($stream)).Replace("-", "").ToLowerInvariant() }
+        finally { $sha256.Dispose() }
+    } finally {
+        $stream.Dispose()
+    }
 }
 function Snapshot {
     $result = [ordered]@{}
@@ -40,6 +100,9 @@ function Snapshot {
     return $result
 }
 try {
+    # Load the Windows signature provider before starting the native build
+    # pipelines. Pin it to this PowerShell installation, not a user module.
+    Import-Module -Name (Join-Path $PSHOME "Modules\Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1")
     Write-Host "M7 PRIVATE RELEASE-READINESS CHECK: UNSIGNED BETA NSIS, NOT FOR DISTRIBUTION" -ForegroundColor Yellow
     if (-not (Test-Path -LiteralPath ".\scripts\m7\check-public-assets.mjs")) {
         throw "This is not the curated public-source checkout."
@@ -77,7 +140,7 @@ try {
     $wantRust = ([regex]::Match((Get-Content -Raw -LiteralPath ".\rust-toolchain.toml"), 'channel\s*=\s*"([^"]+)"')).Groups[1].Value
     $rustVersion = ([regex]::Match($rust, '(?m)^rustc\s+([0-9]+\.[0-9]+\.[0-9]+)\b')).Groups[1].Value
     $rustHost = ([regex]::Match($rust, '(?m)^host:\s+(\S+)')).Groups[1].Value
-    Write-Host ("Detected toolchains: Node " + $node + ", npm " + $npm +
+    Write-BuildLine ("Detected toolchains: Node " + $node + ", npm " + $npm +
         ", rustc " + $rustVersion + ", host " + $rustHost)
     if ($node -ne $wantNode -or $npm -ne $wantNpm -or
         $rustVersion -ne $wantRust -or $rustHost -ne "x86_64-pc-windows-msvc") {
@@ -118,29 +181,45 @@ try {
     # Use a dedicated Cargo target for the Beta installer.
     $target = Join-Path $workDir "cargo-target"
     $env:CARGO_TARGET_DIR = $target
+    # Capture one inventory for both compiler arguments and the audit.
+    # Its values stay in this process and the audit subprocess.
+    # ASCII JSON avoids the native console code page in Windows PowerShell.
+    $privateMappingJson = & node.exe --input-type=module -e "import { windowsReleasePathMappings } from './scripts/m7/audit-beta-installer.mjs'; try { const json=JSON.stringify(windowsReleasePathMappings({repo:process.argv[1],targetDir:process.argv[2]})); console.log(json.replace(/[^\x00-\x7f]/g,c=>'\u005cu'+c.charCodeAt(0).toString(16).padStart(4,'0'))); } catch { process.exitCode=1; }" $repo $target
+    if ($LASTEXITCODE -ne 0 -or -not $privateMappingJson) { throw "Could not inventory Windows build roots." }
+    $pathMappings = ConvertFrom-Json -InputObject $privateMappingJson
+    $buildRoots += @($pathMappings | ForEach-Object { $_.from })
     $expectedName = ("Orbitographer Beta_" + $package.version + "_x64-setup.exe")
     $installer = Join-Path $target ("release\bundle\nsis\" + $expectedName)
     if ($AuditExisting) {
         if (-not (Test-Path -LiteralPath $installer)) {
             throw "AuditExisting requires the existing installer at exactly: $installer"
         }
-        Write-Host ("Auditing existing unsigned Beta NSIS without rebuilding: " + $installer) -ForegroundColor Cyan
+        Write-BuildLine "Auditing existing unsigned Beta NSIS without rebuilding."
         # Preserve the original produced installer. All source, notice, asset,
         # executable, NSIS and signature checks still run below.
     } else {
         if (Test-Path -LiteralPath $installer) {
             throw "A Beta installer already exists in the reserved build target; preserve it before rebuilding. Use -AuditExisting for read-only verification."
         }
-        Run "Tauri Release + per-user Beta NSIS" "npm.cmd" @("run","tauri","--","build","--config","src-tauri/tauri.beta.conf.json","--bundles","nsis")
+        $env:CARGO_ENCODED_RUSTFLAGS = Get-ReleaseFlags $pathMappings
+        $encodedFlagsSet = $true
+        try {
+            Run "Tauri Release + per-user Beta NSIS" "npm.cmd" @("run","tauri","--","build","--config","src-tauri/tauri.beta.conf.json","--bundles","nsis")
+        } finally {
+            Remove-Item Env:\CARGO_ENCODED_RUSTFLAGS
+            $encodedFlagsSet = $false
+        }
     }
     if (-not (Test-Path -LiteralPath $installer)) { throw "Expected Beta installer was not produced: $installer" }
     Run "Approved frontend dist output" "node.exe" @("scripts/m7/check-public-assets.mjs","--phase","dist")
     $reportFile = Join-Path $workDir ("beta-payload-" + $stamp + ".json")
     $extraction = Join-Path $workDir ("extracted-" + $stamp)
+    $replay = Join-Path $workDir ("audit-replay-" + $stamp)
+    $env:ORBITOGRAPHER_RELEASE_BUILD_ROOTS = ConvertTo-Json -InputObject @($pathMappings | ForEach-Object { $_.from }) -Compress
     Run "Audit actual NSIS payload, embedded assets and install script" "node.exe" @(
         "scripts/m7/audit-beta-installer.mjs",
         "--installer",$installer,"--target-dir",$target,
-        "--work",$extraction,"--notices",$notices,"--report",$reportFile
+        "--work",$extraction,"--notices",$notices,"--report",$reportFile,"--retain-inputs",$replay
     )
     $exe = Join-Path $target "release\orbitographer-beta.exe"
     $signatureInstaller = (Get-AuthenticodeSignature -LiteralPath $installer).Status.ToString()
@@ -162,24 +241,28 @@ try {
         installer = [ordered]@{ file = $expectedName; bytes = (Get-Item -LiteralPath $installer).Length; sha256 = Hash $installer; authenticode = $signatureInstaller }
         executable = [ordered]@{ sha256 = Hash $exe; authenticode = $signatureExe }
         notices = [ordered]@{ sha256 = Hash $notices; in_payload = $true }
-        payload = [ordered]@{ report = (Split-Path -Leaf $reportFile); embedded = $payload.embedded }
+        payload = [ordered]@{ report = (Split-Path -Leaf $reportFile); embedded = $payload.embedded;
+            privacy = $payload.privacy; replay_inputs = (Split-Path -Leaf $replay) }
         development_and_alpha_unchanged = $true
         disclaimer = "Review-only test. No public source-licence or installer-release authorization."
     }
     $manifestFile = Join-Path $workDir ("beta-build-" + $stamp + ".json")
     $manifest | ConvertTo-Json -Depth 9 | Set-Content -LiteralPath $manifestFile -Encoding UTF8
-    Write-Host ""
-    Write-Host "PASS: local UNSIGNED Beta NSIS built; embedded resources audited." -ForegroundColor Green
-    Write-Host "Installer: $installer"
-    Write-Host ("SHA-256: " + $manifest.installer.sha256)
-    Write-Host "Manifest: $manifestFile"
-    Write-Host "Not installed, signed, pushed, released or made public."
+    Write-BuildLine "PASS: local unsigned Beta installer passed payload and build-privacy verification."
+    Write-BuildLine ("Installer SHA-256: " + $manifest.installer.sha256)
+    Write-BuildLine ("Manifest: " + (Split-Path -Leaf $manifestFile))
+}
+catch {
+    Write-BuildLine ("FAILED: " + $_.Exception.Message)
+    exit 1
 }
 finally {
+    if ($encodedFlagsSet) { Remove-Item Env:\CARGO_ENCODED_RUSTFLAGS -ErrorAction SilentlyContinue }
+    if ($null -eq $priorPrivacyRoots) { Remove-Item Env:\ORBITOGRAPHER_RELEASE_BUILD_ROOTS -ErrorAction SilentlyContinue }
+    else { $env:ORBITOGRAPHER_RELEASE_BUILD_ROOTS = $priorPrivacyRoots }
     if ($null -eq $priorTarget) { Remove-Item Env:\CARGO_TARGET_DIR -ErrorAction SilentlyContinue }
     else { $env:CARGO_TARGET_DIR = $priorTarget }
     if ($null -eq $priorSevenzip) { Remove-Item Env:\SEVENZIP -ErrorAction SilentlyContinue }
     else { $env:SEVENZIP = $priorSevenzip }
-    Write-Host ("Beta packaging transcript: " + $log)
-    Stop-Transcript | Out-Null
+    Write-BuildLine ("Beta packaging log: " + (Split-Path -Leaf $log))
 }
