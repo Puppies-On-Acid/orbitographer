@@ -6,6 +6,8 @@ Release headings follow [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-10
+
 ### Added
 
 Orbitographer 0.7.0 is the second public Beta for Windows x64. Here is what it brings.
@@ -43,5 +45,6 @@ Orbitographer 0.6.0 is the first public Beta: an unsigned installer for Windows 
 - **Install on Windows.** Follow the [installation guide](docs/INSTALL.md) to verify and install the Beta. Because the build is unsigned, Windows may show a warning. There is no automatic updater: install a newer Beta over the old one to keep your settings and catalog.
 - **Tell us how it runs.** Use the [hardware and performance form](https://github.com/Puppies-On-Acid/orbitographer/issues/new?template=hardware_performance.yml), including when everything runs well.
 
-[Unreleased]: https://github.com/Puppies-On-Acid/orbitographer/compare/v0.6.0...main
+[Unreleased]: https://github.com/Puppies-On-Acid/orbitographer/compare/v0.7.0...main
+[0.7.0]: https://github.com/Puppies-On-Acid/orbitographer/releases/tag/v0.7.0
 [0.6.0]: https://github.com/Puppies-On-Acid/orbitographer/releases/tag/v0.6.0

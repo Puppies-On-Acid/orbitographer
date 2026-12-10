@@ -4,7 +4,7 @@
 
 Orbitographer aims to bring the science, beauty and extraordinary diversity of the Elite Dangerous galaxy to life through interactive astronomical visualization, scientifically grounded simulation and personal exploration tools.
 
-The first public Beta establishes the foundation for a much larger vision: an exploration companion that not only shows you what you have discovered, but helps you understand the worlds, stars and systems you encounter.
+The public Beta establishes the foundation for a much larger vision: an exploration companion that not only shows you what you have discovered, but helps you understand the worlds, stars and systems you encounter.
 
 This roadmap outlines the direction of future development. It is a living document, not a fixed release schedule. Features, priorities and implementation approaches may evolve through scientific research, technical evaluation and community feedback.
 
@@ -18,6 +18,7 @@ This roadmap outlines the direction of future development. It is a living docume
 | System Map | Available |
 | Personal Exploration Catalog | Available |
 | Galactic Records | Available |
+| Exploration discovery tools | Available in Beta 0.7.0 |
 | Scientific Celestial Rendering | Available · Ongoing improvements |
 | Beta Stability and Performance | Ongoing |
 | Orbital Accuracy and Scientific Analysis | Planned |
@@ -53,9 +54,9 @@ Current capabilities include:
 
 Explore the [Screenshot Showcase](docs/SHOWCASE.md) to see Orbitographer in action, or visit [What's New](WHATS_NEW.md) for the latest released features.
 
-**[Download Orbitographer Beta 0.6.0](https://github.com/Puppies-On-Acid/orbitographer/releases/tag/v0.6.0)**
+**[Download Orbitographer Beta 0.7.0](https://github.com/Puppies-On-Acid/orbitographer/releases/tag/v0.7.0)**
 
-Beta 0.7.0, The Exploration Update, is in preparation. Its [Unreleased highlights](WHATS_NEW.md#unreleased) cover the exploration tools, workspace and gas giant changes planned for the next Windows Beta.
+Beta 0.7.0, The Exploration Update, adds exploration discovery tools, a redesigned workspace and layered gas giant atmospheres. See the [Exploration Update highlights](WHATS_NEW.md#070---2026-12-10).
 
 ---
 
