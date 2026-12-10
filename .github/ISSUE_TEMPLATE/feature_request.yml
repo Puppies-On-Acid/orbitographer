@@ -9,7 +9,7 @@ body:
       value: |
         Thanks for helping shape Orbitographer. Describe what you want to do
         before worrying about how it should be implemented. For general
-        questions, use [Discussions](https://github.com/Puppies-On-Acid/orbitographer/discussions) instead.
+        questions, use the [Orbitographer Discord community](https://discord.gg/S6X4GTDMJr) or [Discussions](https://github.com/Puppies-On-Acid/orbitographer/discussions) instead.
   - type: textarea
     id: problem
     attributes:

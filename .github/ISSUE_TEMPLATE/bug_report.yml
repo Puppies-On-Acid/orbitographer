@@ -8,6 +8,7 @@ body:
     attributes:
       value: |
         Thanks for reporting a problem. Clear reproduction steps help us investigate.
+        For general troubleshooting, use the [Discord technical-support forum](https://discord.gg/S6X4GTDMJr) or GitHub Discussions.
 
         **Privacy:** Do not upload personal Elite Dangerous journals, local databases,
         account details, credentials, or screenshots/logs containing sensitive paths.

@@ -1,5 +1,8 @@
 blank_issues_enabled: false
 contact_links:
+  - name: Orbitographer Discord community
+    url: https://discord.gg/S6X4GTDMJr
+    about: Get installation and usage help, discuss discoveries, or ask about a possible issue before filing a bug report.
   - name: Questions and general help
     url: https://github.com/Puppies-On-Acid/orbitographer/discussions
     about: Ask usage questions, share exploration ideas, or discuss a possible issue before filing a bug report.
