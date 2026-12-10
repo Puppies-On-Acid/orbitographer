@@ -6,7 +6,7 @@ Orbitographer is an unofficial Windows desktop companion for *Elite Dangerous*. 
 
 Orbitographer runs locally. It reads your journal files without changing them, keeps its system catalogue in a local SQLite database, and does not need an online account, game-memory access or any other third-party apps.
 
-**[Download Beta v0.7.0](https://github.com/Puppies-On-Acid/orbitographer/releases/tag/v0.7.0)** · [Installation guide](docs/INSTALL.md) · [What's New](WHATS_NEW.md) · [Roadmap](ROADMAP.md) · [Screenshot showcase](docs/SHOWCASE.md)
+**[Download Beta v0.7.0](https://github.com/Puppies-On-Acid/orbitographer/releases/tag/v0.7.0)** · [Installation guide](docs/INSTALL.md) · [What's New](WHATS_NEW.md) · [Roadmap](ROADMAP.md) · [Screenshot showcase](docs/SHOWCASE.md) · [Discord community](https://discord.gg/S6X4GTDMJr)
 
 **Source code:** [Browse the released v0.7.0 source](https://github.com/Puppies-On-Acid/orbitographer/tree/v0.7.0) (the tagged source for the published installer) · [Browse latest reviewed development source](https://github.com/Puppies-On-Acid/orbitographer/tree/main). Contributors should start from `main`. See the [Exploration Update highlights](WHATS_NEW.md#070---2026-12-10).
 
@@ -64,6 +64,10 @@ npm.cmd run dev
 ~~~
 
 The source includes the assets required for the application build. For release highlights, see [What's New](WHATS_NEW.md); for the full version history, see the [changelog](CHANGELOG.md). For implementation details, see [system architecture](docs/architecture/system-architecture.md) and [validation](docs/quality/validation-plan.md). A packaged installer is not required to build and run from source.
+
+## Community
+
+Join the [official Orbitographer Discord community](https://discord.gg/S6X4GTDMJr) to share exploration discoveries, discuss astronomy and planetary science, get help, participate in beta testing and suggest improvements. GitHub remains the authoritative home for source code, releases and formal issue tracking. Report security vulnerabilities privately as described in [SECURITY.md](SECURITY.md); never post raw journals, catalogue databases or sensitive information.
 
 ## Contributing
 
