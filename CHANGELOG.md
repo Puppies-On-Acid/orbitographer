@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-10
+
 Orbitographer 0.7.0 is the second public Beta. It brings layered gas giant atmospheres and Green Gas Giants, an exploration discovery engine, a redesigned workspace, and an optional cache for generated materials.
 
 **First launch after updating.** Orbitographer upgrades your catalog once, building new discovery and record indexes from the scans it already holds. In testing on copies of very large catalogs, building the discovery index took about 18 seconds, and a separate records indexing step took about 3 seconds and grew the catalog by roughly 7%. Migration time varies with catalog size and hardware. Your journal files are only read, never changed.
@@ -46,6 +48,7 @@ Binary, contact and Trojan results, and the multiple-star eclipse samples, are m
 
 ### Changed
 
+- **Version 0.7.0.** The application, installer and bottom-right version display use version 0.7.0.
 - **Gas giant variety.** Significantly expanded procedural color diversity, atmospheric bands, turbulence, storms, polar structures and variation within individual gas giant classes.
 - **Interface.** Redesigned interface with a restrained dark and amber workstation style: system search and the Contents Filter now sit in the top bar, the system overview is more compact, the body list is a collapsible orbital hierarchy, the body inspector arranges properties in columns when widened, and the time controls and tooltips are more consistent.
 - **Body preview and View Settings.** The resizable body preview remembers its height, places metadata alongside the model in a wide inspector, and keeps it readable when narrow. View Settings uses collapsible groups that remember what you opened. Approximate geometry markers follow Orbit lines.
@@ -285,5 +288,6 @@ The first public Beta. This entry consolidates development from the privately di
 
 Version `0.6.0` is the first public Beta release.
 
-[Unreleased]: https://github.com/Puppies-On-Acid/orbitographer/compare/v0.6.0...main
+[Unreleased]: https://github.com/Puppies-On-Acid/orbitographer/compare/v0.7.0...main
+[0.7.0]: https://github.com/Puppies-On-Acid/orbitographer/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/Puppies-On-Acid/orbitographer/releases/tag/v0.6.0
