@@ -2,6 +2,10 @@
 
 Thanks for helping make Orbitographer more useful for *Elite Dangerous* explorers. Bug reports, feature suggestions, documentation fixes and code contributions are welcome.
 
+## Community and support
+
+Join the [official Orbitographer Discord community](https://discord.gg/S6X4GTDMJr) for usage questions, exploration discussion, beta testing and early feedback on feature ideas. GitHub remains the authoritative source for formal issues and pull requests. Keep reports sanitized and follow [SECURITY.md](SECURITY.md) for private vulnerability reporting.
+
 ## Start with an issue
 
 Search existing issues and pull requests first. For large changes, open an issue describing the problem and your proposed approach before you write a lot of code. Small fixes can go straight to a pull request.
