@@ -489,6 +489,8 @@ You can help shape its future by:
 - Identifying astronomical inaccuracies.
 - Contributing documentation, research or source code.
 
+Join the [official Orbitographer Discord community](https://discord.gg/S6X4GTDMJr) to discuss ideas, share discoveries and participate in testing. GitHub remains the formal development tracker.
+
 Visit the [GitHub Issues](https://github.com/Puppies-On-Acid/orbitographer/issues) page to report problems or propose improvements.
 
 If you are interested in contributing directly, read the [Contribution Guide](CONTRIBUTING.md).
