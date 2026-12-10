@@ -1,12 +1,115 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, mkdirSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, rmSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DOCUMENTATION_IMAGES, auditPublicAssets, checkOutputFiles, checkTrackedSource, documentationImageFor }
   from '../scripts/m7/check-public-assets.mjs';
+
+import { inspectReleasePrivacy, windowsReleasePathMappings } from '../scripts/m7/audit-beta-installer.mjs';
+
+test('Windows release privacy detects native, escaped, linker and source-map disclosure', () => {
+  const drive = 'Q:';
+  const registry = [drive, 'fixture workspace', '.cargo', 'registry', 'src', 'example', 'lib.rs'];
+  const fixtures = [
+    [Buffer.from(registry.join('\\')), 'cargoRegistry'],
+    [Buffer.from(registry.join('/'), 'utf16le'), 'cargoRegistry'],
+    [Buffer.concat([Buffer.from([1]), Buffer.from(registry.join('\\'), 'utf16le')]), 'cargoRegistry'],
+    [Buffer.from(registry.join('\\'), 'utf16le').swap16(), 'cargoRegistry'],
+    [Buffer.from(registry.join('%255C')), 'cargoRegistry'],
+    [Buffer.from(JSON.stringify(registry.join('\\'))), 'cargoRegistry'],
+    [Buffer.from('RSDS\0\0' + [drive, 'external-tools', 'output.pdb'].join('\\')), 'windowsDrive'],
+    [Buffer.from('\\\\example-host\\builds\\module.rs'), 'windowsNetwork'],
+    [Buffer.from('//example-host/builds/module.rs'), 'windowsNetwork'],
+    [Buffer.from('file://example-host/builds/module.rs'), 'fileUrl'],
+    [Buffer.from('//# sourceMappingURL=data:application/json;base64,e30='), 'sourceMap'],
+    [Buffer.from('/*# sourceMappingURL=entry.css.map */'), 'sourceMap']
+  ] as const;
+  for (const [fixture, rule] of fixtures) assert.ok(inspectReleasePrivacy(fixture)[rule] > 0, rule);
+});
+
+test('Windows release privacy keeps remapped Rust diagnostics and public URLs', () => {
+  const acceptable = Buffer.from([
+    'cargo/registry/src/index/example/src/lib.rs:18:2',
+    '/cargo/registry/src/index/example/src/lib.rs:18:2',
+    '/rustc/abcdef/library/core/src/result.rs',
+    '/orbitographer/src-tauri/src/main.rs',
+    '/build-output/out/generated.rs',
+    'RSDS\0\0orbitographer_beta.pdb',
+    'https://example.org/download/file',
+    'system:///origin', 'tauri://localhost/index.html'
+  ].join('\0'));
+  assert.deepEqual(Object.values(inspectReleasePrivacy(acceptable)).filter(Boolean), []);
+});
+
+test('Windows packaging and privacy checks share logical and physical build roots', () => {
+  const repo = 'Q:\\checkout alias';
+  const targetDir = repo + '\\new output\\target';
+  const userHome = 'Q:\\profile store';
+  const sysroot = 'R:\\compiler tree\\pinned';
+  const environment = {
+    CARGO_HOME: '..\\cargo custom', RUSTUP_HOME: '\\\\fixture-host\\tool share\\réserve',
+    HOME: 'R:\\alternate profile', USERPROFILE: 'Q:\\profile alias',
+    VCToolsInstallDir: 'R:\\native compiler', VCINSTALLDIR: 'R:\\native root',
+    VSINSTALLDIR: 'R:\\Visual Studio', WindowsSdkDir: 'R:\\SDK root',
+    WindowsSdkBinPath: 'R:\\SDK binaries', UniversalCRTSdkDir: 'R:\\UCRT root',
+    TEMP: 'Q:\\temporary output', TMP: 'Q:\\other temporary output'
+  };
+  const physical = new Map([
+    [repo,'R:\\checkout physical'], ['Q:\\cargo custom','R:\\cargo physical'],
+    [environment.RUSTUP_HOME,'R:\\rustup physical'], [sysroot,'R:\\toolchain physical'],
+    [environment.WindowsSdkDir,'R:\\SDK physical']
+  ]);
+  const realpath = (file: string) => {
+    if (file === targetDir || file === repo + '\\new output') throw Object.assign(new Error(),{code:'ENOENT'});
+    return physical.get(file) ?? file;
+  };
+  const mappings = windowsReleasePathMappings({repo,targetDir,userHome,sysroot,environment,realpath});
+  const known = mappings.map(({from})=>from);
+  const pairs = new Map(mappings.map(({from,to})=>[from,to]));
+  for (const [location,label] of [
+    [repo,'orbitographer'], ['R:\\checkout physical','orbitographer'],
+    ['R:\\checkout physical\\new output\\target','build-output'],
+    ['Q:\\cargo custom','cargo'], ['R:\\cargo physical','cargo'],
+    [environment.RUSTUP_HOME,'rustup'], ['R:\\rustup physical','rustup'],
+    [sysroot,'rust-toolchain'], ['R:\\toolchain physical','rust-toolchain'],
+    [userHome,'build-home'], [environment.HOME,'build-home'], [environment.USERPROFILE,'build-home'],
+    [environment.VCToolsInstallDir,'msvc'], [environment.VCINSTALLDIR,'msvc'],
+    [environment.WindowsSdkDir,'windows-sdk'], ['R:\\SDK physical','windows-sdk'],
+    [environment.VSINSTALLDIR,'visual-studio'], [environment.WindowsSdkBinPath,'windows-sdk-bin'],
+    [environment.UniversalCRTSdkDir,'ucrt'], [environment.TEMP,'build-temp'], [environment.TMP,'build-temp']
+  ] as const) assert.equal(pairs.get(location),label,label);
+
+  // An extensionless marker avoids matching the generic path signatures.
+  for (const [i,from] of known.entries()) {
+    assert.ok(inspectReleasePrivacy(Buffer.from(from+'\\fixture-marker'),known).knownBuildRoot, 'mapping '+i);
+  }
+  const unicodeUnc = '//?/UNC/fixture-host\\tool share/réserve\\fixture-marker';
+  for (const fixture of [
+    Buffer.from(encodeURIComponent(encodeURIComponent(unicodeUnc))),
+    Buffer.concat([Buffer.from([1]), Buffer.from(JSON.stringify(unicodeUnc),'utf16le')]),
+    Buffer.from('R:\\SDK\\u0020physical\\fixture-marker','utf16le').swap16(),
+    new Uint8Array(Buffer.from('r:/checkout physical\\fixture-marker'))
+  ]) assert.ok(inspectReleasePrivacy(fixture,known).knownBuildRoot);
+  assert.equal(inspectReleasePrivacy(Buffer.from('R:\\SDK physical-other\\fixture-marker'),known).knownBuildRoot,undefined);
+  assert.equal(inspectReleasePrivacy(Buffer.from('cargo/registry/src/fixture-marker'),known).knownBuildRoot,undefined);
+  const defaults = windowsReleasePathMappings({repo,targetDir,userHome,sysroot,environment:{},realpath});
+  assert.ok(defaults.some(({from,to})=>from===userHome+'\\.cargo' && to==='cargo'));
+  assert.ok(defaults.some(({from,to})=>from===userHome+'\\.rustup' && to==='rustup'));
+});
+
+test('the standalone installer audit runs through a Windows checkout junction', { skip: process.platform !== 'win32' }, () => {
+  withRoot(root => {
+    const alias = path.join(root, 'audit checkout alias');
+    symlinkSync(fileURLToPath(new URL('../scripts/m7/',import.meta.url)),alias,'junction');
+    const run = spawnSync(process.execPath,[path.join(alias,'audit-beta-installer.mjs')],{encoding:'utf8'});
+    assert.equal(run.status,1);
+    assert.match(run.stderr,/all five arguments are required/);
+  });
+});
 
 const pins = JSON.parse(readFileSync(new URL('../scripts/m7/approved-public-runtime-assets.v1.json', import.meta.url), 'utf8'));
 const edgggBytes = readFileSync(new URL('../src/data/ggg/edggg-catalogue.v1.json', import.meta.url));
