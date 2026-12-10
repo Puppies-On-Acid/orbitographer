@@ -40,3 +40,7 @@ In **View Settings → Performance & quality → Material cache**, turn on **Sav
 Use **Choose folder** to select a custom location, **Use default** to return to the default location, or **Clear cache** to delete generated textures from the active cache. Orbitographer regenerates textures as needed. Clearing the cache leaves exploration data intact.
 
 For a performance or hardware report, use the [Beta hardware and performance form](https://github.com/Puppies-On-Acid/orbitographer/issues/new?template=hardware_performance.yml). Omit local journals, catalogs, private paths and account details.
+
+## Community support
+
+For installation, configuration and troubleshooting questions, join the [Orbitographer Discord community](https://discord.gg/S6X4GTDMJr) and use the technical-support forum. Use the public [GitHub issues](https://github.com/Puppies-On-Acid/orbitographer/issues) for reproducible defects and formal tracking. Share only sanitized diagnostics; never upload raw journals, catalogue databases, credentials or private paths. Report security vulnerabilities privately according to the [security policy](../SECURITY.md).
