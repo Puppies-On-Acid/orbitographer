@@ -91,6 +91,10 @@ To size these caches and decide when GPU texture generation is used, Orbitograph
 - **Record badges.** Opening a Galactic Record from a body badge works for ties and newly updated rankings, and keeps your current system, selection, camera and simulation time.
 - **Third-party notices.** The notices now reproduce the MIT licence of Inigo Quilez's GLSL value-noise hash, which is used in the Body Inspector's black-hole sky and the optional young-star environment. The xxHash credit now lists every file that uses its constants, and the notices include the EDGGG credit.
 
+### Security
+
+- Windows release builds remove build-machine paths from distributed artifacts.
+
 ## [0.6.0] - 2026-11-29
 
 The first public Beta. This entry consolidates development from the privately distributed Alpha through this release; **Changed** and **Fixed** describe differences from the Alpha that earlier testers may notice.
