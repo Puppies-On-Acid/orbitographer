@@ -53,11 +53,11 @@ The module dependency guard in `scripts/check-module-boundaries.mjs` checks the 
 
 ## Journal ingestion and persistence
 
-The native importer reads JSON-line journals incrementally, storing per-file byte cursors and avoiding consumption of incomplete trailing records. It merges sparse Scan observations without losing earlier recorded values. FSS, mapping and organic observations remain separate from source Scan measurements.
+The native importer reads JSON-line journals incrementally, storing per-file byte cursors and avoiding consumption of incomplete trailing records. New discovery and record indexes are built during the one-time Beta 0.7.0 catalog migration. It merges sparse Scan observations without losing earlier recorded values. FSS, mapping and organic observations remain separate from source Scan measurements.
 
 `SystemAddress` is a 64-bit game identifier: store and transport it as **decimal text** rather than a JavaScript `number`. A body is uniquely identified by the pair `(SystemAddress, BodyID)`. Do not guess identities from names alone.
 
-The local SQLite catalogue supports historical search, paged results and journal-derived facets. One-time replay/migration paths fill previously unindexed observations without modifying original journal files. The application must distinguish missing values, malformed data and known measurements.
+The local SQLite catalogue supports historical search, paged results, journal-derived facets, indexed exploration discoveries and tie-aware personal Galactic Records. Configurable discovery thresholds preserve the distinction between modeled orbital candidates and observed facts. The offline EDGGG catalogue is matched against locally scanned bodies; predictions and user observations are separate evidence. One-time replay/migration paths fill previously unindexed observations without modifying original journal files. The application must distinguish missing values, malformed data and known measurements.
 
 ## Celestial hierarchy and orbital motion
 
@@ -69,9 +69,9 @@ The displayed system frame is rotated for presentation: Sol uses a researched J2
 
 ## Rendering and responsiveness
 
-The orrery and rotating inspector have persistent WebGL renderers. Scene and shader preparation is asynchronous where supported, with bounded texture-upload work and background-bake scheduling. Rendering is paced to a **30 fps** target for the first public beta and suspended or reduced when the window is hidden or unfocused.
+The orrery and rotating inspector have persistent WebGL renderers. Scene and shader preparation is asynchronous where supported, with bounded texture-upload work and background-bake scheduling. Rendering is paced to a **30 fps** target in Beta 0.7.0 and suspended or reduced when the window is hidden or unfocused.
 
-The material pipeline supports multiple texture quality levels and deterministic procedural appearances. The application includes **30 derived planetary maps**, **29 processed detail tiles** and the **two application manifests**. Original Quixel/Megascans source files are not shipped or stored in this repository.
+The material pipeline supports Low, Standard (default) and High texture quality and deterministic procedural appearances. Eligible GPUs can generate gas giant maps with CPU fallback. Bounded worker, decoded-material and GPU texture caches reduce repeated work. Optional local persistence stores generated terrestrial, full-resolution gas and stellar material results; it is off by default, with a configurable 1–20 GiB capacity (5 GiB default), and pauses at Low quality and in Lightweight mode. The application includes **30 derived planetary maps**, **29 processed detail tiles** and the **two application manifests**. Original Quixel/Megascans source files are not shipped or stored in this repository.
 
 The galactic background is derived from journal `StarPos` plus the model's documented procedural sky. Catalogued nebulae are evaluated from the complete **5,875-entry EDAstro-derived runtime JSON** and composited into the sky. The original EDAstro CSV is not required to build the application. Credit: **EDAstro, CMDR Orvidius and CMDR Marx**.
 
@@ -79,7 +79,7 @@ A rendering improvement must not silently conflate recorded stellar irradiance, 
 
 ## Application lifecycle and safeguards
 
-On first native launch, confirm the journal and database folders before catalog access or indexing. Existing default catalogs are adopted in place. **Journal & Database Connection** handles later folder changes and verified relocation. The **Activity** panel reports catalog work, and **Highlights & Records** summarizes the active system and eligible observations across the local catalog. The browser preview uses separate synthetic examples.
+On first native launch, confirm the journal and database folders before catalog access or indexing. Existing default catalogs are adopted in place. **Journal & Database Connection** handles later folder changes and verified relocation. Startup recovery for an unavailable configured catalog preserves the connection metadata and journal folder, and offers retry, locate, explicitly confirmed new-catalog creation, or exit. The **Activity** panel reports catalog work. The Highlights & Records panel separates **System Highlights** (discoveries and Interesting Quirks) from **Galactic Records** (personal rankings across the local catalog). The workspace remembers panel sizes, inspector sections and View Settings; Back/Forward keeps the shared simulation clock. Eligible new planet/moon scans or mappings optionally select their body while following the live system without moving the camera. The browser preview uses separate synthetic examples.
 
 At runtime, renderer resources, worker jobs, and caches are bounded and disposed when their owning scenes or systems change. Journal polling must not reset a user's deliberate historical selection or simulation timeline unexpectedly.
 

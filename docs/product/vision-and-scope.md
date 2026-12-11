@@ -9,7 +9,8 @@ Orbitographer is an unofficial, Windows-first exploration companion for **Elite 
 - Open Orbitographer beside Elite Dangerous or explore the local catalogue when the game is closed.
 - Import journal observations directly, preserving known values and the provenance of derived estimates.
 - Explore multi-star systems, barycentres, planets, moons, rings and asteroid belts in an interactive 3D orrery.
-- Search previously visited systems and filter by recorded stellar and planetary characteristics.
+- Search previously visited systems and filter by recorded stellar and planetary characteristics, exploration discoveries and modeled candidates with explicit evidence and uncertainty.
+- Compare personal Galactic Records, examine System Highlights and distinguish EDGGG catalogue matches, predictions and personal Green Gas Giant observations.
 - Select celestial bodies to inspect recorded physical, orbital, environmental and exploration properties.
 - Follow bodies as they orbit, pause or accelerate the shared clock, seek an Elite-calendar date, or fit a chosen orbital period into 30 real seconds.
 - Choose compressed (LOG) or linear (REAL) orbital distance and independently select realistic or exaggerated body sizes.
@@ -35,7 +36,7 @@ The project prioritizes Windows. Other desktop platforms are future consideratio
 
 ## Technical foundation
 
-Tauri 2, Rust, SQLite, React, TypeScript, Three.js and the Windows WebView2 runtime. The complete application uses its approved derived planetary textures, processed terrain detail tiles and validated EDAstro-derived 5,875-record nebula catalogue. Original Quixel scan textures and the EDAstro source CSV are not application resources.
+Tauri 2, Rust, SQLite, React, TypeScript, Three.js and the Windows WebView2 runtime. The complete application uses its approved derived planetary textures, processed terrain detail tiles and validated EDAstro-derived 5,875-record nebula catalogue and attributed 72-entry EDGGG Green Gas Giant catalogue. Original Quixel scan textures and the EDAstro source CSV are not application resources.
 
 See [requirements](requirements.md), [system architecture](../architecture/system-architecture.md) and [technical decisions](../decisions/README.md).
 

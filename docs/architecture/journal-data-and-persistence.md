@@ -6,7 +6,7 @@ Orbitographer reads Elite Dangerous journal JSON-line files **locally and withou
 
 On a fresh Windows profile, choose or confirm the Elite Dangerous journal folder and database storage folder before Orbitographer opens the catalog or indexes journals. The form shows the resolved defaults. Use **Browse** to open a folder picker for either field. The app saves the two paths together in its local configuration, outside SQLite.
 
-An existing installation using the default database location keeps its catalog, saved journal location, system history and import cursors. To change folders later, open **Journal & Database Connection**. A journal-folder change keeps existing data and cursors. Database relocation verifies a complete copy, including committed SQLite WAL data, before switching the saved path. The original remains in place for recovery. A cancelled or unsuccessful move keeps the previous connection.
+An existing installation using the default database location keeps its catalog, saved journal location, system history and import cursors. To change folders later, open **Journal & Database Connection**. A journal-folder change keeps existing data and cursors. Database relocation verifies a complete copy, including committed SQLite WAL data, before switching the saved path. The original remains in place for recovery. A cancelled or unsuccessful move keeps the previous connection. If an existing catalog is unavailable at startup, recovery shows the unavailable path, preserves the saved journal folder and connection metadata, and offers Try again, Locate existing catalog, explicitly confirmed Create new catalog in an unused folder, or Exit.
 
 ## Input and history
 
@@ -18,7 +18,7 @@ The importer reads Journal.*.log chronologically, tracks a byte offset for each 
 - A partially discovered body remains in the catalogue even if its parent or classification is unknown.
 - Versioned local replay or migration operations are transactional and do not change the original journals.
 
-The **Activity** panel shows catalog work such as journal indexing, progress when available, and completion or error states. The system picker refreshes stale results after import while preserving active browsing. **Highlights & Records** shows noteworthy recorded facts for the active system and ranks eligible observations across the local journal catalog. Synthetic examples are separate from personal records.
+The **Activity** panel shows catalog work such as journal indexing, progress when available, and completion or error states. The system picker refreshes stale results after import while preserving active browsing. **System Highlights** shows discoveries and Interesting Quirks for the active system; **Galactic Records** ranks eligible observations across the local journal catalog, including ties. Beta 0.7.0 builds the new discovery and record indexes once during catalog upgrade. Configurable discovery thresholds do not turn modeled candidates into observations. Synthetic examples are separate from personal records. While following the current system, eligible newly appended planet/moon scans and surface mappings can select the exact body for inspection without moving the camera; historical replay and manual browsing do not trigger automatic inspection.
 
 ## Data identity
 
@@ -28,7 +28,7 @@ The catalogue stores source provenance, incomplete observations and system-level
 
 ## Privacy and caching
 
-Orbitographer's catalogue lives on the local computer. Importing journals does not require a web service or an EDDiscovery installation. The source journal files remain in their original game folder. Development tests use synthetic examples and should never contain a player's unredacted local catalogue.
+Orbitographer's catalogue lives on the local computer. Importing journals does not require a web service or an EDDiscovery installation. The source journal files remain in their original game folder. Development tests use synthetic examples and should never contain a player's unredacted local catalogue. The offline EDGGG catalogue is matched to locally scanned bodies; the predictor, published matches and retractable local observations retain distinct provenance. The optional generated-material cache stores derived rendering results separately from exploration data. Clearing it must not delete the journal or catalog.
 
 ## Development tests
 

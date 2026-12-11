@@ -6,7 +6,7 @@ Orbitographer models known bodies using a validated **Keplerian two-body solutio
 
 For suitable recorded elements, mean anomaly evolves as M(t) = M0 + n(t - t0), where n = 2π/P. The Kepler solver finds the eccentric anomaly from M = E - e sin(E), then calculates the orbital radius and true anomaly. Orientation comes from the journal elements and parent hierarchy. Safeguards handle invalid periods, epochs, eccentricity and unresolved parent links.
 
-Barycentres and parent-relative offsets must be resolved consistently. Every calculation uses the **same simulated UTC**. The clock can pause, run at 1× or accelerate, and reset to Now without silently discarding a user-selected timeline when a view setting changes.
+Barycentres and parent-relative offsets must be resolved consistently. Every calculation uses the **same simulated UTC**. The clock can pause, run at 1× or accelerate, and reset to Now without silently discarding a user-selected timeline when a view setting changes. Beta 0.7.0 supports Elite UTC years 0000–99999 and pauses at the upper limit. Long-range Keplerian extrapolations are not predictions of in-game positions over millennia.
 
 The actual physical position is in metres. Lighting, eclipses, close-approach screening and other science use this physical representation, never the compressed screen position.
 
@@ -33,7 +33,7 @@ Starlight needs only the displacement between a world and each star. When comple
 
 Sol uses an astronomical J2000 ecliptic orientation. Other systems use a deterministic identity-seeded whole-system rotation so orbital planes do not all share an artificial Galactic alignment. This display transform never changes internal relative inclinations or physics.
 
-Camera drag uses the current screen axes by default, including when the view is upside down. **View Settings → Navigation & Overlays → Camera rotation** offers **Restricted** mode for upright navigation, limited to 85° above or below the system plane. **Reset Orientation**, beside **Fit System**, restores the upright overview angle while keeping the current target and zoom. The three-axis reference appears during camera motion.
+Camera drag uses the current screen axes by default, including when the view is upside down. **View Settings → Navigation & Overlays → Camera rotation** offers **Restricted** mode for upright navigation, limited to 85° above or below the system plane. **Reset Orientation**, beside **Fit System**, restores the upright overview angle while keeping the current target and zoom. The three-axis reference appears during camera motion. A single body-list click inspects without flying the camera; double-click, Focus or the inspector preview explicitly focuses a body. In Beta 0.7.0, automatic inspection of new scans and mappings does not reframe the system; use Fit System when desired.
 
 ## Confidence
 
