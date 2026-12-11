@@ -92,8 +92,6 @@ Add a Markdown image link after a reviewed screenshot is uploaded. -->
 
 ![Ringed Y-class brown dwarf](images/showcase/ringed-brown-dwarf.png)
 
-*A Y-class brown dwarf, rather than a gas giant.*
-
 ### Black hole lensing
 
 ![Black hole lensing](images/showcase/black-hole.png)
