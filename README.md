@@ -71,7 +71,7 @@ The native app lets you select your Elite Dangerous journal folder and the locat
 npm.cmd run dev
 ~~~
 
-The source includes the assets required for the application build. For release highlights, see [What's New](WHATS_NEW.md); for the full version history, see the [changelog](CHANGELOG.md). For implementation details, see [system architecture](docs/architecture/system-architecture.md) and [validation](docs/quality/validation-plan.md). A packaged installer is not required to build and run from source. To reproduce the source corresponding to the published Beta, check out the `v0.7.0` tag. The current `main` also includes post-release documentation and gallery updates. If the source asset audit rejects the refreshed showcase images, use the release tag for a build of the published version while the screenshot validation is updated; do not disable the asset audit.
+The source includes the assets required for the application build. For release highlights, see [What's New](WHATS_NEW.md); for the full version history, see the [changelog](CHANGELOG.md). For implementation details, see [system architecture](docs/architecture/system-architecture.md) and [validation](docs/quality/validation-plan.md). A packaged installer is not required to build and run from source. To reproduce the source corresponding to the published Beta, check out the `v0.7.0` tag. The current `main` also includes post-release documentation and gallery updates.
 
 ## Community
 

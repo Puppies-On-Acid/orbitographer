@@ -153,7 +153,7 @@ test('public check only accepts source and dist phase', () => {
 });
 
 // Owner-approved documentation screenshots (Beta showcase). The rules are
-// exercised with synthetic WebP fixtures and test-only pins; the frozen real
+// exercised with synthetic image fixtures and test-only pins; the frozen real
 // pins are checked for shape here and against real bytes where present.
 const sha256 = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 function webp(fill: string, length: number): Buffer {
@@ -192,13 +192,13 @@ test('EDGGG catalogue must be tracked at its reviewed path with exact bytes', ()
   assert.throws(() => checkTrackedSource(root, paths), /EDGGG runtime catalogue differs from pinned source/);
 }));
 
-test('documentation screenshot pins are exact showcase WebP paths with byte-level hashes', () => {
-  assert.equal(DOCUMENTATION_IMAGES.length, 10);
+test('documentation screenshot pins are exact showcase image paths with byte-level hashes', () => {
+  assert.equal(DOCUMENTATION_IMAGES.length, 22);
   assert.ok(Object.isFrozen(DOCUMENTATION_IMAGES));
   const paths = new Set<string>(), hashes = new Set<string>();
   for (const pin of DOCUMENTATION_IMAGES) {
     assert.ok(Object.isFrozen(pin));
-    assert.match(pin.path, /^docs\/images\/showcase\/[a-z0-9-]+\.webp$/);
+    assert.match(pin.path, /^docs\/images\/showcase\/[a-z0-9-]+\.png$/);
     assert.match(pin.sha256, /^[a-f0-9]{64}$/);
     assert.ok(Number.isSafeInteger(pin.bytes) && pin.bytes > 1000, pin.path);
     assert.ok(!paths.has(pin.path) && !hashes.has(pin.sha256), pin.path);
@@ -212,6 +212,26 @@ test('approved documentation screenshots pass at their exact path and are option
   const without = paths.filter(rel => rel !== shotPath);
   assert.equal(checkTrackedSource(root, without, fixturePins).documentationImages, 0);
 }));
+
+test('PNG, JPG, JPEG and WebP pins accept matching format only and reject moved bytes', () => {
+  const png = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), Buffer.alloc(152, 7)]);
+  const jpeg = Buffer.concat([Buffer.from([255, 216, 255, 224]), Buffer.alloc(154, 8), Buffer.from([255, 217])]);
+  for (const [ext, image] of [['png', png], ['jpg', jpeg], ['jpeg', jpeg], ['webp', shot]] as const) {
+    withRoot(root => {
+      const rel = 'docs/images/showcase/fixture.' + ext;
+      const pin = { path: rel, bytes: image.length, sha256: sha256(image) };
+      const paths = sourceTree(root, { [rel]: image });
+      assert.equal(checkTrackedSource(root, paths, [pin]).documentationImages, 1);
+      const other = ext === 'png' ? jpeg : png;
+      writeFileSync(toFull(root, rel), other);
+      assert.throws(() => checkTrackedSource(root, paths, [{ ...pin, bytes: other.length, sha256: sha256(other) }]), /not byte-identical/);
+      const moved = 'public/fixture.bin';
+      assert.throws(() => checkTrackedSource(root, sourceTree(root, { [moved]: image }), [pin]), /outside their documentation path/);
+      assert.throws(() => checkOutputFiles(new Map([[moved, toFull(root, moved)]]), [pin]), /documentation screenshot in application output/);
+      assert.throws(() => checkTrackedSource(root, sourceTree(root, { [rel]: image }), []), /unapproved documentation image path/);
+    });
+  }
+});
 
 test('changed documentation screenshot bytes are rejected', () => withRoot(root => {
   const flipped = Buffer.from(shot); flipped[40] ^= 1;
@@ -264,7 +284,7 @@ test('application output and installer payload reject documentation screenshots 
 
 test('real public showcase screenshots match their pins where present', t => {
   const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-  if (!existsSync(toFull(repo, DOCUMENTATION_IMAGES[0].path))) {
+  if (!existsSync(toFull(repo, 'docs/images/showcase'))) {
     t.skip('public-only showcase screenshots are not part of the private checkout');
     return;
   }

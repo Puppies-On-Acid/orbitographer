@@ -23,23 +23,35 @@ const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const defaultRoot = path.resolve(scriptDir, '..', '..');
 const pins = JSON.parse(readFileSync(path.join(scriptDir, 'approved-public-runtime-assets.v1.json'), 'utf8'));
 const pngSignature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
-// Owner-supplied Beta showcase screenshots (reviewed 2026-11-29): documentation
+// Owner-supplied Beta 0.7.0 showcase screenshots (December 2026): documentation
 // only, never application inputs. Each is pinned by exact path, byte length and
 // SHA-256. They are permitted, not required, at these paths in the public
 // source tree; their bytes are rejected at any other path, in Vite output and
 // therefore in the installer's embedded payload. Adding or replacing one needs
 // a reviewed pin here AND in the private synchronization policy.
 export const DOCUMENTATION_IMAGES = Object.freeze([
-  ['accretion-disk.webp', 50652, '264b0e52009be0eb8192450de1711559c983916c54fcf68949c7b25c6f57213d'],
-  ['black-hole.webp', 163482, '5095294ab4574470d60377b595c84d69930e2341dbf6d75600f2432d0425defa'],
-  ['earthlike-world.webp', 217640, '16ea336ca8470f184116be029e7e9a989a8b887dbf5d27780d9b89450f3bba0c'],
-  ['galactic-records.webp', 196390, 'dc64302ffb5d975f731d8696ec05cb645daad0cd560b038b5da13e69e750f1f7'],
-  ['hero-orrery.webp', 262250, 'b5de0a6f91ba499bc51f183ab53d1ae82377294851d53745b780d31ac08180b5'],
-  ['nebula-environment.webp', 214780, '155c71bbc86b0f62caa2e0d04dd5622fd45647a972ed0bdcdcb173b650bf64a1'],
-  ['planetary-family.webp', 78160, 'fe975e3b2abd9c17201b4530ff3fd9ca70e5ca6292cfbc4d32633aa38a448a35'],
-  ['ringed-gas-giant.webp', 200924, 'f06f32f9bba9b0fbd661ffcaf12a10875166542f80fe8274a840438c9faa2e2e'],
-  ['ringed-gas-giant2.webp', 97024, 'feca9f853dc809e748843990901aa9d701fa76552fe86b1f758db5adae6bd045'],
-  ['system-map.webp', 198854, '0629e33654fe9d303c9b0dd2cc8ab67468d574a028a1930af3eddeda7454b0c7']
+  ['accretion-disk.png', 910879, 'b1e29bc3a15af906ef3328cc6f452e7c5406097118b5724c7ddbe529ece2f646'],
+  ['ammonia-world.png', 1807214, '922b03e37df4a2bf78d64dcf7396e71933d167326afe2e8921e74588ac1a195a'],
+  ['black-hole.png', 907274, 'c781f731eacfefffe683c3ced4f944fa9a2d05215d42c7bf426114f857f2070b'],
+  ['body-inspector.png', 1117873, 'e7838f3e760432949b0f35a41c75a37f230e7f72a85da9c6d964b11583fcb6df'],
+  ['carbon-dioxide-atmosphere.png', 2289777, '80874c8ae1c5184f62827e61819f587674834a19af8f980147c2178b8665ed63'],
+  ['earthlike-world.png', 1934879, '5980700864860e48eb2ade789c8b225a234d3ba1b994a91c537652a6ea98214a'],
+  ['galactic-records.png', 976712, 'f2ce8ad8e0f2e725eea3a93b2e437686d6af5b45e5438682160bd9bef863bd4e'],
+  ['green-gas-giant.png', 790858, '05da8878a5ad9bcacd23cddab6ed518fae89abea49085bfce64f59b6fb94daa4'],
+  ['hero-orrery.png', 1659715, '89f4f7e1094512dd477c619ce157c8f98070ebe78c844f6e826e3be60305637d'],
+  ['icy-world.png', 2242150, 'b77c0671bb0f24d74472fd7b4a168ececeb82e632239ff78f6f2dbafa7aeffa4'],
+  ['methane-atmosphere.png', 1127347, 'cdba28195fb99ce027bb83ca35c0e10d0985d09d617f23ba8cb3facade0feb3a'],
+  ['milky-way.png', 1400828, '6d172b4e2bc58828bf548c516efb8714d6c2c8e33dc8691794bcad0710f466ab'],
+  ['nebula-environment.png', 1669453, '7562cd1d809c7927101e8cd1121de37c51bc335f10b3dbe1df550f7a4165ee91'],
+  ['neutron-star.png', 944870, '37bef6a5476f5c62ebc1cec44214be16c60d24c813350284e1d872815f10b814'],
+  ['planetary-family.png', 1994644, '21a345b8a7ac48eedfc15dad22b696aa9c8ee72931c0b4aebb7d4b14c88fc2c6'],
+  ['ringed-brown-dwarf.png', 2396930, '2c77684ade85efcfd377dc4e22633750cbc9252bd5f2d80eb27bf6f3c4f6d56d'],
+  ['ringed-gas-giant.png', 1838068, '15b88b6be489eabe63f16446d00169eadf5a3863abaa7a4069e5388c6341dda2'],
+  ['sulfur-dioxide-atmosphere.png', 1661456, 'f9b310f81c207df880528f0719c3edff820c8f492838f7a51fa342f5a1b480e8'],
+  ['system-map.png', 617673, 'c86ab925e9f55c546765fc5e87ac319f0069bec845aa975b78284b732339b5cb'],
+  ['volcanic-world.png', 2518327, '3853bdfd51d15765246d37994dc6af9c94f2a0e157914f4569b0778c039e9950'],
+  ['water-world.png', 1120182, 'b494395d6ead5a5322e855bc0a946088697a8526a620ef4610e99e09e9e608bf'],
+  ['wolf-rayet.png', 2716990, '209e65fe09cda44419fa8c8dd5a5137e466e50974e0669b7995a2701a787d0e8']
 ].map(([name, bytes, sha256]) => Object.freeze({ path: 'docs/images/showcase/' + name, bytes, sha256 })));
 const documentationFolderFiles = new Set(['docs/images/showcase/README.md']);
 const rasterExt = /\.(?:png|jpg|jpeg|webp|ico|ktx2|bmp|gif|dds|tga|avif|jxl|heic|heif)$/i;
@@ -57,6 +69,17 @@ export function documentationImageFor(bytes) { return matchDocumentationImage(by
 function isWebp(bytes) {
   return bytes.length >= 12 && bytes.subarray(0, 4).toString('latin1') === 'RIFF' &&
     bytes.subarray(8, 12).toString('latin1') === 'WEBP' && bytes.readUInt32LE(4) + 8 === bytes.length;
+}
+// Format signatures must match the exact pinned path; they do not grant approval.
+function matchesDocumentationFormat(rel, bytes) {
+  switch (path.posix.extname(rel)) {
+    case '.png': return bytes.subarray(0, 8).equals(pngSignature);
+    case '.jpg':
+    case '.jpeg': return bytes.length >= 5 && bytes[0] === 0xff && bytes[1] === 0xd8 &&
+      bytes[2] === 0xff && bytes.at(-2) === 0xff && bytes.at(-1) === 0xd9;
+    case '.webp': return isWebp(bytes);
+    default: return false;
+  }
 }
 const sourceExt = /\.(?:zip|zipx|7z|rar|tar|gz|fbx|obj|blend|psd|sbsar|exr|tif|tiff|uasset|csv|tsv)$/i;
 const originals = /(?:^|\/)(?:docs\/reference|assets\/private|licensed-source|quixel-source)(?:\/|$)|(?:local-source-catalog|private-asset-fingerprints)\.(?:json|mjs)$/i;
@@ -207,7 +230,7 @@ export function checkTrackedSource(root, paths, images = DOCUMENTATION_IMAGES) {
       const full = path.join(root, rel);
       if (!existsSync(full) || !lstatSync(full).isFile()) fail('tracked documentation screenshot missing: ' + rel);
       const bytes = readFileSync(full);
-      if (!isWebp(bytes) || bytes.length !== documentationImage.bytes || sha256(bytes) !== documentationImage.sha256) {
+      if (!matchesDocumentationFormat(rel, bytes) || bytes.length !== documentationImage.bytes || sha256(bytes) !== documentationImage.sha256) {
         fail('documentation screenshot is not byte-identical to approval: ' + rel);
       }
       documentationImages++;
