@@ -10,21 +10,25 @@ Orbitographer runs locally. It reads your journal files without changing them, k
 
 **Source code:** [Browse the released v0.7.0 source](https://github.com/Puppies-On-Acid/orbitographer/tree/v0.7.0) (the tagged source for the published installer) · [Browse latest reviewed development source](https://github.com/Puppies-On-Acid/orbitographer/tree/main). Contributors should start from `main`. See the [Exploration Update highlights](WHATS_NEW.md#070---2026-12-10).
 
-![Complex multi-star orrery](docs/images/showcase/hero-orrery.webp)
+![Complex multi-star orrery](docs/images/showcase/hero-orrery.png)
 
 ## A closer look
 
-| **Ringed Y-class brown dwarf** | **Earth-like world** |
+| **Earth-like world** | **Ringed gas giant** |
 | --- | --- |
-| ![Ringed Y-class brown dwarf](docs/images/showcase/ringed-gas-giant.webp) | ![Earth-like world](docs/images/showcase/earthlike-world.webp) |
+| ![Earth-like world](docs/images/showcase/earthlike-world.png) | ![Ringed gas giant](docs/images/showcase/ringed-gas-giant.png) |
 
-| **System Map** | **Galactic Records** |
+| **Green Gas Giant** | **Ringed Y-class brown dwarf** |
 | --- | --- |
-| ![System Map](docs/images/showcase/system-map.webp) | ![Galactic Records](docs/images/showcase/galactic-records.webp) |
+| ![Green Gas Giant](docs/images/showcase/green-gas-giant.png) | ![Ringed Y-class brown dwarf](docs/images/showcase/ringed-brown-dwarf.png) |
 
 | **Black hole lensing** | **Nebula environment** |
 | --- | --- |
-| ![Black hole lensing](docs/images/showcase/black-hole.webp) | ![Nebula environment](docs/images/showcase/nebula-environment.webp) |
+| ![Black hole lensing](docs/images/showcase/black-hole.png) | ![Nebula environment](docs/images/showcase/nebula-environment.png) |
+
+| **System Map** | **Galactic Records** |
+| --- | --- |
+| ![System Map](docs/images/showcase/system-map.png) | ![Galactic Records](docs/images/showcase/galactic-records.png) |
 
 [View the complete screenshot showcase](docs/SHOWCASE.md).
 
