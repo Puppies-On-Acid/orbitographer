@@ -36,7 +36,7 @@ Routine internal refactoring, test maintenance, trivial documentation and reposi
 - **Keep orbital math physical.** Respect units, orbital hierarchies, barycentres and simulation time. Display scaling must not alter scientific calculations.
 - **Mind performance.** Keep background tasks bounded and the interface responsive while Elite Dangerous runs. Include relevant measurements for costly rendering changes.
 - **Respect privacy.** Never commit player journals, account details, database files, access tokens or sensitive local paths. Use synthetic fixtures or sanitized screenshots and logs.
-- **Respect asset rights.** The included 59 processed Fab/Quixel application textures and 5,875-record derived EDAstro catalogue are approved project resources under their respective terms. Do not add original Quixel scans, source archives, the original EDAstro CSV, copied game artwork or unapproved third-party resources. Do not repackage the processed textures as a standalone stock library.
+- **Respect asset rights.** The included 59 processed Fab/Quixel application textures the 5,875-record derived EDAstro catalogue and the attributed 72-entry EDGGG-derived Green Gas Giant catalogue are approved project resources under their respective terms. Do not add original Quixel scans, source archives, the original EDAstro CSV, EDGGG photographs, website artwork or source code not covered by the catalogue permission, copied game artwork or unapproved third-party resources. Do not repackage the processed textures as a standalone stock library.
 - **Do not interact with the game process.** Journal files are read-only inputs. Do not inspect game memory or change game files.
 - **Keep changes maintainable.** Explain nonobvious formulas, their units and their assumptions, and add regression tests where appropriate.
 
@@ -52,7 +52,7 @@ npm.cmd run check:all
 npm.cmd run audit:licenses
 ~~~
 
-`check:all` includes documentation and module checks, Node tests, the TypeScript/Vite build, Rust formatting, strict Clippy and Rust tests. The licence audit examines runtime dependencies and notice requirements; it is not a legal certification.
+`check:all` includes documentation and module checks, Node tests, source/distribution asset checks around the TypeScript/Vite build, Rust formatting, strict Clippy and Rust tests. The licence audit examines runtime dependencies and notice requirements; it is not a legal certification.
 
 Three verification tiers are available:
 

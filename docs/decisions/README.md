@@ -12,6 +12,8 @@ These decisions explain the scientific and engineering rules that shape Orbitogr
 - **Incomplete systems:** use exact relative frames where complete orbits link a star and a world. Exploration view may add a clearly labelled estimate from recorded orbit sizes; it never enters physical totals, eclipses or forecasts.
 - **Galactic environment:** preserve the complete validated EDAstro-derived 5,875-entry runtime catalogue and credit EDAstro, CMDR Orvidius and CMDR Marx.
 - **Processed application materials:** include 30 derived planetary maps and 29 processed detail tiles with their manifests. Never include original Quixel source scans or ZIP archives.
+- **Discovery evidence:** distinguish recorded properties, modeled orbital screenings, EDGGG catalogue matches, independent predictions and user observations. Personal Galactic Records are based on the local journal catalog.
+- **Local persistence:** catalog relocation/recovery and optional generated-material caching must preserve exploration data. GPU gas giant generation retains CPU fallback.
 - **Windows-first:** Tauri 2/Rust/React/TypeScript/Three.js, local SQLite and native Windows testing before release.
 - **Resource bounds:** persistent renderers, bounded background work and a 30 fps public-beta cap.
 

@@ -20,8 +20,11 @@ This roadmap outlines the direction of future development. It is a living docume
 | Galactic Records | Available |
 | Exploration discovery tools | Available in Beta 0.7.0 |
 | Scientific Celestial Rendering | Available · Ongoing improvements |
+| Layered gas giants and Green Gas Giant discovery | Available in Beta 0.7.0 |
+| Optional generated-material cache | Available in Beta 0.7.0 |
+| GPU-accelerated gas giant generation | Available on eligible GPUs · CPU fallback |
 | Beta Stability and Performance | Ongoing |
-| Orbital Accuracy and Scientific Analysis | Planned |
+| Orbital Accuracy and Scientific Analysis | Available · Ongoing validation and expansion |
 | Comprehensive In-App Help | Planned |
 | Advanced Astrophysics | Future development |
 | Galactic Scientific Atlas | Future development |
@@ -48,7 +51,10 @@ Current capabilities include:
 - Procedurally generated planetary surfaces, atmospheres and stellar environments.
 - Location-dependent galactic backgrounds and catalogued nebulae.
 - Searchable personal exploration catalogs.
-- System highlights and personal Galactic Records.
+- System Highlights, personal Galactic Records and 33 exploration discovery categories with configurable thresholds.
+- Layered gas giant atmospheres, Green Gas Giant predictions, offline catalogue matches and local observations.
+- Resizable panels, Focus mode, remembered inspector sections, Back/Forward navigation and automatic inspection of live scans and mappings without moving the camera.
+- Optional persistent generated-material cache, GPU gas giant generation on eligible hardware and safe catalog startup recovery.
 - Historical and live journal ingestion.
 - Local, offline-capable operation.
 
@@ -111,9 +117,9 @@ The goal is to make Orbitographer approachable for new explorers while providing
 
 ### Advanced Scientific Properties
 
-Expand the range of scientifically derived properties available when inspecting celestial bodies.
+Expand the range and presentation of scientifically derived properties available when inspecting celestial bodies, building on existing derived luminosity, irradiation and physical measurements.
 
-Potential additions include:
+Potential additions and refinements include:
 
 - Mean density.
 - Escape velocity.
@@ -256,7 +262,7 @@ Orbitographer will continue developing scientifically grounded rendering techniq
 
 #### Multi-Layer Gas Giant Atmospheres
 
-Develop more sophisticated gas giant rendering through physically motivated atmospheric models.
+Build on Beta 0.7.0's layered gas giant atmospheres, candidate condensate decks, illustrative cloud-depth shading, storms and polar structures. Current gas giant cloud patterns are static; future work may deepen the atmospheric model and investigate motion.
 
 Areas of investigation include:
 
@@ -376,8 +382,8 @@ Future performance development and research includes:
 | Technology | Development Objective |
 |---|---|
 | Optional 30/60 FPS modes | Provide smoother animation and camera movement where hardware permits |
-| Persistent procedural material caching | Reduce repeated texture-generation work |
-| GPU-accelerated gas giant generation | Investigate faster procedural atmosphere and texture generation |
+| Persistent procedural material caching (available) | Refine the optional cache for generated terrestrial, full-resolution gas and stellar materials |
+| GPU-accelerated gas giant generation (available on eligible GPUs) | Optimize the existing path and CPU fallback; measure end-to-end gains and hardware coverage |
 | GPU-accelerated terrestrial generation | Evaluate offloading suitable planetary material workloads |
 | KTX2 / Basis Universal compression | Investigate reduced texture memory usage |
 | Adaptive rendering and texture generation | Balance visual quality, processing time and resource consumption |

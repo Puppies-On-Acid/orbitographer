@@ -31,7 +31,7 @@ body:
     attributes:
       label: Orbitographer version and build
       description: The version shown in the bottom-right corner of the main window, plus the installer filename and its SHA-256 or the source commit if known.
-      placeholder: v0.6.0, Orbitographer.Beta_0.6.0_x64-setup.exe
+      placeholder: v0.7.0, Orbitographer.Beta_0.7.0_x64-setup.exe
     validations:
       required: true
   - type: input
