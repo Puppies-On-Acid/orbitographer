@@ -7,9 +7,9 @@ This folder is reserved for reviewed, sanitized screenshots of the released Orbi
 1. Capture the released app at high graphics quality after materials finish preparing.
 2. Save a lossless PNG, preferably in SDR/sRGB. Preserve the original aspect ratio; 1920 × 1080 or 2560 × 1440 is preferred for new captures where practical. Lossless optimization is fine; do not reduce visual quality to meet a file-size target.
 3. Review the image for personal information, redistribution rights and accurate feature captions. Strip unnecessary metadata without altering the image.
-4. Upload the PNG to this folder on a documentation branch using the exact lowercase filename below. Use the PR workflow; do not push to protected main.
+4. Upload the PNG (or a reviewed high-quality JPG/JPEG) to this folder on a documentation branch using the exact lowercase filename below (update the extension and all references together for JPG/JPEG). Use the PR workflow; do not push to protected main.
 5. In [SHOWCASE.md](../../SHOWCASE.md), replace the matching future screenshot comment with a heading and Markdown image link using the documented filename. Add a short accurate caption identifying the system/body and relevant settings if appropriate. Keep uncaptured slots as comments so visitors see only real screenshots and local links resolve.
-6. Preview the [project README](../../../README.md) and showcase on GitHub and submit the reviewed documentation PR. Maintainers must classify each new screenshot path under the synchronization policy and check the final tree before integration.
+6. Preview the [project README](../../../README.md) and showcase on GitHub and submit the reviewed documentation PR. Maintainers must update the exact path, byte length and SHA-256 in `scripts/m7/check-public-assets.mjs` and classify each new or replaced screenshot under the synchronization policy. Run the source asset audit and regression tests before integration; never place screenshots in application inputs or build output.
 
 | Filename | Subject | Placement | Status (v0.7.0 refresh) |
 | --- | --- | --- | --- |
