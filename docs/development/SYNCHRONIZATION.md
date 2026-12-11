@@ -10,6 +10,6 @@ If the same file was changed independently, resolve the conflict explicitly. Thi
 
 Original Orbitographer application code is **GPL-3.0-only**. Contributions are made under the applicable project licence; contributing does not implicitly grant permission for a separately licensed proprietary edition. See the [GPLv3 text](../../LICENSE) and [GNU licensing FAQ](https://www.gnu.org/licenses/gpl-faq.html).
 
-The repository includes **59 approved processed Fab/Quixel application textures**, their **two manifests**, and the complete **5,875-entry EDAstro-derived runtime catalogue**. Keep these files, their integrity checks and the [third-party credits](../../THIRD-PARTY.md). Do not contribute original texture archives, original EDAstro CSV files or unapproved external materials.
+The repository includes **59 approved processed Fab/Quixel application textures**, their **two manifests**, the complete **5,875-entry EDAstro-derived runtime catalogue**, and the attributed **72-entry EDGGG-derived Green Gas Giant catalogue**. Keep these files, their integrity checks and the [third-party credits](../../THIRD-PARTY.md). Do not contribute original texture archives, original EDAstro CSV files, EDGGG artwork or source code not covered by the catalogue permission, or unapproved external materials.
 
 Never attach personal journals, credentials, databases or private research to PRs. Use synthetic fixtures. Run the relevant Windows checks in the contributing guide and report actual outcomes. Synchronizing source is not the same as packaging or publishing a release.

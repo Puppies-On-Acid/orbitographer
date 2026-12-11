@@ -15,7 +15,7 @@ For notable community application changes, include the entry in `CHANGELOG.md` b
 
 - [ ] The change preserves exact 64-bit journal identifiers and factual/derived/illustrative distinctions, if applicable.
 - [ ] Orbital units, time, coordinates and physical/display-scale separation were reviewed, if applicable.
-- [ ] No personal, private references or other unapproved third-party assets/data were added. If incorporated Fab resources or derived EDAstro data changed, the changes were reviewed, credited and checked against updated asset pins.
+- [ ] No personal, private references or other unapproved third-party assets/data were added. If incorporated Fab resources or derived EDAstro/EDGGG data changed, the changes were reviewed, credited and checked against updated asset pins.
 - [ ] Any third-party code, data or artwork has a documented source and appropriate redistribution rights.
 - [ ] Documentation and regression tests were updated where appropriate.
 
