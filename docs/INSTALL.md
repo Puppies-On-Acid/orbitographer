@@ -10,7 +10,13 @@ Use PowerShell to calculate the checksum for the exact installer you downloaded.
 Get-FileHash -Algorithm SHA256 -LiteralPath '.\Orbitographer.Beta_0.7.0_x64-setup.exe'
 ```
 
-Compare the full hash with the one on the official release page. If it differs, stop and discard that download. An installer checksum verifies that the downloaded bytes match the project’s published bytes. A digital signature is a separate publisher verification.
+For Beta 0.7.0, the published SHA-256 is:
+
+```text
+808da70b53e60f9836fdf43a08589f549765b7b2548864107c5d29d8c40211a3
+```
+
+For any other version, use that version's release page and `SHA256SUMS.txt`. Compare the full hash with the one on the official release page. If it differs, stop and discard that download. An installer checksum verifies that the downloaded bytes match the project’s published bytes. A digital signature is a separate publisher verification.
 
 An unsigned Beta build can show an unknown publisher or Microsoft Defender SmartScreen reputation warning. The prompt depends on the download and Windows policy. If Windows blocks the file, leave protections enabled and report the exact warning. Follow your organization’s policy on managed devices. [PowerShell checksum documentation](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.utility/get-filehash) · [Microsoft’s SmartScreen guidance](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation)
 
@@ -23,7 +29,7 @@ An unsigned Beta build can show an unknown publisher or Microsoft Defender Smart
 
 ## Update, uninstall or recover
 
-Orbitographer does not update itself. Installing Beta 0.7.0 over Beta 0.6.0 replaces the earlier installation in place and keeps your settings and catalog. Back up your data before installing a different version. The installed version appears in the bottom-right corner of the main window.
+Orbitographer does not update itself. Installing Beta 0.7.0 over Beta 0.6.0 replaces the earlier installation in place and keeps your settings and catalog. Back up your data before installing a different version. On the first launch after updating to Beta 0.7.0, Orbitographer upgrades its catalog and builds discovery and record indexes from existing scans. Migration time varies with catalog size and hardware; the original journal files are never modified. The installed version appears in the bottom-right corner of the main window.
 
 Close Orbitographer Beta before replacing a build or making a backup. Keep copies of the journal files, the configured database directory and `%APPDATA%\dev.orbitographer.beta\data-connection.json` in a separate location. Copy the complete database file set together, including any SQLite sidecars present after the application exits. An installed app may manage its files under `%LOCALAPPDATA%\Orbitographer Beta`. An installation path and a database path serve different purposes.
 

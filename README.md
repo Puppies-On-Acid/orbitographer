@@ -47,7 +47,11 @@ How Orbitographer runs on your computer helps the Beta, and reports that it runs
 - Select a body to inspect its recorded properties and orbital information.
 - Pause, accelerate or seek simulation time, and follow a body along its orbit.
 - Switch between linear and compressed orbital distances, and between physical and enlarged body sizes.
-- Explore modeled lighting, atmospheres, stellar effects, nebulae and other visual details.
+- Explore modeled lighting, atmospheres, layered gas giants, stellar effects, nebulae and other visual details.
+- Find 33 kinds of exploration discovery, inspect their evidence, set your own thresholds and compare personal Galactic Records, including 22 categories added in Beta 0.7.0.
+- Identify catalogued, predicted and personally observed Green Gas Giants without treating predictions as confirmations.
+- Use resizable panels, Focus mode, Back/Forward navigation and remembered inspector sections. While following the current system, optionally inspect newly scanned or mapped planets and moons without moving the camera.
+- Optionally save generated terrestrial, full-resolution gas and stellar materials locally to reduce repeated generation work. The cache is off by default; see the [installation guide](docs/INSTALL.md).
 
 Some positions and appearances are illustrative when the journals do not provide enough information. Orbitographer distinguishes recorded values, calculations and approximations instead of presenting guesses as measurements. See [product scope](docs/product/vision-and-scope.md) and [orbital simulation](docs/architecture/orbital-simulation.md).
 
@@ -67,7 +71,7 @@ The native app lets you select your Elite Dangerous journal folder and the locat
 npm.cmd run dev
 ~~~
 
-The source includes the assets required for the application build. For release highlights, see [What's New](WHATS_NEW.md); for the full version history, see the [changelog](CHANGELOG.md). For implementation details, see [system architecture](docs/architecture/system-architecture.md) and [validation](docs/quality/validation-plan.md). A packaged installer is not required to build and run from source.
+The source includes the assets required for the application build. For release highlights, see [What's New](WHATS_NEW.md); for the full version history, see the [changelog](CHANGELOG.md). For implementation details, see [system architecture](docs/architecture/system-architecture.md) and [validation](docs/quality/validation-plan.md). A packaged installer is not required to build and run from source. To reproduce the source corresponding to the published Beta, check out the `v0.7.0` tag. The current `main` also includes post-release documentation and gallery updates. If the source asset audit rejects the refreshed showcase images, use the release tag for a build of the published version while the screenshot validation is updated; do not disable the asset audit.
 
 ## Community
 

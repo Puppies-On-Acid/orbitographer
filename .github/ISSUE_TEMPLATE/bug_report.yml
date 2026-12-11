@@ -28,7 +28,7 @@ body:
       description: List the smallest set of steps that reliably produces the problem.
       placeholder: |
         1. Open a system with multiple orbiting bodies.
-        2. Select a moon and choose Follow.
+        2. Double-click a moon in the Body Hierarchy to focus and follow it.
         3. Increase the simulation speed.
         4. Observe what happens.
     validations:
@@ -51,8 +51,8 @@ body:
     id: app_version
     attributes:
       label: Orbitographer version or commit
-      description: Provide the app version or source commit, or say "unknown" if you cannot find it.
-      placeholder: 0.5.6
+      description: Provide the version shown in the bottom-right corner of the main window or the source commit. Earlier versions are welcome; say "unknown" if you cannot find it.
+      placeholder: 0.7.0
     validations:
       required: true
   - type: dropdown
