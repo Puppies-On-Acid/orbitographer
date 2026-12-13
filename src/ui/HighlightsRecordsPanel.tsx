@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { SystemSnapshot } from '../domain/types.ts';
 import type { AvailableRecord } from '../domain/galacticRecords.ts';
-import { describeRecordMetric, findRecordCategories, recordCategories, recordCategoryFamilies } from '../domain/galacticRecords.ts';
+import { describeRecordMetric, findRecordCategories, recordCategories, recordCategoryFamilies, RecordMetadataLoader } from '../domain/galacticRecords.ts';
 import { DISCOVERY_GROUPS, systemHighlights } from '../domain/systemHighlights.ts';
 import { listRecordMetrics, listRecordPlanetClasses } from '../services/catalog.ts';
 import { RecordLeaderboard, type RecordSelection, type RecordTarget } from './RecordLeaderboard.tsx';
@@ -52,6 +52,10 @@ export function HighlightsRecordsPanel({
   const browseButton = useRef<HTMLButtonElement>(null);
   const [lastSelected, setLastSelected] = useState<RecordSelection | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [loadedRevision, setLoadedRevision] = useState<number | null>(null);
+  const [metadataLoader] = useState(() => new RecordMetadataLoader());
+  const [retry, setRetry] = useState(0);
+  const [loadingCategories, setLoadingCategories] = useState(false);
   // UI-05: the badge being shown; cleared by any manual filter change.
   const [target, setTarget] = useState<(RecordTarget & { metric: string }) | null>(null);
   useLayoutEffect(() => {
@@ -97,20 +101,28 @@ export function HighlightsRecordsPanel({
     if (open) closeRef.current?.focus();
   }, [open]);
   useEffect(() => {
-    if (!open || !desktop) return;
+    if (!open || !desktop || tab !== 'galaxy') return;
+    if (loadedRevision === catalogRevision) return;
     let cancelled = false;
-    void Promise.all([listRecordMetrics(),listRecordPlanetClasses()]).then(([next,classes]) => {
-      if (cancelled) return;
-      const categories = recordCategories(next);
+    setLoadingCategories(true);
+    setError(null);
+    void metadataLoader.request(catalogRevision, () => !cancelled, listRecordMetrics, listRecordPlanetClasses).then(result => {
+      if (cancelled || !result) return;
+      const categories = recordCategories(result.metrics);
       setAvailable(categories);
       setMetric(current => current || categories[0]?.metric || '');
-      setPlanetClasses(classes);
+      setPlanetClasses(result.classes);
+      setLoadedRevision(catalogRevision);
+      setLoadingCategories(false);
       setError(null);
     }).catch(cause => {
-      if (!cancelled) setError('Could not read local records: ' + String(cause));
+      if (!cancelled) {
+        setLoadingCategories(false);
+        setError('Could not read local records: ' + String(cause));
+      }
     });
     return () => { cancelled = true; };
-  }, [open, desktop, catalogRevision]);
+  }, [open, desktop, tab, catalogRevision, retry, loadedRevision, metadataLoader]);
   const searchedOptions = useMemo(() => findRecordCategories(options, search), [options, search]);
   const groupedOptions = useMemo(() => recordCategoryFamilies(options), [options]);
   const chooseMetric = (next: string) => {
@@ -192,7 +204,12 @@ export function HighlightsRecordsPanel({
           Rescans update existing observations.
         </p>
         {!desktop && <p className="records-empty">Personal records require the desktop journal catalog.</p>}
-        {desktop && !selectedMetric && !error &&
+        {desktop && !error && (loadingCategories || loadedRevision !== catalogRevision) &&
+          <div className="records-empty">
+            <span role="status">Loading record categories…</span>
+            <progress aria-label="Loading record categories" />
+          </div>}
+        {desktop && !selectedMetric && !error && !loadingCategories && loadedRevision === catalogRevision &&
           <p className="records-empty">No qualified measurements have been indexed yet. Refresh your journals to populate records.</p>}
         {desktop && selectedMetric && <>
           <div className="records-controls">
@@ -287,7 +304,7 @@ export function HighlightsRecordsPanel({
             }}/>}
           </div>
         </>}
-        {error && <p role="alert" className="records-error">{error}</p>}
+        {error && <div role="alert" className="records-error">{error} <button type="button" className="text-button" onClick={() => { setError(null); setRetry(value => value + 1); }}>Try again</button></div>}
       </div>
     </section>
   </div>;

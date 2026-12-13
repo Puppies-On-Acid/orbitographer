@@ -1,0 +1,35 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "active": true,
+    "targets": ["deb"],
+    "publisher": "Orbitographer <orbitographer@gmail.com>",
+    "copyright": "Unofficial Elite Dangerous companion; not affiliated with Frontier Developments.",
+    "license": "GPL-3.0-only",
+    "category": "Utility",
+    "shortDescription": "Unofficial Elite Dangerous exploration orrery (experimental Linux build)",
+    "longDescription": "Experimental native Linux build of Orbitographer, an unofficial Elite Dangerous exploration companion. It reads Elite Dangerous journal files directly and renders explored systems as an orrery. Not affiliated with Frontier Developments.",
+    "linux": {
+      "deb": {
+        "section": "utils",
+        "priority": "optional",
+        "depends": [
+          "libc6 (>= 2.35)",
+          "libcairo2 (>= 1.10.0)",
+          "libdbus-1-3 (>= 1.9.14)",
+          "libgcc-s1 (>= 4.2)",
+          "libgdk-pixbuf-2.0-0 (>= 2.36.9)",
+          "libglib2.0-0 (>= 2.65.1)",
+          "libgtk-3-0 (>= 3.21.5)",
+          "libjavascriptcoregtk-4.1-0",
+          "libsoup-3.0-0 (>= 3.0.3)",
+          "libwebkit2gtk-4.1-0 (>= 2.41.90)"
+        ],
+        "files": {
+          "/usr/share/doc/orbitographer-beta/copyright": "../.local/linux-deb/copyright",
+          "/usr/share/doc/orbitographer-beta/THIRD-PARTY-NOTICES.txt": "../.local/linux-deb/THIRD-PARTY-NOTICES.txt"
+        }
+      }
+    }
+  }
+}

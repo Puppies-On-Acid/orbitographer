@@ -104,7 +104,7 @@ test('preferences are restored before the first render and kept out of journal d
   for (const setter of ['setPlanetDisplayMode', 'setBrownDwarfView', 'setYoungStarEnvironment', 'setEvolvedStarEnvironment',
     'setCompactStarEffects', 'setStellarInteractions', 'setSkyView', 'setRenderFeatures']) assert.match(storage, new RegExp(setter + '\\('), setter);
   const app = read('../src/ui/App.tsx');
-  assert.match(app, /useViewPreferencePersistence\(\{ distanceMode, bodySizeMode, showOrbitLines, showBodyLabels, showMapBodyLabels, textureQuality, cameraRotation, recordedDataOnly, autoInspectScans, recordBadgeMode, workspaceView \}\);/);
+  assert.match(app, /useViewPreferencePersistence\(\{ distanceMode, bodySizeMode, adaptiveBodyScaling, adaptiveStrength, showOrbitLines, showBodyLabels, showMapBodyLabels, textureQuality, cameraRotation, recordedDataOnly, autoInspectScans, recordBadgeMode, workspaceView \}\);/);
   assert.match(app, /isSystemMap \? showMapBodyLabels : showBodyLabels/);
   assert.match(read('../src/ui/App.tsx'), /useState<CameraRotationMode>\(\(\) => initialViewPreferences\(\)\.cameraRotation\)/);
 });
@@ -181,4 +181,56 @@ test('#178: "Automatically inspect scanned and mapped bodies" persists off; miss
   assert.equal(decodeViewPreferences(older).autoInspectScans, true);
   const invalid = JSON.stringify({ version: VIEW_PREFERENCES_VERSION, preferences: { autoInspectScans: 'no' } });
   assert.equal(decodeViewPreferences(invalid).autoInspectScans, true);
+});
+
+// #219: existing profiles retain their baseline, and opting in persists.
+test('adaptive body scaling is opt-in and round-trips independently', () => {
+  assert.equal(DEFAULT_VIEW_PREFERENCES.adaptiveBodyScaling, false);
+  assert.equal(parseViewPreferences({ version: 1, preferences: { adaptiveBodyScaling: 'yes' } }).adaptiveBodyScaling, false);
+  assert.equal(parseViewPreferences({ version: 1, preferences: { distanceMode: 'linear' } }).adaptiveBodyScaling, false);
+  const adapted = { ...DEFAULT_VIEW_PREFERENCES, adaptiveBodyScaling: true, bodySizeMode: 'real' as const };
+  assert.deepEqual(decodeViewPreferences(encodeViewPreferences(adapted)), adapted);
+});
+
+test('E2: adaptive strength defaults to Enhanced, validates independently and persists at every slider position', () => {
+  assert.equal(DEFAULT_VIEW_PREFERENCES.adaptiveStrength, 50);
+  assert.equal(parseViewPreferences({ version: 1, preferences: { adaptiveBodyScaling: true } }).adaptiveStrength, 50);
+  for (const adaptiveStrength of [-1,101,2.5,'50',null,Infinity,NaN]) {
+    const parsed = parseViewPreferences({ version: 1, preferences: { adaptiveStrength, adaptiveBodyScaling: true, distanceMode: 'linear' } });
+    assert.equal(parsed.adaptiveStrength, 50);
+    assert.equal(parsed.adaptiveBodyScaling, true);
+    assert.equal(parsed.distanceMode, 'linear');
+  }
+  for (let adaptiveStrength = 0; adaptiveStrength <= 100; adaptiveStrength++) {
+    const prefs = { ...DEFAULT_VIEW_PREFERENCES, adaptiveStrength };
+    assert.deepEqual(decodeViewPreferences(encodeViewPreferences(prefs)), prefs);
+  }
+});
+
+test('E2: accessible strength slider is independent, persisted and redraws existing scene', () => {
+  const ui = read('../src/ui/ViewSettings.tsx');
+  assert.match(ui, /<label className="view-setting-label" htmlFor=\{id\}>Scaling strength<\/label>/);
+  assert.match(ui, /type="range" min=\{MIN_ADAPTIVE_STRENGTH\} max=\{MAX_ADAPTIVE_STRENGTH\} step=\{1\}/);
+  assert.match(ui, /disabled=\{!props\.adaptiveBodyScaling \|\| !!props\.systemMap\}/);
+  const app = read('../src/ui/App.tsx');
+  assert.match(app, /useState\(\(\) => initialViewPreferences\(\)\.adaptiveStrength\)/);
+  assert.match(app, /adaptiveStrength=\{adaptiveStrength\} onAdaptiveStrength=\{setAdaptiveStrength\}/);
+  assert.match(app, /adaptiveBodyScaling=\{adaptiveBodyScaling\} adaptiveStrength=\{adaptiveStrength\}/);
+  const storage = read('../src/ui/viewPreferenceStorage.ts');
+  assert.match(storage, /adaptiveStrength: app\.adaptiveStrength/);
+  assert.match(storage, /app\.adaptiveBodyScaling, app\.adaptiveStrength, app\.showOrbitLines/);
+  const scene = read('../src/rendering/OrreryScene.tsx');
+  assert.match(scene, /adaptiveCalibrationRef\.current = adaptiveScaleCalibration\(adaptiveStrength\);\s*sceneActions\.current\?\.redraw\(\);\s*\}, \[adaptiveBodyScaling, adaptiveStrength\]\);/);
+  assert.match(scene, /adaptiveRadiusFactor\(item\.baselineRadius, distance, focal, calibration\)/);
+  assert.match(scene, /spaciousRadiusFactor\(item\.baselineRadius, distance, focal, calibration\)/);
+});
+
+test('E3: NLIPS scene uses radial distance and world-only clearance, never projected overlap', () => {
+  const scene = read('../src/rendering/OrreryScene.tsx');
+  const block = scene.slice(scene.indexOf('const applyAdaptiveSizes ='), scene.indexOf('const draw =', scene.indexOf('const applyAdaptiveSizes =')));
+  assert.match(block, /worldOf\(item, adaptWorldPosition\)\.distanceTo\(camera\.position\)/);
+  assert.match(block, /spaciousClearanceFactors\(entries\)/);
+  assert.match(block, /adaptiveCameraLimit\(extent, distance, camera\.near\)/);
+  assert.doesNotMatch(block, /matrixWorldInverse|viewX|viewY|camera\.far|adaptiveFrustumFactor/);
+  assert.doesNotMatch(read('../src/domain/adaptiveBodyScale.ts'), /screenEnvelope|extraRoomFraction|adaptiveFrustumFactor/);
 });

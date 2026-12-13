@@ -1,4 +1,5 @@
 import type { BodySizeMode, DistanceMode } from './displayScale.ts';
+import { DEFAULT_ADAPTIVE_STRENGTH, normalizeAdaptiveStrength } from './adaptiveBodyScale.ts';
 import type { TextureQuality } from './textureQuality.ts';
 import { DEFAULT_TEXTURE_QUALITY, TEXTURE_QUALITIES } from './textureQuality.ts';
 import type { RenderFeatures } from './renderFeatures.ts';
@@ -34,9 +35,11 @@ export interface ViewPreferences {
   readonly workspaceView: WorkspaceView;
   readonly distanceMode: DistanceMode;
   readonly bodySizeMode: BodySizeMode;
+  readonly adaptiveBodyScaling: boolean;
+  readonly adaptiveStrength: number;
   readonly showOrbitLines: boolean;
   readonly recordedDataOnly: boolean;
-  /** Issue #178: select newly scanned or mapped planets/moons for the inspector (never moves the camera). */
+  /** Issue #178: select newly scanned or mapped planets/moons for the inspector (independent of discovery framing). */
   readonly autoInspectScans: boolean;
   readonly recordBadgeMode: RecordBadgeMode;
   readonly showBodyLabels: boolean;
@@ -60,7 +63,7 @@ export interface ViewPreferences {
 
 /** The application defaults (identical to every store's own default). */
 export const DEFAULT_VIEW_PREFERENCES: ViewPreferences = Object.freeze({
-  workspaceView: 'orrery', distanceMode: 'logarithmic', bodySizeMode: 'exaggerated', showOrbitLines: true, showBodyLabels: false, showMapBodyLabels: true, recordedDataOnly: false, autoInspectScans: true, cameraRotation: 'unrestricted',
+  workspaceView: 'orrery', distanceMode: 'logarithmic', bodySizeMode: 'exaggerated', adaptiveBodyScaling: false, adaptiveStrength: DEFAULT_ADAPTIVE_STRENGTH, showOrbitLines: true, showBodyLabels: false, showMapBodyLabels: true, recordedDataOnly: false, autoInspectScans: true, cameraRotation: 'unrestricted',
   recordBadgeMode: 'notable',
   textureQuality: DEFAULT_TEXTURE_QUALITY, planetDisplayMode: 'exploration', atmosphericDetail: DEFAULT_ATMOSPHERIC_DETAIL,
   brownDwarfEnhanced: false, youngStarEnvironment: false, evolvedStarEnvironment: false, compactStarEffects: false, stellarInteractions: false,
@@ -89,7 +92,8 @@ export function parseViewPreferences(raw: unknown): ViewPreferences {
       const features = isRecord(value) ? value : {};
       result.features = Object.freeze(Object.fromEntries((Object.keys(DEFAULT_RENDER_FEATURES) as (keyof RenderFeatures)[])
         .map(name => [name, typeof features[name] === 'boolean' ? features[name] : DEFAULT_RENDER_FEATURES[name]])));
-    } else if (ENUMS[key]) result[key] = typeof value === 'string' && ENUMS[key]!.includes(value) ? value : fallback;
+    } else if (key === 'adaptiveStrength') result[key] = normalizeAdaptiveStrength(value);
+    else if (ENUMS[key]) result[key] = typeof value === 'string' && ENUMS[key]!.includes(value) ? value : fallback;
     else result[key] = typeof value === typeof fallback ? value : fallback;
   }
   return Object.freeze(result) as unknown as ViewPreferences;

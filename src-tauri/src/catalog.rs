@@ -147,6 +147,8 @@ pub struct ImportReport {
     pub(crate) deferred_journal_files: usize,
     restarted_journal_files: usize,
     discovery_index_rebuilt: bool,
+    /// Versioned catalog work can change records with no new journal events.
+    catalog_migration_changed: bool,
     /// Present only when this import ran the one-time historical backfill.
     #[serde(skip_serializing_if = "Option::is_none")]
     coordinate_backfill: Option<CoordinateBackfillReport>,
@@ -158,6 +160,9 @@ pub struct ImportReport {
     /// whether it is live player activity (it ignores its startup catch-up).
     #[serde(skip_serializing_if = "Option::is_none")]
     latest_planet_scan: Option<LiveBodyScan>,
+    /// Issue #199: newest committed live Scan introducing a physical star or world.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    latest_discovery_scan: Option<LiveBodyScan>,
 }
 
 /// Exact identity of a scanned body: the 64-bit address as decimal text.
@@ -203,18 +208,46 @@ fn eligible_mapping(event: &Value, resolved_address: &str, body_id: i64) -> Opti
     })
 }
 
+/// A snapshot of the current startup operation, not overall upgrade progress.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartupProgress {
+    pub phase: &'static str,
+    pub upgrading: bool,
+    pub completed: Option<u64>,
+    pub total: Option<u64>,
+}
+impl StartupProgress {
+    pub fn stage(phase: &'static str, upgrading: bool) -> Self {
+        Self { phase, upgrading, completed: None, total: None }
+    }
+    pub fn systems(completed: u64, total: u64) -> Self {
+        Self {
+            phase: "Updating system discoveries and measurements",
+            upgrading: true,
+            completed: Some(completed),
+            total: Some(total),
+        }
+    }
+}
+
 #[cfg(test)]
 pub fn initialize(path: &Path) -> rusqlite::Result<()> {
-    initialize_connection(Connection::open(path)?)
+    initialize_connection(Connection::open(path)?, &mut |_| {})
 }
 
 /// Initialize a reserved file or upgrade a recognized catalog before its
 /// connection is exposed to commands. Opening without CREATE fails closed.
 pub fn initialize_existing(path: &Path) -> rusqlite::Result<()> {
-    initialize_connection(open(path)?)
+    initialize_existing_with_progress(path, &mut |_| {})
 }
 
-fn initialize_connection(mut conn: Connection) -> rusqlite::Result<()> {
+pub fn initialize_existing_with_progress(path: &Path, report: &mut dyn FnMut(StartupProgress)) -> rusqlite::Result<()> {
+    report(StartupProgress::stage("Preparing database structure and indexes", false));
+    initialize_connection(open(path)?, report)
+}
+
+fn initialize_connection(mut conn: Connection, report: &mut dyn FnMut(StartupProgress)) -> rusqlite::Result<()> {
     conn.execute_batch(
         "PRAGMA journal_mode=WAL;
          PRAGMA foreign_keys=ON;
@@ -288,7 +321,7 @@ fn initialize_connection(mut conn: Connection) -> rusqlite::Result<()> {
          ) WITHOUT ROWID;",
     )?;
     crate::records::initialize_tables(&conn)?;
-    ensure_body_facets(&mut conn)
+    ensure_body_facets(&mut conn, report)
 }
 
 /// Version of the derived body-facet definitions in `facet_select`. Bump it
@@ -452,7 +485,7 @@ pub(crate) fn insert_direct_discovery_measurements(conn: &Connection, first: &st
 /// Create/refresh the trigger-maintained facet index. Triggers (rather than
 /// Rust-side bookkeeping) keep facets exact for every writer of `bodies`,
 /// including live journal imports and older application builds.
-fn ensure_body_facets(conn: &mut Connection) -> rusqlite::Result<()> {
+fn ensure_body_facets(conn: &mut Connection, report: &mut dyn FnMut(StartupProgress)) -> rusqlite::Result<()> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let version: Option<String> =
         tx.query_row("SELECT value FROM settings WHERE key='body_facet_version'", [], |row| row.get(0)).optional()?;
@@ -462,9 +495,11 @@ fn ensure_body_facets(conn: &mut Connection) -> rusqlite::Result<()> {
         |row| row.get(0),
     )?;
     if version.as_deref() == Some(BODY_FACET_VERSION) && triggers == FACET_TRIGGERS.len() as i64 {
-        crate::discovery::ensure(&tx, false)?;
+        crate::discovery::ensure(&tx, false, report)?;
+        report(StartupProgress::stage("Finalizing catalog preparation", false));
         return tx.commit();
     }
+    report(StartupProgress::stage("Updating discovery classifications", true));
     for name in FACET_TRIGGERS {
         tx.execute_batch(&format!("DROP TRIGGER IF EXISTS {name};"))?;
     }
@@ -489,6 +524,7 @@ fn ensure_body_facets(conn: &mut Connection) -> rusqlite::Result<()> {
     // rebuilding their contents unless the previous index needs repair.
     let rebuild = version.as_deref() != Some("2") || triggers != FACET_TRIGGERS.len() as i64;
     if rebuild {
+        report(StartupProgress::stage("Rebuilding body classifications", true));
         tx.execute_batch(&format!(
             "DELETE FROM body_facets;
              INSERT OR IGNORE INTO body_facets(system_address,body_id,facet) {};",
@@ -496,7 +532,8 @@ fn ensure_body_facets(conn: &mut Connection) -> rusqlite::Result<()> {
         ))?;
     }
     upsert_setting(&tx, "body_facet_version", BODY_FACET_VERSION)?;
-    crate::discovery::ensure(&tx, rebuild)?;
+    crate::discovery::ensure(&tx, rebuild, report)?;
+    report(StartupProgress::stage("Finalizing catalog preparation", true));
     tx.commit()
 }
 /// How long a catalog connection waits for another writer before SQLite
@@ -2088,6 +2125,7 @@ fn import_journals_within(
     let mut deferred_journal_files = 0usize;
     let mut restarted_journal_files = 0usize;
     let mut latest_planet_scan: Option<LiveBodyScan> = None;
+    let mut latest_discovery_scan: Option<LiveBodyScan> = None;
     let mut pending = Vec::new();
     let mut journal_bytes_total = 0u64;
     for file in filenames {
@@ -2163,6 +2201,7 @@ fn import_journals_within(
             let mut record_changed_systems = BTreeSet::<String>::new();
             let mut current_location_time = current_location_time.clone();
             let mut latest_scan: Option<LiveBodyScan> = None;
+            let mut latest_discovery: Option<LiveBodyScan> = None;
             loop {
                 let record = bounded_line(&mut reader, &mut line, discarding)?;
                 if record.bytes == 0 || (!record.complete && !record.oversized) {
@@ -2246,7 +2285,41 @@ fn import_journals_within(
                             "Unknown"
                         };
                         let body_name = event_text(&event, "BodyName").unwrap_or("");
+                        // #199: report newly catalogued physical bodies, not mapping or re-scans.
+                        let discovery = if kind == "Scan" && !restarted && !full_replay {
+                            let candidate = if body_kind == "Planet" {
+                                eligible_planet_scan(&event, &address, id)
+                            } else if body_kind == "Star"
+                                && event.get("StarType").and_then(Value::as_str).is_some_and(|s| !s.trim().is_empty())
+                                && event.get("PlanetClass").is_none()
+                            {
+                                eligible_mapping(&event, &address, id).map(|mut scan| {
+                                    scan.event = "Scan".into();
+                                    scan
+                                })
+                            } else {
+                                None
+                            };
+                            if candidate.is_some() {
+                                let previous: Option<String> = tx
+                                    .prepare_cached("SELECT kind FROM bodies WHERE system_address=?1 AND body_id=?2")?
+                                    .query_row(params![address, id], |row| row.get(0))
+                                    .optional()?;
+                                if previous.as_deref().is_some_and(|k| matches!(k, "Star" | "Planet")) {
+                                    None
+                                } else {
+                                    candidate
+                                }
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        };
                         let stored_change = upsert_body(&tx, &address, id, body_name, body_kind, &event)?;
+                        if stored_change && discovery.is_some() {
+                            latest_discovery = discovery;
+                        }
                         // A duplicate or older Scan that changed nothing is not new activity.
                         if kind == "Scan" && body_kind == "Planet" && stored_change && !restarted && !full_replay {
                             if let Some(scan) = eligible_planet_scan(&event, &address, id) {
@@ -2306,15 +2379,19 @@ fn import_journals_within(
                 offset - starting_offset,
                 restarted,
                 latest_scan,
+                latest_discovery,
             ))
         })();
         match import {
-            Ok((events, bodies, skipped, positions, invalid, changed, time, bytes, restarted, scan)) => {
+            Ok((events, bodies, skipped, positions, invalid, changed, time, bytes, restarted, scan, discovery)) => {
                 tx.execute_batch("RELEASE import_journal")?;
                 // Files are imported in journal order, so the last committed
                 // file's last eligible Scan is the latest one.
                 if scan.is_some() {
                     latest_planet_scan = scan;
+                }
+                if discovery.is_some() {
+                    latest_discovery_scan = discovery;
                 }
                 processed += events;
                 body_updates += bodies;
@@ -2376,7 +2453,8 @@ fn import_journals_within(
         });
     })?;
     let system_count: i64 = tx.query_row("SELECT COUNT(*) FROM systems", [], |row| row.get(0))?;
-    if processed > 0 || restarted_journal_files > 0 || migration_versions(&tx)? != versions_before {
+    let catalog_migration_changed = migration_versions(&tx)? != versions_before;
+    if processed > 0 || restarted_journal_files > 0 || catalog_migration_changed {
         crate::records::bump_record_generation(&tx)?;
     }
     if reports.get() > 0 {
@@ -2400,8 +2478,10 @@ fn import_journals_within(
         deferred_journal_files,
         restarted_journal_files,
         discovery_index_rebuilt,
+        catalog_migration_changed,
         coordinate_backfill,
         latest_planet_scan,
+        latest_discovery_scan,
     })
 }
 
@@ -3706,13 +3786,21 @@ mod tests {
                  INSERT INTO bodies VALUES('9007199254740993',3,'Legacy 2','Planet','not json');"#
             ).unwrap();
         }
-        initialize(&db).unwrap();
+        let mut progress = Vec::new();
+        initialize_existing_with_progress(&db, &mut |event| progress.push(event)).unwrap();
+        assert!(progress.iter().any(|event| event.phase == "Rebuilding body classifications" && event.upgrading));
+        let measured: Vec<_> = progress.iter().filter_map(|event| event.completed.zip(event.total)).collect();
+        assert_eq!(measured, [(0, 1), (1, 1)]);
+        assert_eq!(progress.last().unwrap().phase, "Finalizing catalog preparation");
         assert_eq!(get_setting(&db, "body_facet_version").unwrap().as_deref(), Some(BODY_FACET_VERSION));
         assert_eq!(facets_of(&db, "9007199254740993", 1), ["star:WC"]);
         assert_eq!(facets_of(&db, "9007199254740993", 2), ["planet:ammoniaworld"]);
         assert!(facets_of(&db, "9007199254740993", 3).is_empty(), "malformed JSON yields no facet");
-        // Idempotent: a second start neither duplicates nor loses facets.
-        initialize(&db).unwrap();
+        // Idempotent: a second start neither duplicates nor loses facets,
+        // and does not claim an upgrade or report work that did not occur.
+        progress.clear();
+        initialize_existing_with_progress(&db, &mut |event| progress.push(event)).unwrap();
+        assert!(progress.iter().all(|event| !event.upgrading && event.total.is_none()));
         let count: i64 =
             open(&db).unwrap().query_row("SELECT COUNT(*) FROM body_facets", [], |row| row.get(0)).unwrap();
         assert_eq!(count, 2);
@@ -4530,6 +4618,16 @@ mod tests {
         let page = crate::records::leaderboard_page(&db, "world_temperature", "all", None, false, 0, 10).unwrap();
         assert_eq!(page.generation, first + 1);
         assert_eq!(page.entries[0].value, 500.0);
+
+        // A records-only rebuild must invalidate cached category metadata,
+        // even when no journal events are appended.
+        put_setting(&db, "record_metrics_version", "old").unwrap();
+        let migrated = synthetic_import(&db, journals);
+        assert_eq!(migrated.processed_events, 0);
+        assert!(migrated.catalog_migration_changed);
+        assert_eq!(generation(), first + 2);
+        assert!(!synthetic_import(&db, journals).catalog_migration_changed);
+        assert_eq!(generation(), first + 2);
     }
 
     #[test]
@@ -4797,7 +4895,9 @@ mod tests {
             ],
         );
         // A fresh catalogue runs its versioned replays: nothing is live.
-        assert_eq!(import().latest_planet_scan, None);
+        let replay = import();
+        assert_eq!(replay.latest_planet_scan, None);
+        assert_eq!(replay.latest_discovery_scan, None);
         // Appended: a planet, then a moon, then a star and a belt cluster.
         append(
             first,
@@ -4820,11 +4920,17 @@ mod tests {
         );
         let json = serde_json::to_value(&live).unwrap();
         assert_eq!(
+            json["latestDiscoveryScan"],
+            serde_json::json!({"systemAddress":"18446744073709550001","bodyId":0,"timestamp":"2026-12-06T10:04:00Z","event":"Scan"})
+        );
+        assert_eq!(
             json["latestPlanetScan"],
             serde_json::json!({"systemAddress":"18446744073709550001","bodyId":5,"timestamp":"2026-12-06T10:03:00Z","event":"Scan"})
         );
         // Unchanged polling reports nothing.
-        assert_eq!(import().latest_planet_scan, None);
+        let unchanged = import();
+        assert_eq!(unchanged.latest_planet_scan, None);
+        assert_eq!(unchanged.latest_discovery_scan, None);
         // Review R178 M1: an exact duplicate (it changes nothing) and malformed
         // planet scans are not new activity.
         append(
@@ -4838,6 +4944,7 @@ mod tests {
         let duplicate = import();
         assert_eq!(duplicate.processed_events, 3);
         assert_eq!(duplicate.latest_planet_scan, None);
+        assert_eq!(duplicate.latest_discovery_scan, None);
         // A completed surface mapping of a stored planet is live activity;
         // the same mapping repeated (even with a newer timestamp), and a
         // mapping of a star, are not.

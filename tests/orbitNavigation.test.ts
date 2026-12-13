@@ -153,7 +153,9 @@ test('pointer routing retains rotate, pan, pinch, pointer-cancel and click seman
 
 test('orientation reset cancels only spatial flight and leaves the follow and target path intact', () => {
   const scene = readFileSync(new URL('../src/rendering/OrreryScene.tsx', import.meta.url), 'utf8');
-  assert.match(scene, /resetOrientation: \(\) => \{\s*cameraFlight = null;\s*orientTo\(standardOrientation, 'reset'\);\s*\}/);
+  // #199: explicit orientation reset also leaves managed overview mode, so a
+  // subsequent resize cannot restart an automatic fit over the chosen pose.
+  assert.match(scene, /resetOrientation: \(\) => \{\s*cameraFlight = null;\s*overviewManaged = false;\s*orientTo\(standardOrientation, 'reset'\);\s*\}/);
   assert.match(scene, /followSelection && cameraFlight === null && trackedId !== null/);
   assert.match(scene, /camera\.position\.add\(shift\);\s*navigation\.target\.add\(shift\);/);
   assert.match(scene, /systemOrientation\(tree\.address\)/);

@@ -313,13 +313,14 @@ pub fn ensure_table(conn: &Connection) -> rusqlite::Result<()> {
 }
 
 /// One-time (per `FACET_VERSION`) GGG facet backfill over cached giants.
-pub fn backfill(conn: &Connection) -> rusqlite::Result<()> {
+pub fn backfill(conn: &Connection, report: &mut dyn FnMut(crate::catalog::StartupProgress)) -> rusqlite::Result<()> {
     let version: Option<String> =
         conn.query_row("SELECT value FROM settings WHERE key='discovery_ggg_version'", [], |r| r.get(0)).optional()?;
     let marker = FACET_VERSION.to_owned() + "+" + &super::ggg_catalogue::version();
     if version.as_deref() == Some(marker.as_str()) {
         return Ok(());
     }
+    report(crate::catalog::StartupProgress::stage("Updating green gas giant classifications", true));
     conn.execute("DELETE FROM body_facets WHERE facet GLOB 'discovery:ggg_*' OR facet GLOB 'discovery:rel_ggg_*'", [])?;
     {
         let mut insert =
@@ -695,7 +696,7 @@ mod tests {
         ensure_table(&tx).unwrap();
         tx.execute("DELETE FROM settings WHERE key='discovery_ggg_version'", []).unwrap();
         let start = std::time::Instant::now();
-        backfill(&tx).unwrap();
+        backfill(&tx, &mut |_| {}).unwrap();
         let elapsed = start.elapsed();
         let count = |facet: &str| -> i64 {
             tx.query_row("SELECT COUNT(*) FROM body_facets WHERE facet=?1", [facet], |r| r.get(0)).unwrap()

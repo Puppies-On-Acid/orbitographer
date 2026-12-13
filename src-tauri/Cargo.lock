@@ -2194,13 +2194,15 @@ checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
 
 [[package]]
 name = "orbitographer"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "dirs 6.0.0",
  "getrandom 0.4.3",
+ "gtk",
  "http-body-util",
  "hyper",
  "hyper-util",
+ "libc",
  "rfd",
  "rusqlite",
  "serde",

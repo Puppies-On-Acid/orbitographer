@@ -3,6 +3,52 @@ export interface AvailableRecord {
   metric: string;
   qualifyingBodies: number;
 }
+interface RecordMetadata {
+  metrics: AvailableRecord[];
+  classes: string[];
+}
+
+/** One successful revision and one in-flight pair per mounted panel.
+ * Reopens share pending reads and reuse completed results. Superseded callers
+ * waiting for an older revision never start another pair after cancellation.
+ * Wait for BOTH native reads to settle even if one fails, so retries do not
+ * overlap a still-running sibling query.
+ */
+export class RecordMetadataLoader {
+  private cached: { revision: number; value: RecordMetadata } | null = null;
+  private flight: { revision: number; promise: Promise<RecordMetadata> } | null = null;
+
+  async request(
+    revision: number, isCurrent: () => boolean,
+    readMetrics: () => Promise<AvailableRecord[]>, readClasses: () => Promise<string[]>
+  ): Promise<RecordMetadata | undefined> {
+    while (isCurrent()) {
+      if (this.cached?.revision === revision) return this.cached.value;
+      const running = this.flight;
+      if (running) {
+        if (running.revision === revision) return running.promise;
+        // A newer revision waits for the old pair, regardless of success.
+        try { await running.promise; } catch { /* Only the old caller owns its error. */ }
+        continue;
+      }
+      const promise = Promise.allSettled([
+        Promise.resolve().then(readMetrics), Promise.resolve().then(readClasses)
+      ]).then(([metrics, classes]) => {
+        if (metrics.status === 'rejected') throw metrics.reason;
+        if (classes.status === 'rejected') throw classes.reason;
+        const value = { metrics: metrics.value, classes: classes.value };
+        this.cached = { revision, value };
+        return value;
+      }).finally(() => {
+        if (this.flight?.promise === promise) this.flight = null;
+      });
+      this.flight = { revision, promise };
+      return promise;
+    }
+    return undefined;
+  }
+}
+
 export interface RecordHolder {
   systemAddress: string; // exact 64-bit decimal TEXT
   systemName: string;

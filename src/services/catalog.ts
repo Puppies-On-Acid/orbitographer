@@ -2,7 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { DEMO_SYSTEM } from '../domain/demo.ts';
-import type { BodyMatch, GasObservation, HardwareCapacity, DataConnection, ImportReport, SystemSearchPage, SystemSnapshot } from '../domain/types.ts';
+import type { BodyMatch, GasObservation, HardwareCapacity, StartupProgress, DataConnection, ImportReport, SystemSearchPage, SystemSnapshot } from '../domain/types.ts';
 import type { DiscoveryOverrides } from '../domain/discoveryPreferences.ts';
 import type { ContentsQuery } from '../domain/catalogContents.ts';
 import { BACKGROUND_TASK_EVENT } from '../domain/backgroundTasks.ts';
@@ -55,6 +55,9 @@ export async function refreshCatalog(): Promise<ImportReport | null> {
 export async function getHardwareCapacity(): Promise<HardwareCapacity | null> {
   if (!isDesktop()) return null;
   return invoke<HardwareCapacity>('get_hardware_capacity');
+}
+export function getStartupProgress(): Promise<StartupProgress | null> {
+  return invoke<StartupProgress | null>('get_startup_progress');
 }
 export function getDataConnection(): Promise<DataConnection> {
   return invoke<DataConnection>('get_data_connection');

@@ -6,10 +6,11 @@ export interface LicensePackage {
   supplemental?: string; eff: { ids: string[]; worst: number } | null;
   findings: { level: 'error' | 'warn' | 'info'; text: string }[];
 }
+export const DEFAULT_CARGO_TARGET: string;
 export function parseSpdx(expression: string): SpdxNode;
 export function evaluate(pkg: Omit<LicensePackage, 'eff' | 'findings'>): Pick<LicensePackage, 'eff' | 'findings'>;
 export function collectNpm(): Omit<LicensePackage, 'eff' | 'findings'>[];
-export function collectCargo(): Omit<LicensePackage, 'eff' | 'findings'>[];
-export function inventory(): LicensePackage[];
+export function collectCargo(target?: string): Omit<LicensePackage, 'eff' | 'findings'>[];
+export function inventory(target?: string): LicensePackage[];
 export function noticesText(all: LicensePackage[]): string;
-export function inventoryMarkdown(all: LicensePackage[]): string;
+export function inventoryMarkdown(all: LicensePackage[], target?: string): string;

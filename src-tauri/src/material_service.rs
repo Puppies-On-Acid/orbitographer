@@ -11,7 +11,7 @@ use hyper_util::rt::{TokioIo, TokioTimer};
 use serde::{Deserialize, Serialize};
 use std::{
     convert::Infallible,
-    fs::{self, File},
+    fs::File,
     io::{self, Read},
     net::{Ipv4Addr, TcpListener},
     path::{Path, PathBuf},
@@ -117,8 +117,13 @@ impl BoundListener {
 
     pub fn start(self, service: Arc<MaterialService>) {
         let host = HeaderValue::from_str(&self.endpoint[7..]).expect("validated local endpoint");
-        let origin =
-            HeaderValue::from_static(if tauri::is_dev() { "http://127.0.0.1:1420" } else { "http://tauri.localhost" });
+        let origin = HeaderValue::from_static(if tauri::is_dev() {
+            "http://127.0.0.1:1420"
+        } else if cfg!(windows) {
+            "http://tauri.localhost"
+        } else {
+            "tauri://localhost"
+        });
         tauri::async_runtime::spawn(async move {
             let Ok(socket) = tokio::net::TcpListener::from_std(self.socket) else { return };
             let connections = Arc::new(Semaphore::new(8));
@@ -218,14 +223,12 @@ impl MaterialService {
 
     fn open(&self, storage: &DataStorage, prefs: &Preferences) -> io::Result<Arc<Store>> {
         let connection = storage.connection().map_err(|_| io::Error::other("Catalogue protection unavailable"))?;
-        let protected = [
-            connection.database_path,
-            connection.effective_journal_directory,
-            self.config.clone(),
-            self.local.join("EBWebView"),
-        ];
+        #[allow(unused_mut)]
+        let mut protected = vec![connection.database_path, connection.effective_journal_directory, self.config.clone()];
+        #[cfg(windows)]
+        protected.push(self.local.join("EBWebView"));
         if prefs.folder.is_none() {
-            fs::create_dir_all(&self.local)?;
+            material_cache::location::ensure_private_app_dir(&self.local)?;
         }
         let store = Store::open(&self.root(prefs), &protected, prefs.quota())?;
         reconcile(&store)?;
@@ -234,7 +237,7 @@ impl MaterialService {
 
     fn persist(&self, prefs: &Preferences) -> io::Result<()> {
         let dir = self.config.parent().expect("application config directory");
-        fs::create_dir_all(dir)?;
+        material_cache::location::ensure_private_app_dir(dir)?;
         let file = tempfile::NamedTempFile::new_in(dir)?;
         serde_json::to_writer(&file, prefs)?;
         file.as_file().sync_all()?;
@@ -352,21 +355,12 @@ pub async fn material_cache_settings(
     }
     let service = app.state::<Arc<MaterialService>>().inner().clone();
     let storage = app.state::<AppState>().storage.clone();
+    let selected = if matches!(change, Some(Change::ChooseLocation)) {
+        crate::pick_folder_dialog(app.clone(), "Choose a parent folder for the material cache", None).await?
+    } else {
+        None
+    };
     tauri::async_runtime::spawn_blocking(move || {
-        let selected = if matches!(change, Some(Change::ChooseLocation)) {
-            #[cfg(windows)]
-            {
-                let mut dialog = rfd::FileDialog::new().set_title("Choose a parent folder for the material cache");
-                if let Some(window) = app.get_webview_window("main") {
-                    dialog = dialog.set_parent(&window);
-                }
-                dialog.pick_folder()
-            }
-            #[cfg(not(windows))]
-            None
-        } else {
-            None
-        };
         let mut state = service.state.lock().map_err(|_| "Material cache is unavailable.")?;
         let unavailable = service.available(&mut state, &storage).is_err();
         let mut next = state.prefs.clone();
@@ -464,9 +458,10 @@ pub async fn material_cache_suspend(
     .map_err(|_| "Material cache is unavailable.")?
 }
 
-#[cfg(all(test, windows))]
+#[cfg(all(test, any(windows, target_os = "linux")))]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn first_launch_and_invalid_preferences_keep_the_cache_disabled() {
@@ -517,5 +512,40 @@ mod tests {
         assert_eq!(open_preferences(&service.config).folder.as_deref(), Some(custom.as_path()));
         assert_eq!(state.token, Some(live_token));
         assert_eq!(fs::read(sentinel).unwrap(), b"leave intact");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_service_sets_private_app_dir_modes_without_modifying_user_parent() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let config_parent = root.join("xdg-config");
+        let local_parent = root.join("xdg-data");
+        let custom_parent = root.join("custom-parent");
+        for dir in [&config_parent, &local_parent, &custom_parent] {
+            fs::create_dir(dir).unwrap();
+            fs::set_permissions(dir, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let config_dir = config_parent.join("orbitographer");
+        let local_dir = local_parent.join("orbitographer");
+        let storage = DataStorage::new(config_dir.clone(), root.join("catalogue")).unwrap();
+        let service = MaterialService::new(config_dir.clone(), local_dir.clone(), None);
+        let mut state = service.state.lock().unwrap();
+
+        let default = Preferences { enabled: true, ..Preferences::default() };
+        service.update(&mut state, &storage, default, false).unwrap();
+        assert_eq!(fs::metadata(&config_dir).unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(fs::metadata(&local_dir).unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(fs::metadata(&config_parent).unwrap().permissions().mode() & 0o777, 0o755);
+        assert_eq!(fs::metadata(&local_parent).unwrap().permissions().mode() & 0o777, 0o755);
+
+        let moved = Preferences { enabled: true, capacity_gib: 2, folder: Some(custom_parent.clone()) };
+        service.update(&mut state, &storage, moved, true).unwrap();
+        assert_eq!(fs::metadata(&custom_parent).unwrap().permissions().mode() & 0o777, 0o755);
+        assert_eq!(
+            fs::metadata(material_cache::app_local_path(&custom_parent)).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
     }
 }

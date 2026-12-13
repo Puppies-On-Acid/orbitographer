@@ -15,13 +15,14 @@
 //! - Every command returns `Result<_, String>`; the frontend sees an `Err` as a
 //!   rejected `invoke` promise carrying that message.
 //! - `refresh_catalog` (journal import, potentially long) runs on a blocking
-//!   worker thread. The other commands are short SQLite reads/writes.
+//!   worker thread. Potentially broad record metadata reads also use blocking workers.
 
 mod background_tasks;
 mod catalog;
 mod data_storage;
 mod discovery;
 mod discovery_criteria;
+mod hardware_capacity;
 #[cfg(all(debug_assertions, feature = "issue130-research"))]
 mod issue130_research;
 mod material_cache;
@@ -34,7 +35,7 @@ mod uninstall_cleanup;
 use catalog::{ContentsFilter, ImportReport, SystemSearchPage, SystemSnapshot};
 use data_storage::{DataConnection, DataStorage};
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard},
 };
 use tauri::Manager;
@@ -77,12 +78,13 @@ pub struct HardwareCapacity {
     adapters: Option<Vec<GraphicsCapacity>>,
 }
 
-#[derive(serde::Serialize)]
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GraphicsCapacity {
-    vendor_id: u32,
-    device_id: u32,
-    dedicated_video_bytes: u64,
+    pub(crate) vendor_id: u32,
+    pub(crate) device_id: u32,
+    pub(crate) dedicated_video_bytes: u64,
 }
 
 #[cfg(windows)]
@@ -124,7 +126,15 @@ fn query_hardware_capacity() -> HardwareCapacity {
     HardwareCapacity { installed_ram_bytes, adapters }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+fn query_hardware_capacity() -> HardwareCapacity {
+    let installed_ram_bytes =
+        std::fs::read_to_string("/proc/meminfo").ok().and_then(|s| hardware_capacity::parse_proc_meminfo_bytes(&s));
+    let adapters = hardware_capacity::scan_drm_adapters(Path::new("/sys/class/drm"));
+    HardwareCapacity { installed_ram_bytes, adapters }
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 fn query_hardware_capacity() -> HardwareCapacity {
     HardwareCapacity::default()
 }
@@ -204,14 +214,22 @@ async fn edit_gas_giant_observation(
 
 /// Indexed record families supported by actual local Scan measurements.
 #[tauri::command]
-fn list_record_metrics(state: tauri::State<'_, AppState>) -> Result<Vec<records::AvailableRecord>, String> {
-    state.storage.with_catalog(|active, _| records::available(&active.database))
+async fn list_record_metrics(state: tauri::State<'_, AppState>) -> Result<Vec<records::AvailableRecord>, String> {
+    let storage = state.storage.clone();
+    tauri::async_runtime::spawn_blocking(move || storage.with_catalog(|active, _| records::available(&active.database)))
+        .await
+        .map_err(|err| err.to_string())?
 }
 
 /// Exact PlanetClass values that actually exist in the local records index.
 #[tauri::command]
-fn list_record_planet_classes(state: tauri::State<'_, AppState>) -> Result<Vec<String>, String> {
-    state.storage.with_catalog(|active, _| records::planet_classes(&active.database))
+async fn list_record_planet_classes(state: tauri::State<'_, AppState>) -> Result<Vec<String>, String> {
+    let storage = state.storage.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        storage.with_catalog(|active, _| records::planet_classes(&active.database))
+    })
+    .await
+    .map_err(|err| err.to_string())?
 }
 
 /// One bounded page (at most `records::MAX_RECORD_PAGE` rows) of a record
@@ -281,6 +299,12 @@ fn current_system_address(state: tauri::State<'_, AppState>) -> Result<Option<St
     state.storage.with_catalog(|active, _| catalog::get_setting(&active.database, "current_address"))
 }
 
+/// A short independent snapshot read; never waits for the catalog session.
+#[tauri::command]
+fn get_startup_progress(state: tauri::State<'_, AppState>) -> Result<Option<catalog::StartupProgress>, String> {
+    Ok(state.storage.startup_progress())
+}
+
 #[tauri::command]
 async fn get_data_connection(state: tauri::State<'_, AppState>) -> Result<DataConnection, String> {
     let storage = state.storage.clone();
@@ -312,29 +336,87 @@ fn cancel_data_connection_change(state: tauri::State<'_, AppState>) -> bool {
     state.storage.cancel()
 }
 
-#[tauri::command]
-async fn browse_data_folder(app: tauri::AppHandle, initial_directory: String) -> Result<Option<String>, String> {
-    #[cfg(windows)]
-    {
-        tauri::async_runtime::spawn_blocking(move || {
-            let mut dialog = rfd::FileDialog::new().set_title("Select a folder");
-            if let Some(window) = app.get_webview_window("main") {
-                dialog = dialog.set_parent(&window);
-            }
-            let initial = Path::new(&initial_directory);
+#[cfg(windows)]
+pub(crate) async fn pick_folder_dialog(
+    app: tauri::AppHandle,
+    title: &'static str,
+    initial_directory: Option<PathBuf>,
+) -> Result<Option<PathBuf>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut dialog = rfd::FileDialog::new().set_title(title);
+        if let Some(window) = app.get_webview_window("main") {
+            dialog = dialog.set_parent(&window);
+        }
+        if let Some(initial) = initial_directory {
             if initial.is_absolute() && initial.is_dir() {
                 dialog = dialog.set_directory(initial);
             }
-            dialog.pick_folder().map(|path| path.to_string_lossy().into_owned())
-        })
+        }
+        dialog.pick_folder()
+    })
+    .await
+    .map_err(|err| err.to_string())
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) async fn pick_folder_dialog(
+    app: tauri::AppHandle,
+    title: &'static str,
+    initial_directory: Option<PathBuf>,
+) -> Result<Option<PathBuf>, String> {
+    use gtk::prelude::*;
+    use std::{cell::RefCell, rc::Rc};
+
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let app_for_main = app.clone();
+    app.run_on_main_thread(move || {
+        let parent = app_for_main.get_webview_window("main").and_then(|window| window.gtk_window().ok());
+        let dialog = gtk::FileChooserNative::new(
+            Some(title),
+            parent.as_ref(),
+            gtk::FileChooserAction::SelectFolder,
+            Some("Select"),
+            Some("Cancel"),
+        );
+        dialog.set_modal(true);
+        if let Some(initial) = initial_directory {
+            if initial.is_absolute() && initial.is_dir() {
+                let _ = dialog.set_current_folder(initial);
+            }
+        }
+        let sender = Rc::new(RefCell::new(Some(tx)));
+        let holder = Rc::new(RefCell::new(Some(dialog.clone())));
+        dialog.connect_response(move |dlg, response| {
+            let chosen = if response == gtk::ResponseType::Accept { dlg.filename() } else { None };
+            dlg.hide();
+            holder.borrow_mut().take();
+            if let Some(tx) = sender.borrow_mut().take() {
+                let _ = tx.send(chosen);
+            }
+        });
+        dialog.show();
+    })
+    .map_err(|err| err.to_string())?;
+    rx.await.map_err(|_| "Folder selection was interrupted.".to_owned())
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+pub(crate) async fn pick_folder_dialog(
+    app: tauri::AppHandle,
+    title: &'static str,
+    initial_directory: Option<PathBuf>,
+) -> Result<Option<PathBuf>, String> {
+    let _ = (app, title, initial_directory);
+    Err("Enter the folder path directly on this platform.".into())
+}
+
+#[tauri::command]
+async fn browse_data_folder(app: tauri::AppHandle, initial_directory: String) -> Result<Option<String>, String> {
+    let initial = PathBuf::from(&initial_directory);
+    let initial = (initial.is_absolute() && initial.is_dir()).then_some(initial);
+    pick_folder_dialog(app, "Select a folder", initial)
         .await
-        .map_err(|err| err.to_string())
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = (app, initial_directory);
-        Err("Enter the folder path directly on this platform.".into())
-    }
+        .map(|selected| selected.map(|path| path.to_string_lossy().into_owned()))
 }
 
 /// Live task snapshot; a listener can recover progress after startup even
@@ -482,7 +564,9 @@ fn main() {
     #[cfg(all(debug_assertions, feature = "issue130-research"))]
     let (builder, context) = issue130_research::configure(builder, context).expect("configure isolated research");
     let mut context = context;
-    let material_listener = cfg!(windows).then(|| material_service::BoundListener::bind(&mut context).ok()).flatten();
+    let material_listener = cfg!(any(windows, target_os = "linux"))
+        .then(|| material_service::BoundListener::bind(&mut context).ok())
+        .flatten();
     builder
         .setup(move |app| {
             #[cfg(all(debug_assertions, feature = "issue130-research"))]
@@ -549,6 +633,7 @@ fn main() {
             current_system_address,
             refresh_catalog,
             get_data_connection,
+            get_startup_progress,
             get_hardware_capacity,
             save_data_connection,
             cancel_data_connection_change,

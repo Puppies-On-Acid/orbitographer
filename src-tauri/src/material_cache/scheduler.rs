@@ -98,7 +98,7 @@ impl Drop for Slot {
 }
 
 impl Scheduler {
-    #[cfg(test)]
+    #[cfg(all(test, any(windows, target_os = "linux")))]
     pub fn counts(&self) -> (usize, usize, usize) {
         let state = self.dispatch.lock().unwrap();
         (state.active, state.waiting.len(), state.staging)

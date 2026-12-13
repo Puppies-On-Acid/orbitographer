@@ -45,3 +45,8 @@ export function liveScanSelection(input: {
   const present = Array.isArray(ids) ? ids.includes(scan.bodyId) : (ids as ReadonlySet<number>).has(scan.bodyId);
   return present ? scan.bodyId : null;
 }
+
+/** #199: only a committed discovery Scan, never a surface mapping, can fit. */
+export function liveDiscoveryFit(input: Parameters<typeof liveScanSelection>[0]): number | null {
+  return input.scan?.event === 'Scan' ? liveScanSelection(input) : null;
+}

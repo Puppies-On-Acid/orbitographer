@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { formatDatabasePathPreview } from '../src/domain/databasePathPreview.ts';
 import {
   canSubmitConnection,
   initialRecoveryDatabaseDirectory,
@@ -48,6 +49,39 @@ test('the native folder picker is wired only to the explicit Browse buttons', ()
   assert.equal(startup.match(/void browse\(/g)?.length, 2);
   assert.match(startup, /aria-label="Browse journal folder"\s*onClick=\{\(\) => void browse\(journalDirectory, setJournal\)\}/);
   assert.match(startup, /aria-label="Browse database folder" onClick=\{\(\) => void browse\(databaseDirectory, setDatabase\)\}/);
+});
+
+test('database path preview handles Windows, UNC and POSIX paths including literal backslashes in POSIX names', () => {
+  const winSavedDir = 'C:\\ProgramData\\Orbitographer\\dev.orbitographer.app';
+  const winSavedPath = winSavedDir + '\\orbitographer.sqlite3';
+  const posixSavedDir = '/var/lib/orbitographer/dev.orbitographer.app';
+  const posixSavedPath = posixSavedDir + '/orbitographer.sqlite3';
+
+  // Unchanged directory keeps exact native path
+  assert.equal(formatDatabasePathPreview(winSavedDir, winSavedDir, winSavedPath), winSavedPath);
+  assert.equal(formatDatabasePathPreview(posixSavedDir, posixSavedDir, posixSavedPath), posixSavedPath);
+
+  // Windows drive and UNC paths
+  assert.equal(formatDatabasePathPreview('D:\\Orbitographer\\Data', winSavedDir, winSavedPath), 'D:\\Orbitographer\\Data\\orbitographer.sqlite3');
+  assert.equal(formatDatabasePathPreview('D:\\Orbitographer\\Data\\', winSavedDir, winSavedPath), 'D:\\Orbitographer\\Data\\orbitographer.sqlite3');
+  assert.equal(formatDatabasePathPreview('D:\\', winSavedDir, winSavedPath), 'D:\\orbitographer.sqlite3');
+  assert.equal(formatDatabasePathPreview('D:/', winSavedDir, winSavedPath), 'D:\\orbitographer.sqlite3');
+  assert.equal(formatDatabasePathPreview('D:', winSavedDir, winSavedPath), 'D:\\orbitographer.sqlite3');
+  assert.equal(formatDatabasePathPreview('\\\\nas\\elite\\catalog\\', winSavedDir, winSavedPath), '\\\\nas\\elite\\catalog\\orbitographer.sqlite3');
+
+  // POSIX absolute paths, roots and literal backslashes in directory names
+  assert.equal(formatDatabasePathPreview('/srv/orbitographer/data', posixSavedDir, posixSavedPath), '/srv/orbitographer/data/orbitographer.sqlite3');
+  assert.equal(formatDatabasePathPreview('/srv/orbitographer/data///', posixSavedDir, posixSavedPath), '/srv/orbitographer/data/orbitographer.sqlite3');
+  assert.equal(formatDatabasePathPreview('/', posixSavedDir, posixSavedPath), '/orbitographer.sqlite3');
+  assert.equal(formatDatabasePathPreview('///', posixSavedDir, posixSavedPath), '/orbitographer.sqlite3');
+  assert.equal(formatDatabasePathPreview('/srv/orbitographer/my\\dir', posixSavedDir, posixSavedPath), '/srv/orbitographer/my\\dir/orbitographer.sqlite3');
+  assert.equal(formatDatabasePathPreview('/srv/orbitographer/weird\\', posixSavedDir, posixSavedPath), '/srv/orbitographer/weird\\/orbitographer.sqlite3');
+  assert.equal(formatDatabasePathPreview('/srv/orbitographer/weird\\/', posixSavedDir, posixSavedPath), '/srv/orbitographer/weird\\/orbitographer.sqlite3');
+
+  // Relative paths follow the saved connection's platform convention
+  assert.equal(formatDatabasePathPreview('my\\dir', posixSavedDir, posixSavedPath), 'my\\dir/orbitographer.sqlite3');
+  assert.equal(formatDatabasePathPreview('catalog', winSavedDir, winSavedPath), 'catalog\\orbitographer.sqlite3');
+  assert.equal(formatDatabasePathPreview('', posixSavedDir, posixSavedPath), 'orbitographer.sqlite3');
 });
 
 test('startup recovery exposes all four safe actions, displays the unavailable path, and gates replacement on explicit confirmation', () => {
@@ -107,4 +141,25 @@ test('canSubmitConnection requires explicit confirmation during recovery while k
   assert.equal(canSubmitConnection({ ...base, recoveryMode: 'new', confirmReplace: true, processing: true }), false);
   assert.equal(canSubmitConnection({ ...base, recoveryMode: 'new', confirmReplace: true, journalDirectory: '   ' }), false);
   assert.equal(canSubmitConnection({ ...base, recoveryMode: 'existing', confirmReplace: true, databaseDirectory: '' }), false);
+});
+
+test('startup progress is independently polled and displays real per-stage counts', () => {
+  const storage = read('../src-tauri/src/data_storage.rs');
+  assert.match(storage, /startup_progress: Mutex<Option<catalog::StartupProgress>>/);
+  const snapshot = storage.split('pub fn startup_progress(')[1].split('fn report_startup')[0];
+  assert.doesNotMatch(snapshot, /session\.\w+\(|with_catalog|\.database/);
+  assert.match(startup, /await getStartupProgress\(\)/);
+  assert.match(startup, /return stop;/);
+  assert.match(startup, /<progress[^>]*value=\{count\}/);
+  assert.match(startup, /% of this stage/);
+  assert.match(startup, /Updating your exploration catalog/);
+});
+
+test('retry presents startup progress instead of the previous recovery alert', () => {
+  const render = startup.slice(startup.indexOf('const retryConnection ='), startup.indexOf('function StartupProgressView'));
+  assert.match(render, /setProgress\(null\);\s*setElapsed\(0\);\s*setChecking\(true\);\s*setRetry/);
+  assert.match(render, /\{checking \? <section[\s\S]*?Updating your exploration catalog[\s\S]*?<StartupProgressView[^>]*\/>\s*<\/section> : connection && recovery/);
+  assert.match(render, /onRetry=\{retryConnection\}/);
+  const recovery = startup.slice(startup.indexOf('function StartupRecoveryPanel'), startup.indexOf('export function DataConnectionDialog'));
+  assert.doesNotMatch(recovery, /StartupProgressView/);
 });

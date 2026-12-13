@@ -1,9 +1,10 @@
 [package]
 name = "orbitographer"
-version = "0.7.0"
+version = "0.8.0"
 description = "An unofficial Elite Dangerous exploration orrery"
 authors = ["Orbitographer contributors"]
 edition = "2021"
+rust-version = "1.97.1"
 license = "GPL-3.0-only"
 publish = false
 
@@ -29,6 +30,11 @@ getrandom = { version = "0.4" }
 rfd = { version = "0.16", default-features = false }
 # Already locked transitively via Tauri; only native capacity-query bindings.
 windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_Graphics_Dxgi", "Win32_System_SystemInformation", "Win32_Storage_FileSystem"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Already locked transitively via Tauri/WebKitGTK; native folder chooser and statfs/O_NOFOLLOW.
+gtk = "0.18"
+libc = "0.2"
 
 [features]
 default = []

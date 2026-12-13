@@ -68,7 +68,7 @@ import { isAsteroidBeltCluster } from '../domain/orbitingBands.ts';
 import { shouldFollowJournalSystem } from '../domain/systemFollow.ts';
 import { SystemNavigation } from '../domain/systemNavigation.ts';
 import { createCatalogPublisher, importAndPublish } from '../domain/catalogRefresh.ts';
-import { liveScanSelection } from '../domain/liveScan.ts';
+import { liveDiscoveryFit, liveScanSelection } from '../domain/liveScan.ts';
 import { inspectorScope, sectionId } from '../domain/inspectorDisclosure.ts';
 import { useInspectorSections } from './inspectorSectionStorage.ts';
 import { bodyDesignation } from '../domain/barycentreName.ts';
@@ -222,6 +222,8 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
   // restored in main.tsx before the first render (defaults otherwise).
   const [distanceMode, setDistanceMode] = useState<DistanceMode>(() => initialViewPreferences().distanceMode);
   const [bodySizeMode, setBodySizeMode] = useState<BodySizeMode>(() => initialViewPreferences().bodySizeMode);
+  const [adaptiveBodyScaling, setAdaptiveBodyScaling] = useState(() => initialViewPreferences().adaptiveBodyScaling);
+  const [adaptiveStrength, setAdaptiveStrength] = useState(() => initialViewPreferences().adaptiveStrength);
   const [showOrbitLines, setShowOrbitLines] = useState(() => initialViewPreferences().showOrbitLines);
   const [showBodyLabels, setShowBodyLabels] = useState(() => initialViewPreferences().showBodyLabels);
   const [showMapBodyLabels, setShowMapBodyLabels] = useState(() => initialViewPreferences().showMapBodyLabels);
@@ -239,7 +241,7 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
   // the material SOURCE (textureQuality.ts); Standard is the default and High
   // falls back to Standard without verified assets.
   const [textureQuality, setTextureQuality] = useState<TextureQuality>(() => initialViewPreferences().textureQuality);
-  useViewPreferencePersistence({ distanceMode, bodySizeMode, showOrbitLines, showBodyLabels, showMapBodyLabels, textureQuality, cameraRotation, recordedDataOnly, autoInspectScans, recordBadgeMode, workspaceView });
+  useViewPreferencePersistence({ distanceMode, bodySizeMode, adaptiveBodyScaling, adaptiveStrength, showOrbitLines, showBodyLabels, showMapBodyLabels, textureQuality, cameraRotation, recordedDataOnly, autoInspectScans, recordBadgeMode, workspaceView });
   const [m3PreviewAvailable, setM3PreviewAvailable] = useState(false);
   const surfaceMode = surfaceModeForQuality(textureQuality, m3PreviewAvailable);
   const [error, setError] = useState<string | null>(null);
@@ -261,6 +263,12 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
   const refreshInFlightRef = useRef<Promise<boolean> | null>(null);
   const sessionPrimedRef = useRef(false);
   const lastManualSelectionRef = useRef<number | null>(null);
+  const lastManualCameraRef = useRef<number | null>(null);
+  const manualCameraRevisionRef = useRef(0);
+  const noteCameraInteraction = useCallback(() => {
+    lastManualCameraRef.current = Date.now();
+    manualCameraRevisionRef.current++;
+  }, []);
   const manualSelectionRevisionRef = useRef(0);
   const pickedRef = useRef(false);
   const selectedRef = useRef(selectedId);
@@ -665,9 +673,8 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
 
   // A manual refresh, the six-second timer, and the Current System button
   // must share the same import rather than racing the SQLite cursor updates.
-  // Issue #178 A: select a newly scanned planet/moon for the inspector only
-  // (camera, follow and flight untouched). Navigation history is left alone:
-  // automatic scans add no steps and never rewrite a deliberate entry (R178 M3).
+  // #178: inspector selection remains independent of #199 discovery fitting.
+  // Neither automatic operation adds a navigation-history step.
   const selectScannedBody = useCallback((id: number) => {
     setSelectedId(id);
     setCameraRequest(previous => nextCameraRequest(previous, 'scan'));
@@ -681,6 +688,7 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
     const primed = sessionPrimedRef.current;
     // A deliberate body choice made while this refresh runs wins (R178 M2).
     const manualRevision = manualSelectionRevisionRef.current;
+    const cameraRevision = manualCameraRevisionRef.current;
     const connectionRevision = connectionRevisionRef.current;
     const navigationRevision = navigation.revision;
     const currentConnection = () => connectionRevision === connectionRevisionRef.current;
@@ -696,10 +704,17 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
         const report = imported.report;
         // A deferred journal file is read later and may hold history (R178 H2).
         if (report && !report.deferredJournalFiles) sessionPrimedRef.current = true;
-        // Off: nothing is selected automatically (the camera never moves either way).
+        // Auto-inspect is independent of the discovery overview.
         const scanned = (snapshot: SystemSnapshot) => !autoInspectRef.current ? null : liveScanSelection({ scan: report?.latestPlanetScan, primed,
           following: !pickedRef.current, currentAddress: snapshot.address, bodyIds: snapshot.bodies.map(body => body.id),
           lastManualSelectionMs: lastManualSelectionRef.current });
+        const fitDiscovery = (snapshot: SystemSnapshot) => {
+          if (latest.current.isSystemMap || manualSelectionRevisionRef.current !== manualRevision || manualCameraRevisionRef.current !== cameraRevision) return;
+          const discovery = liveDiscoveryFit({ scan: report?.latestDiscoveryScan, primed,
+            following: !pickedRef.current, currentAddress: snapshot.address, bodyIds: snapshot.bodies.map(body => body.id),
+            lastManualSelectionMs: Math.max(lastManualSelectionRef.current ?? 0, lastManualCameraRef.current ?? 0) });
+          if (discovery !== null) setFitSystemToken(token => token + 1);
+        };
         if (!report?.deferredJournalFiles) { dismissedErrorRef.current = null; setError(null); }
         if (report) {
           setTotalSystemCount(report.systemCount);
@@ -731,6 +746,7 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
           // A jump and a scan in the same import: the new system's scanned body.
           const scanId = scanned(snapshot);
           if (scanId !== null && navigation.isCurrent(followed.revision) && manualSelectionRevisionRef.current === manualRevision) selectScannedBody(scanId);
+          if (!followed.changed && navigation.isCurrent(followed.revision)) fitDiscovery(snapshot);
           return true;
         }
         // The current system may be outside the loaded picker pages.
@@ -756,6 +772,7 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
             // manual navigation: select the newly scanned planet/moon.
             const scanId = scanned(snapshotRef.current);
             if (scanId !== null && manualSelectionRevisionRef.current === manualRevision) selectScannedBody(scanId);
+            if (current === target) fitDiscovery(snapshotRef.current);
           }
         }
         return true;
@@ -958,6 +975,9 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
   function connectionSaved(next: DataConnection) {
     setConnection(next);
     setSettingsOpen(false);
+    // Even a fully indexed replacement catalog can have zero new events on
+    // its first import. Invalidate catalog-scoped results on connection save.
+    catalogPublisher.publish();
     void refresh();
   }
 
@@ -1068,6 +1088,8 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
               markers={nebulaMarkers} onMarkers={setNebulaMarkers}/>
             <ViewSettings distanceMode={distanceMode} systemMap={isSystemMap} onDistanceMode={setDistanceMode}
               bodySizeMode={bodySizeMode} onBodySizeMode={setBodySizeMode}
+              adaptiveBodyScaling={adaptiveBodyScaling} onAdaptiveBodyScaling={setAdaptiveBodyScaling}
+              adaptiveStrength={adaptiveStrength} onAdaptiveStrength={setAdaptiveStrength}
               showOrbitLines={showOrbitLines} onShowOrbitLines={setShowOrbitLines}
               showBodyLabels={showActiveBodyLabels} onShowBodyLabels={isSystemMap ? setShowMapBodyLabels : setShowBodyLabels}
               cameraRotation={cameraRotation} onCameraRotation={setCameraRotation}
@@ -1082,13 +1104,13 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
           </div>
         </div>
         <OrreryScene tree={tree} workspaceView={workspaceView} schematicLayout={visibleSchematic} estimatedLighting={!recordedDataOnly} selectedId={selectedId} warp={warp}
-          distanceMode={distanceMode} bodySizeMode={bodySizeMode}
+          distanceMode={distanceMode} bodySizeMode={bodySizeMode} adaptiveBodyScaling={adaptiveBodyScaling} adaptiveStrength={adaptiveStrength}
           showOrbitLines={showOrbitLines} showBodyLabels={showActiveBodyLabels}
           surfaceMode={surfaceMode} precisionPair={monitoredPair}
           focusToken={cameraRequest.revision} cameraIntent={cameraRequest.intent}
           resetTimeToken={resetTimeToken} fitSystemToken={fitSystemToken} seekRequest={seekRequest}
           cameraRotation={cameraRotation} resetOrientationToken={resetOrientationToken}
-          onSelect={selectBody} onGroupFrame={reportGroupFrame} onTime={setSimTime} onTimeLimit={() => {
+          onSelect={selectBody} onCameraInteraction={noteCameraInteraction} onGroupFrame={reportGroupFrame} onTime={setSimTime} onTimeLimit={() => {
             setWarp(0);
             setNotice('Simulation paused at the supported Elite calendar limit (year 99999). Seek to an earlier date or select Now.');
           }} onEnvironmentFit={setEnvironmentFits}
@@ -1409,9 +1431,9 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
                                       {localMinimum.searchWindowHours.toFixed(1)}h):
                                       {' '}{formatEliteUtc(localMinimum.utcMs)}
                                     </span>}
-                                    {(distanceMode !== 'linear' || bodySizeMode !== 'real') &&
+                                    {(distanceMode !== 'linear' || bodySizeMode !== 'real' || adaptiveBodyScaling) &&
                                       <span className="forecast-warning">Current 3D view is not physically scaled.
-                                        Use DISTANCE REAL and SIZE REAL to assess visible contact.</span>}
+                                        Use true orbital distance and body size with adaptive body scaling off to assess visible contact.</span>}
                                   </div>
                               )}
                             </div>)}
@@ -1428,7 +1450,7 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
                 </details>
                 {selectedInteractions.map(assessment => <div className="span-full" key={assessment.key}><InteractionPanel tree={tree}
                   assessment={assessment} utcMs={simTime} enabled={stellarInteractions}
-                  physicalScale={distanceMode === 'linear' && bodySizeMode === 'real'}
+                  physicalScale={distanceMode === 'linear' && bodySizeMode === 'real' && !adaptiveBodyScaling}
                   disclosure={disclosure(scope, sectionId.interactions, false)} /></div>)}
                 {selectedDiscoveryGroups.map(({ group, items }) =>
                   <details key={group} className="inspector-group span-full" {...disclosure(scope, sectionId.discovery(group), true)}>

@@ -92,7 +92,7 @@ import { isSupportedSimulationTime } from '../domain/eliteTime.ts';
 import {
   LAYOUT_EASE_MS, blendHierarchyPositions, blendPathVertices,
   cameraFlightDuration, cameraFlightPose,
-  motionEase, overviewCameraDistance, scaleContextChanged,
+  motionEase, fitProjectedOverview, scaleContextChanged, type OverviewPoint,
   scanOverviewFlightDuration
 } from '../domain/layoutMotion.ts';
 import { orbitPathSegments } from '../domain/orbitPrecision.ts';
@@ -107,6 +107,8 @@ import type { CameraIntent } from '../domain/bodySelection.ts';
 import { isManualPanDrag, isSceneBodyPick, labelActivation, nearestTinyBodyPick, panSpeedForCloseView } from '../domain/cameraInteraction.ts';
 import { layoutSceneLabels } from '../domain/sceneLabels.ts';
 import { sphereOccludesBody } from '../domain/sceneOcclusion.ts';
+import { adaptiveRadiusFactor, adaptiveCameraLimit, spaciousRadiusFactor, spaciousClearanceFactors, adaptiveScaleCalibration, DEFAULT_ADAPTIVE_STRENGTH, MAX_ADAPTIVE_BODIES, type SpaciousExtent } from '../domain/adaptiveBodyScale.ts';
+import { focalLengthPx, projectedRadiusPx } from '../domain/projectedBodySize.ts';
 import { chooseSceneDepthMode } from './depthPolicy.ts';
 import type { SceneLabelBounds, SceneLabelCandidate } from '../domain/sceneLabels.ts';
 import { numberField } from '../domain/types.ts';
@@ -132,6 +134,8 @@ type SceneProps = {
   warp: number;
   distanceMode: DistanceMode;
   bodySizeMode: BodySizeMode;
+  adaptiveBodyScaling?: boolean;
+  adaptiveStrength?: number;
   showOrbitLines: boolean;
   showBodyLabels: boolean;
   surfaceMode: SurfaceViewMode;
@@ -145,6 +149,7 @@ type SceneProps = {
   /** M5 Package E (ORR-086): each increment flies the camera to the
    * whole-system overview (camera only: selection, clock and warp unchanged). */
   fitSystemToken?: number;
+  onCameraInteraction?: () => void;
   cameraRotation?: CameraRotationMode;
   resetOrientationToken?: number;
   seekRequest: { utcMs: number; revision: number } | null;
@@ -184,6 +189,8 @@ type SceneObject = {
   group: THREE.Group;
   body: THREE.Mesh;
   sourceRadiusMetres: number | null;
+  /** Unadapted display radius; navigation and fitting must not feed back from NLIPS. */
+  baselineRadius: number;
   isMoon: boolean;
   siblingMoons: number;
   /** M3 Priority 6: this host's ring system (at most one view per host). */
@@ -223,6 +230,9 @@ type CameraFlight = {
   /** Issue #178 C: a barycentre group flight eases towards the CURRENT
    * centre of these member bodies (bodyId is null). */
   group?: number[];
+  overviewTarget?: THREE.Vector3;
+  overviewOrientation?: THREE.Quaternion;
+  fromOrientation?: THREE.Quaternion;
 };
 type OrientationMotion = {
   from: THREE.Quaternion;
@@ -249,6 +259,8 @@ type SceneContinuity = {
   cameraQuaternion: THREE.Quaternion;
   cameraRotation: CameraRotationMode;
   orientationMotion: OrientationMotion | null;
+  overviewManaged?: boolean;
+  overviewFitAspect?: number;
 };
 type OrbitMorph = { from: Float32Array; to: Float32Array };
 
@@ -460,9 +472,9 @@ function buildSceneInSlices(
 }
 
 export function OrreryScene({
-  tree, workspaceView = 'orrery', schematicLayout, estimatedLighting = true, selectedId, warp, distanceMode, bodySizeMode, showOrbitLines, showBodyLabels,
+  tree, workspaceView = 'orrery', schematicLayout, estimatedLighting = true, selectedId, warp, distanceMode, bodySizeMode, adaptiveBodyScaling = false, adaptiveStrength = DEFAULT_ADAPTIVE_STRENGTH, showOrbitLines, showBodyLabels,
   surfaceMode, precisionPair, focusToken, cameraIntent = 'focus', resetTimeToken, fitSystemToken = 0,
-  cameraRotation = 'unrestricted', resetOrientationToken = 0, seekRequest, onSelect, onGroupFrame, onTime, onTimeLimit, onEnvironmentFit,
+  cameraRotation = 'unrestricted', resetOrientationToken = 0, seekRequest, onSelect, onGroupFrame, onCameraInteraction, onTime, onTimeLimit, onEnvironmentFit,
   galacticContext = null, skyLayers = NO_SKY_LAYERS, skyLayersFor, reviewAtmosphere = true,
   reviewRings = true, reviewBelts = true, reviewView
 }: SceneProps) {
@@ -515,6 +527,8 @@ export function OrreryScene({
   const warpRef = useRef(warp);
   const modeRef = useRef<DistanceMode>(distanceMode);
   const sizeRef = useRef<BodySizeMode>(bodySizeMode);
+  const adaptiveRef = useRef(adaptiveBodyScaling);
+  const adaptiveCalibrationRef = useRef(adaptiveScaleCalibration(adaptiveStrength));
   const rotationModeRef = useRef(cameraRotation);
   const requestedDistanceMode = useRef(distanceMode);
   const requestedSizeMode = useRef(bodySizeMode);
@@ -528,6 +542,8 @@ export function OrreryScene({
   // A live Scan rebuilds the scene (the persistent renderer is reused). Preserve the actual on-screen
   // camera pose and projection so that the new scene begins without a jump.
   const continuityRef = useRef<SceneContinuity | null>(null);
+  const cameraInteractionRef = useRef(onCameraInteraction);
+  cameraInteractionRef.current = onCameraInteraction;
   const onSelectRef = useRef(onSelect);
   const onGroupFrameRef = useRef(onGroupFrame);
   onGroupFrameRef.current = onGroupFrame;
@@ -576,6 +592,11 @@ export function OrreryScene({
     requestedSizeMode.current = bodySizeMode;
     sceneActions.current?.setSizeMode(bodySizeMode);
   }, [bodySizeMode]);
+  useEffect(() => {
+    adaptiveRef.current = adaptiveBodyScaling;
+    adaptiveCalibrationRef.current = adaptiveScaleCalibration(adaptiveStrength);
+    sceneActions.current?.redraw();
+  }, [adaptiveBodyScaling, adaptiveStrength]);
   useEffect(() => {
     orbitLinesRef.current = showOrbitLines;
     sceneActions.current?.setOrbitLines(showOrbitLines);
@@ -764,7 +785,7 @@ export function OrreryScene({
       const item = tracker.get(memberId);
       if (!item || !item.group.visible || item.geometryMarker) return [];
       const rings = item.rings.map(ring => ring.outerDisplayRadius());
-      const extent = Math.max(item.body.visible ? item.body.scale.x : 0, ...rings);
+      const extent = Math.max(item.body.visible ? item.baselineRadius : 0, ...rings);
       return [{ x: item.group.position.x, y: item.group.position.y, z: item.group.position.z, extent }];
     });
     const groupCentre = (members: readonly number[]) => {
@@ -800,6 +821,11 @@ export function OrreryScene({
         }
       : null;
     let orientationMotion = previousScene?.orientationMotion ?? null;
+    let overviewManaged = previousScene?.overviewManaged ?? !previousScene;
+    let viewportAspect = element.clientWidth > 0 && element.clientHeight > 0
+      ? element.clientWidth / element.clientHeight : previousScene?.overviewFitAspect ?? 1;
+    let overviewFitAspect = previousScene?.overviewFitAspect ?? viewportAspect;
+    let resizeTimer: number | undefined;
 
     const prepareMorph = (id: number, geometry: THREE.BufferGeometry, steps: number) => {
       if (!activeLayoutSource) return;
@@ -1037,7 +1063,7 @@ export function OrreryScene({
           body.userData.bodyId = node.id;
           pickables.push(body);
         }
-        tracker.set(node.id, { group, body, sourceRadiusMetres: null,
+        tracker.set(node.id, { group, body, sourceRadiusMetres: null, baselineRadius: body.scale.x,
           isMoon: false, siblingMoons: 0, rings: [], belts: [], radiusFactor: 1, symbolic: true, geometryMarker: true });
         geometryMarkers?.push(group);
         systemFrame.add(group);
@@ -1190,7 +1216,7 @@ export function OrreryScene({
       for (const sky of pendingAtmospheres.splice(0)) mesh.add(sky.mesh);
 
       const item: SceneObject = {
-        group, body: mesh, sourceRadiusMetres,
+        group, body: mesh, sourceRadiusMetres, baselineRadius: mesh.scale.x,
         isMoon, siblingMoons, rings: [], belts: [], radiusFactor, symbolic
       };
 
@@ -1388,7 +1414,7 @@ export function OrreryScene({
     const updateCloudVisibility = (view: THREE.Camera, map: boolean) => {
       if (!map) view.updateMatrixWorld();
       const [xScale, yScale] = [Math.abs(view.projectionMatrix.elements[0]), Math.abs(view.projectionMatrix.elements[5])];
-      const projection = yScale * renderer.domElement.height / renderer.getPixelRatio() * .5;
+      const projection = focalLengthPx(yScale, renderer.domElement.height / renderer.getPixelRatio());
       for (const [id, shell] of resolvedClouds) {
         const item = tracker.get(id)!;
         if (map || !item.body.visible || !item.group.visible) {
@@ -1400,7 +1426,8 @@ export function OrreryScene({
         const radius = item.body.scale.x * shell.radius;
         const inView = Math.abs(cloudViewPosition.x) * xScale <= depth + radius * xScale &&
           Math.abs(cloudViewPosition.y) * yScale <= depth + radius * yScale;
-        const projectedRadius = depth > 0 ? radius * projection / depth : 0;
+        // Do not request expensive cloud detail solely due to visibility assistance.
+        const projectedRadius = projectedRadiusPx(item.baselineRadius * shell.radius, depth, projection);
         const threshold = shell.group.visible ? 7 : 10;
         shell.setResolved(inView && projectedRadius >= threshold);
       }
@@ -1564,7 +1591,69 @@ export function OrreryScene({
         button.style.top = item.y.toFixed(1) + 'px';
       }
     };
+    // NLIPS uses existing surface/atmosphere transforms and ring-group scale.
+    // The ring compositor already converts local inverse mapping to world
+    // scale. No ring geometry rebuild, texture bake, or physical data change.
+    const adaptiveItems = new Set<SceneObject>();
+    const adaptWorldPosition = new THREE.Vector3();
+    const setAdaptiveFactor = (item: SceneObject, factor: number) => {
+      const radius = item.baselineRadius * factor;
+      if (item.body.scale.x !== radius) item.body.scale.setScalar(radius);
+      for (const ring of item.rings) if (ring.group.scale.x !== factor) ring.group.scale.setScalar(factor);
+    };
+    const resetAdaptiveSizes = () => {
+      for (const item of adaptiveItems) setAdaptiveFactor(item, 1);
+      adaptiveItems.clear();
+    };
+    const applyAdaptiveSizes = () => {
+      if (!adaptiveRef.current || showingMap || tracker.size > MAX_ADAPTIVE_BODIES) {
+        resetAdaptiveSizes();
+        return;
+      }
+      const height = renderer.domElement.height / renderer.getPixelRatio();
+      const py = Math.abs(camera.projectionMatrix.elements[5]);
+      const focal = focalLengthPx(py, height);
+      if (!focal) { resetAdaptiveSizes(); return; }
+      const calibration = adaptiveCalibrationRef.current;
+      const entries: SpaciousExtent[] = [];
+      const items: SceneObject[] = [];
+      for (const [id, item] of tracker) {
+        if (!item.group.visible || !item.body.visible || item.geometryMarker || !(item.baselineRadius > 0)) continue;
+        const atmosphere = eclipseBounds.get(id)?.atmosphere ?? 1;
+        const extent = Math.max(item.baselineRadius * Math.max(1, atmosphere),
+          ...item.rings.map(ring => ring.outerDisplayRadius()));
+        // Radial distance is invariant under pure changes of viewing direction.
+        // Include off-screen and rearward bodies in the same clearance budget.
+        const distance = worldOf(item, adaptWorldPosition).distanceTo(camera.position);
+        // Keep stellar effects/lensing and sparse asteroid-belt hosts at their
+        // established baseline. Missing radii and schematic positions are
+        // locators, not evidence to adapt. Eligible planets include moons.
+        const eligible = tree.nodes.get(id)?.kind === 'Planet' && item.sourceRadiusMetres !== null &&
+          !item.symbolic && !item.belts.length && !schematicLayout?.entries.has(id) &&
+          !activeLayoutSource?.schematic?.entries.has(id);
+        const cameraLimit = eligible ? adaptiveCameraLimit(extent, distance, camera.near) : 1;
+        const requested = eligible ? Math.min(adaptiveRadiusFactor(item.baselineRadius, distance, focal, calibration), cameraLimit) : 1;
+        const maximum = eligible ? Math.min(spaciousRadiusFactor(item.baselineRadius, distance, focal, calibration), cameraLimit) : 1;
+        entries.push({ x: item.group.position.x, y: item.group.position.y, z: item.group.position.z, extent, requested, maximum });
+        items.push(item);
+      }
+      const factors = spaciousClearanceFactors(entries);
+      // Restore stale scales, including hidden bodies after a seek or scan.
+      // No repeated reset/reapply writes to unchanged mesh transforms.
+      const next = new Set<SceneObject>();
+      for (let i = 0; i < items.length; i++) {
+        const factor = factors[i];
+        if (factor === 1) continue;
+        const item = items[i];
+        setAdaptiveFactor(item, factor);
+        next.add(item);
+      }
+      for (const item of adaptiveItems) if (!next.has(item)) setAdaptiveFactor(item, 1);
+      adaptiveItems.clear();
+      for (const item of next) adaptiveItems.add(item);
+    };
     const draw = () => {
+      applyAdaptiveSizes();
       const activeMap = showingMap ? mapView : undefined;
       const activeCamera = activeMap?.camera ?? camera;
       for (const update of stellarUpdates.values()) update(clock, warpRef.current);
@@ -1631,7 +1720,7 @@ export function OrreryScene({
       if (interactionOverlay) {
         interactionOverlay.update({
           enabled: !showingMap && interactionsRef.current, utcMs: clock, warp: warpRef.current,
-          physicalScale: modeRef.current === 'linear' && sizeRef.current === 'real',
+          physicalScale: modeRef.current === 'linear' && sizeRef.current === 'real' && !adaptiveRef.current,
           bodies: id => {
             if (schematicLayout?.entries.has(id) || activeLayoutSource?.schematic?.entries.has(id)) return null;
             const item = tracker.get(id);
@@ -1890,7 +1979,7 @@ export function OrreryScene({
         || (node.kind !== 'Star' && node.kind !== 'Planet')) return false;
       const curve = bodyRadiusInScene(item.sourceRadiusMetres, node.kind, 'exaggerated', linearMetresPerUnit,
         { isMoon: item.isMoon, siblingMoons: item.siblingMoons });
-      return curve !== null && item.body.scale.x > 0 && item.body.scale.x < curve * 0.999;
+      return curve !== null && item.baselineRadius > 0 && item.baselineRadius < curve * 0.999;
     };
     const select = (id: number | null, focus = true) => {
       updateDetailedOrbits(precisionIds(id));
@@ -1906,7 +1995,7 @@ export function OrreryScene({
       const cameraFocus = focus && !showingMap;
       const beltCluster = id === null ? undefined : beltClusters.get(id);
       if (cameraFocus) { trackedId = beltCluster?.hostId ?? id; trackedGroup = null; }
-      if (cameraFocus) cameraFlight = null;
+      if (cameraFocus) { cameraFlight = null; overviewManaged = false; }
       // Issue #178 C: focusing a barycentre frames the bodies orbiting it
       // instead of treating it as an opaque sphere.
       if (cameraFocus && id !== null && tree.nodes.get(id)?.kind === 'Barycentre') {
@@ -1923,7 +2012,7 @@ export function OrreryScene({
         if (item && item.group.visible) {
           // A belt cluster frames its parent belt's DISPLAYED outer bound.
           const beltRadius = beltCluster?.belt.group.visible ? beltCluster.belt.outerDisplayRadius() : undefined;
-          const radius = beltRadius ?? item.body.scale.x;
+          const radius = beltRadius ?? item.baselineRadius;
           const physicalSize = sizeRef.current === 'real' && radius > 0 && (!item.symbolic || beltRadius !== undefined);
           const byRadius = physicalSize || (!beltCluster && exagClamped(hostId));
           // Preserve the current view and approach along its camera-to-body
@@ -1964,7 +2053,7 @@ export function OrreryScene({
             for (const [otherId, other] of tracker) {
               if (otherId === hostId || !other.group.visible || !other.body.visible
                 || !blockers.includes(tree.nodes.get(otherId)?.kind ?? '')) continue;
-              const reach = other.body.scale.x * Math.max(1, stellarEffects.get(otherId)?.extent ?? 1);
+              const reach = other.baselineRadius * Math.max(1, stellarEffects.get(otherId)?.extent ?? 1);
               const line = new THREE.Line3(item.group.position, end);
               if (line.closestPointToPoint(other.group.position, true, focusProbe).distanceTo(other.group.position) < reach) return true;
             }
@@ -2005,68 +2094,107 @@ export function OrreryScene({
       }
       dirty = true;
     };
-    const systemReach = () => {
-      // Use the *final* post-scan projection, not the previous/morphed
-      // path buffers. The destination must accommodate every observed body
-      // and its complete eccentric path, even while the orbit lines ease.
-      const finalPositions = displayPositionsAt(
-        tree, clock, modeRef.current, linearMetresPerUnit, scaleContext, schematicLayout);
-      let reach = 10;
+    const systemFit = (chooseOrientation = true) => {
+      const finalPositions = displayPositionsAt(tree, clock, modeRef.current, linearMetresPerUnit, scaleContext, schematicLayout);
+      const points: OverviewPoint[] = [];
+      const world = new THREE.Vector3();
+      const addPoint = (x: number, y: number, z: number, extent = 0) => {
+        world.set(x, y, z).applyQuaternion(frameQuat);
+        if (Number.isFinite(world.x) && Number.isFinite(world.y) && Number.isFinite(world.z) && Number.isFinite(extent) && extent >= 0)
+          points.push({ x: world.x, y: world.y, z: world.z, extent });
+      };
+      let dominantArea = 0;
+      const dominant = pole.clone();
       for (const [id, item] of tracker) {
-        const point = finalPositions.get(id);
-        if (!point) continue;
-        const distance = Math.hypot(point.x, point.y, point.z);
-        const visibleRadius = item.body.visible ? item.body.scale.x : 0;
-        const haloRadius = item.glow?.visible
-          ? Math.max(item.glow.scale.x, item.glow.scale.y) / 2 : 0;
+        const p = finalPositions.get(id);
+        if (!p || item.geometryMarker) continue;
+        const radius = item.body.visible ? item.baselineRadius : 0;
+        const halo = item.glow?.visible ? Math.max(item.glow.scale.x, item.glow.scale.y) / 2 : 0;
         const effects = stellarEffects.get(id);
-        const effectRadius = effects?.group.visible ? visibleRadius * effects.extent : 0;
-        reach = Math.max(reach, distance + Math.max(visibleRadius, haloRadius, effectRadius, 3));
-        for (const belt of item.belts) {
-          if (belt.group.visible) reach = Math.max(reach, distance + belt.outerDisplayRadius());
-        }
-        for (const ring of item.rings) reach = Math.max(reach, distance + ring.outerDisplayRadius());
+        let extent = Math.max(radius, halo, effects?.group.visible ? radius * effects.extent : 0);
+        for (const belt of item.belts) if (belt.group.visible) extent = Math.max(extent, belt.outerDisplayRadius());
+        for (const ring of item.rings) extent = Math.max(extent, ring.outerDisplayRadius());
+        if (item.body.visible || extent > 0) addPoint(p.x, p.y, p.z, extent);
       }
-      // Paths are included even when the ORBITS toggle is off. A newly
-      // discovered eccentric planet must never be clipped at apoapsis.
+      // Include the destination vertices even if lines are hidden; translate
+      // each by its actual current parent position, not the parent's reach.
       for (const [id, { line, parentId }] of paths) {
-        const parent = parentId === null
-          ? { x: 0, y: 0, z: 0 } : finalPositions.get(parentId);
+        const parent = parentId === null ? { x: 0, y: 0, z: 0 } : finalPositions.get(parentId);
         if (!parent) continue;
-        const parentDistance = Math.hypot(parent.x, parent.y, parent.z);
-        const destinationVertices = morphPaths.get(id)?.to;
-        if (destinationVertices) {
-          let farthest = 0;
-          for (let i = 0; i < destinationVertices.length; i += 3) {
-            farthest = Math.max(farthest, Math.hypot(destinationVertices[i],
-              destinationVertices[i + 1], destinationVertices[i + 2]));
+        const vertices = morphPaths.get(id)?.to;
+        const position = line.geometry.getAttribute('position');
+        const count = vertices ? vertices.length / 3 : position.count;
+        const vertex = (i: number) => vertices
+          ? new THREE.Vector3(vertices[i * 3], vertices[i * 3 + 1], vertices[i * 3 + 2])
+          : new THREE.Vector3(position.getX(i), position.getY(i), position.getZ(i));
+        for (let i = 0; i < count; i++) {
+          const x = vertices ? vertices[i * 3] : position.getX(i);
+          const y = vertices ? vertices[i * 3 + 1] : position.getY(i);
+          const z = vertices ? vertices[i * 3 + 2] : position.getZ(i);
+          addPoint(parent.x + x, parent.y + y, parent.z + z);
+        }
+        if (count >= 3) {
+          const a = vertex(0), b = vertex(Math.floor(count / 3)), c = vertex(Math.floor(2 * count / 3));
+          const normal = b.sub(a).cross(c.sub(a));
+          const area = normal.length();
+          if (Number.isFinite(area) && area > dominantArea) {
+            dominantArea = area;
+            dominant.copy(normal.normalize().applyQuaternion(frameQuat));
           }
-          reach = Math.max(reach, parentDistance + farthest);
-        } else {
-          line.geometry.computeBoundingSphere();
-          const sphere = line.geometry.boundingSphere;
-          reach = Math.max(reach, parentDistance +
-            (sphere?.center.length() ?? 0) + (sphere?.radius ?? 0));
         }
       }
-      return reach;
-    };
-    const systemFitDistance = () => {
-      const viewportAspect = Math.max(1, element.clientWidth) /
-        Math.max(1, element.clientHeight);
-      return overviewCameraDistance(systemReach(), camera.fov, viewportAspect);
+      if (element.clientWidth > 0 && element.clientHeight > 0) viewportAspect = element.clientWidth / element.clientHeight;
+      const current = !chooseOrientation && cameraFlight?.overviewOrientation
+        ? cameraFlight.overviewOrientation.clone() : camera.quaternion.clone();
+      const currentBack = new THREE.Vector3(0, 0, 1).applyQuaternion(current);
+      if (dominant.dot(currentBack) < 0) dominant.negate();
+      const candidates = [current];
+      if (chooseOrientation && dominantArea > 0) {
+        const tangent = currentBack.clone().addScaledVector(dominant, -currentBack.dot(dominant));
+        if (tangent.lengthSq() < 1e-12) {
+          tangent.set(1, 0, 0).applyQuaternion(frameQuat);
+          tangent.addScaledVector(dominant, -tangent.dot(dominant));
+        }
+        if (tangent.lengthSq() < 1e-12) {
+          tangent.set(0, 1, 0).applyQuaternion(frameQuat);
+          tangent.addScaledVector(dominant, -tangent.dot(dominant));
+        }
+        tangent.normalize();
+        for (const azimuth of [0, Math.PI / 2, -Math.PI / 2]) {
+          const horizontal = tangent.clone().applyAxisAngle(dominant, azimuth);
+          for (const elevation of [55, 75]) {
+            const angle = elevation * Math.PI / 180;
+            const back = horizontal.clone().multiplyScalar(Math.cos(angle)).addScaledVector(dominant, Math.sin(angle));
+            const q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(back, new THREE.Vector3(), dominant));
+            candidates.push(rotationMode === 'restricted' ? new THREE.Quaternion().copy(restrictCamera(q, pole)) : q);
+          }
+        }
+      }
+      let best: { orientation: THREE.Quaternion; target: THREE.Vector3; distance: number; score: number } | null = null;
+      for (const q of candidates) {
+        const right = new THREE.Vector3(1, 0, 0).applyQuaternion(q);
+        const up = new THREE.Vector3(0, 1, 0).applyQuaternion(q);
+        const back = new THREE.Vector3(0, 0, 1).applyQuaternion(q);
+        const fit = fitProjectedOverview(points, right, up, back, camera.fov, viewportAspect);
+        if (!fit) continue;
+        const score = (1 + 0.65 * (1 - Math.abs(back.dot(dominant))) + 0.25 * (1 - fit.occupancy) +
+          0.20 * current.angleTo(q) / Math.PI) * (q === current ? 0.88 : 1);
+        if (!best || score < best.score) best = { orientation: q, target: new THREE.Vector3(fit.target.x, fit.target.y, fit.target.z), distance: fit.distance, score };
+      }
+      return best ?? { orientation: current, target: new THREE.Vector3(), distance: 35, score: 0 };
     };
     const fitView = () => {
-      // User-initiated DISTANCE changes and new systems retain an immediate
-      // full-system fit. Live scans animate to this *same* complete envelope.
-      const distance = systemFitDistance();
-      camera.near = 0.1;
-      camera.far = Math.max(2000, distance * 8);
+      const fit = systemFit();
+      overviewManaged = true;
+      overviewFitAspect = viewportAspect;
+      camera.quaternion.copy(fit.orientation);
+      navigation.target.copy(fit.target);
+      camera.near = Math.max(1e-10, Math.min(0.1, fit.distance * 1e-3));
+      camera.far = Math.max(2000, fit.distance * 8);
       camera.updateProjectionMatrix();
-      navigation.minDistance = 1;
-      navigation.maxDistance = Math.max(450, distance * 4);
-      navigation.target.set(0, 0, 0);
-      placeCamera(distance);
+      navigation.minDistance = Math.min(1, fit.distance);
+      navigation.maxDistance = Math.max(450, fit.distance * 4);
+      placeCamera(fit.distance);
     };
     /** Frame every resolvable body orbiting a barycentre (nested members
      * included), then follow the group's centre. Returns what was framed. */
@@ -2099,44 +2227,29 @@ export function OrreryScene({
       dirty = true;
       return { framed: points.length, total: members.length };
     };
-    const startScanOverviewFlight = () => {
-      // Discovery intentionally releases body-follow to reveal the whole
-      // observed system; the selection and the inspector are kept.
-      // Starting from the actual current pose avoids a camera teleport.
-      // M5 Package E (ORR-086): the Fit System control reuses this exact
-      // flight: same envelope (systemReach: every positioned body, complete
-      // known orbit paths, rings, belts and stellar effects), same easing,
-      // current viewing direction preserved, follow released, selection,
-      // clock and warp untouched. Unknown positions add nothing.
-      // Only a truly coincident camera/target is degenerate: a REAL-size
-      // close-up of a small moon legitimately sits ~1e-5 units away, and an
-      // absolute 1e-8 squared threshold used to discard that view direction.
-      const direction = camera.position.clone().sub(navigation.target);
-      if (!(direction.lengthSq() > 1e-30)) direction.set(1, 0.6, 1).applyQuaternion(frameQuat);
-      direction.normalize();
-      const distance = systemFitDistance();
-      const destination = direction.clone().multiplyScalar(distance);
-      const travelDistance = camera.position.distanceTo(destination) +
-        navigation.target.length();
+    const startScanOverviewFlight = (chooseOrientation = true) => {
+      window.clearTimeout(resizeTimer);
+      const fit = systemFit(chooseOrientation);
+      overviewFitAspect = viewportAspect;
+      const direction = new THREE.Vector3(0, 0, 1).applyQuaternion(fit.orientation);
+      const distance = fit.distance;
+      const destination = fit.target.clone().addScaledVector(direction, distance);
       trackedId = null;
       trackedGroup = null;
+      overviewManaged = true;
+      orientationMotion = null;
       cameraFlight = {
-        bodyId: null,
-        elapsedMs: 0,
-        durationMs: scanOverviewFlightDuration(travelDistance),
-        fromPosition: camera.position.clone(),
-        fromTarget: navigation.target.clone(),
-        direction,
-        standoff: distance
+        bodyId: null, elapsedMs: 0,
+        durationMs: scanOverviewFlightDuration(camera.position.distanceTo(destination) + navigation.target.distanceTo(fit.target)),
+        fromPosition: camera.position.clone(), fromTarget: navigation.target.clone(),
+        direction, standoff: distance, overviewTarget: fit.target,
+        overviewOrientation: fit.orientation, fromOrientation: camera.quaternion.clone()
       };
       const currentDistance = camera.position.distanceTo(navigation.target);
-      navigation.minDistance = Math.min(1, currentDistance);
+      navigation.minDistance = Math.min(1, currentDistance, distance);
       navigation.maxDistance = Math.max(450, distance * 4, currentDistance * 1.05);
-      // Preserve a tiny REAL-mode near plane during the flight's first
-      // frames; an immediate 0.1 reset can clip a zoomed-in moon.
-      camera.near = Math.min(camera.near, 0.1);
-      camera.far = Math.max(2000, distance * 8,
-        camera.position.length() * 4);
+      camera.near = Math.max(1e-10, Math.min(camera.near, 0.1, distance * 1e-3));
+      camera.far = Math.max(2000, distance * 8, camera.position.distanceTo(fit.target) * 4);
       camera.updateProjectionMatrix();
       dirty = true;
     };
@@ -2154,11 +2267,13 @@ export function OrreryScene({
     const setSizeMode = (mode: BodySizeMode) => {
       if (sizeRef.current === mode) return;
       cameraFlight = null; // Manual mode changes take precedence over an in-flight focus.
+      overviewManaged = false;
       sizeRef.current = mode;
       applySizes(mode);
       if (showingMap) positionMapBodies();
     };
     const applySizes = (mode: BodySizeMode) => {
+      resetAdaptiveSizes();
       for (const [id, item] of tracker) {
         const node = tree.nodes.get(id);
         if (!node || item.symbolic || (node.kind !== 'Star' && node.kind !== 'Planet')) continue;
@@ -2169,7 +2284,8 @@ export function OrreryScene({
         const radius = shownRadius ?? 0;
         item.body.visible = shownRadius !== null;
         const factor = mode === 'real' ? item.radiusFactor : 1;
-        item.body.scale.setScalar(radius * factor);
+        item.baselineRadius = radius * factor;
+        item.body.scale.setScalar(item.baselineRadius);
         if (item.glow) {
           item.glow.visible = mode === 'exaggerated' && item.body.visible;
           item.glow.scale.set(haloDiameter(id, radius), haloDiameter(id, radius), 1);
@@ -2199,7 +2315,7 @@ export function OrreryScene({
         ? null : tracker.get(cluster?.hostId ?? selectedRef.current);
       const physicalRadius = (mode === 'real' || (!cluster && selectedRef.current !== null && exagClamped(selectedRef.current)))
         && selectedBody?.body.visible
-        ? cluster ? cluster.belt.outerDisplayRadius() : selectedBody.body.scale.x
+        ? cluster ? cluster.belt.outerDisplayRadius() : selectedBody.baselineRadius
         : null;
       const currentZoom = camera.position.distanceTo(navigation.target);
       const preferredMinDistance = physicalRadius === null ? 1
@@ -2233,6 +2349,7 @@ export function OrreryScene({
     };
     const setWorkspaceView = (view: WorkspaceView) => {
       if (showingMap === (view === 'system-map')) return;
+      resetAdaptiveSizes();
       showingMap = view === 'system-map';
       mapLabelsDirty = true;
       pendingMotionMs = 0;
@@ -2348,7 +2465,8 @@ export function OrreryScene({
       cameraFlight.elapsedMs = 0;
       cameraFlight.fromPosition.copy(camera.position);
       cameraFlight.fromTarget.copy(navigation.target);
-      if (cameraFlight.bodyId === null) cameraFlight.direction.copy(CAMERA_BACK).applyQuaternion(camera.quaternion);
+      if (cameraFlight.overviewOrientation) cameraFlight.fromOrientation = camera.quaternion.clone();
+      else if (cameraFlight.bodyId === null) cameraFlight.direction.copy(CAMERA_BACK).applyQuaternion(camera.quaternion);
     };
     sceneActions.current = {
       select,
@@ -2377,10 +2495,11 @@ export function OrreryScene({
         centre.divideScalar(items.length);
         let reach = 0;
         for (const item of items) reach = Math.max(reach, item.group.position.distanceTo(centre)
-          + Math.max(item.body.scale.x, ...(view.bodyOnly ? [] : item.rings.map(ring => ring.outerDisplayRadius())), 1e-9));
+          + Math.max(item.baselineRadius, ...(view.bodyOnly ? [] : item.rings.map(ring => ring.outerDisplayRadius())), 1e-9));
         const distance = reach * (view.margin ?? 1.35) / Math.tan(camera.fov * Math.PI / 360);
         const el = view.elevationDeg * Math.PI / 180, az = view.azimuthDeg * Math.PI / 180;
         cameraFlight = null;
+        overviewManaged = false;
         trackedId = view.fitIds[0];
         trackedGroup = null;
         // Elevation/azimuth stay defined in the LOCAL frame (XY = orbital
@@ -2416,6 +2535,7 @@ export function OrreryScene({
       },
       resetOrientation: () => {
         cameraFlight = null;
+        overviewManaged = false;
         orientTo(standardOrientation, 'reset');
       },
       fitSystem: () => {
@@ -2442,11 +2562,8 @@ export function OrreryScene({
     if (trackedId !== null && !tracker.get(trackedId)?.group.visible) trackedId = null;
     if (trackedGroup && groupCentre(trackedGroup.members) === null) trackedGroup = null;
     select(selectedRef.current, false);
-    // Issue #178 (owner decision 2026-12-06): a newly scanned body, star or
-    // world, never repositions the camera; the automatic scan overview of
-    // ADR-0014 is retired. Follow and pose carry over from the previous scene.
-    // A newly opened system begins at the established system overview, and
-    // Fit System keeps the same overview flight as explicit navigation.
+    // #199: only committed eligible discoveries request automatic fits.
+    // Unrelated scene rebuilds preserve the camera; new systems start fitted.
     if (!previousScene) fitView();
     // Preferences and the reset command may arrive in the same commit as a
     // live-scan or quality rebuild, while the old scene's actions are gone.
@@ -2500,17 +2617,26 @@ export function OrreryScene({
       const arriving = flight.elapsedMs >= flight.durationMs;
       const pose = cameraFlightPose(
         flight.fromPosition, flight.fromTarget,
-        body ? worldOf(body) : groupTarget ?? { x: 0, y: 0, z: 0 },
+        body ? worldOf(body) : groupTarget ?? flight.overviewTarget ?? { x: 0, y: 0, z: 0 },
         flight.direction, flight.standoff, fraction
       );
       camera.position.set(pose.position.x, pose.position.y, pose.position.z);
       navigation.target.set(pose.target.x, pose.target.y, pose.target.z);
       const offset = cameraOffset.subVectors(camera.position, navigation.target);
       const distance = offset.length();
-      camera.quaternion.copy(transportCamera(camera.quaternion, offset));
-      if (rotationMode === 'restricted') {
-        camera.quaternion.copy(restrictCamera(camera.quaternion, pole));
+      if (flight.overviewOrientation && flight.fromOrientation) {
+        if (rotationMode === 'restricted') {
+          const from = restrictCamera(flight.fromOrientation, pole);
+          const to = restrictCamera(flight.overviewOrientation, pole);
+          camera.quaternion.copy(interpolateRestrictedCamera(from, to, pole, fraction));
+        } else camera.quaternion.slerpQuaternions(flight.fromOrientation, flight.overviewOrientation, fraction);
         placeCamera(distance);
+      } else {
+        camera.quaternion.copy(transportCamera(camera.quaternion, offset));
+        if (rotationMode === 'restricted') {
+          camera.quaternion.copy(restrictCamera(camera.quaternion, pole));
+          placeCamera(distance);
+        }
       }
       gizmo.show();
       if (arriving) {
@@ -2519,7 +2645,7 @@ export function OrreryScene({
           // Overview reached (ORR-086): restore the finite overview clipping
           // range. A tiny REAL-size near plane kept from a close-up would
           // otherwise waste depth precision across the whole system.
-          camera.near = 0.1;
+          camera.near = Math.max(1e-10, Math.min(0.1, flight.standoff * 1e-3));
           camera.far = Math.max(2000, flight.standoff * 8, camera.position.length() * 4);
           camera.updateProjectionMatrix();
           navigation.minDistance = Math.min(1, camera.position.distanceTo(navigation.target));
@@ -2555,7 +2681,7 @@ export function OrreryScene({
         navigation.panSpeed = 1;
         return;
       }
-      let reference = selectedBody.body.visible ? selectedBody.body.scale.x * 7.5 : 0;
+      let reference = selectedBody.body.visible ? selectedBody.baselineRadius * 7.5 : 0;
       const pair = precisionPairRef.current;
       if (pair) {
         const first = tracker.get(pair.bodyAId);
@@ -2639,7 +2765,7 @@ export function OrreryScene({
       // picked within a few pixels of their projected centre, without
       // enlarging their physical geometry.
       const tiny: { id: number; x: number; y: number; radiusPx: number }[] = [];
-      const halfHeight = rect.height / 2, focal = halfHeight / Math.tan(camera.fov * Math.PI / 360);
+      const focal = focalLengthPx(camera.projectionMatrix.elements[5], rect.height);
       for (const [bodyId, item] of tracker) {
         if (!item.group.visible || !item.body.visible) continue;
         const centre = item.group.getWorldPosition(new THREE.Vector3());
@@ -2647,12 +2773,14 @@ export function OrreryScene({
         if (depth >= 0) continue;
         const ndc = centre.project(camera);
         tiny.push({ id: bodyId, x: (ndc.x + 1) / 2 * rect.width, y: (1 - ndc.y) / 2 * rect.height,
-          radiusPx: item.body.scale.x * focal / -depth });
+          radiusPx: projectedRadiusPx(item.body.scale.x, -depth, focal) });
       }
       const picked = nearestTinyBodyPick(tiny, event.clientX - rect.left, event.clientY - rect.top);
       if (picked !== null) onSelectRef.current(picked);
     };
     const showCameraMovement = () => {
+      overviewManaged = false;
+      cameraInteractionRef.current?.();
       gizmo.show();
       dirty = true;
     };
@@ -2682,6 +2810,7 @@ export function OrreryScene({
       interruptFlight: () => {
         if (showingMap) return;
         if (cameraFlight || (rotationMode === 'unrestricted' && orientationMotion)) dirty = true;
+        if (cameraFlight?.overviewOrientation) overviewManaged = false;
         cameraFlight = null;
         if (rotationMode === 'unrestricted') orientationMotion = null;
       },
@@ -2717,17 +2846,29 @@ export function OrreryScene({
     });
 
     const resize = () => {
-      const width = Math.max(1, element.clientWidth);
-      const height = Math.max(1, element.clientHeight);
-      camera.aspect = width / height;
+      const width = element.clientWidth, height = element.clientHeight;
+      if (!(width > 0 && height > 0)) return;
+      const aspect = width / height;
+      const changed = Math.abs(Math.log(aspect / overviewFitAspect)) > 0.005;
+      viewportAspect = aspect;
+      camera.aspect = aspect;
       camera.updateProjectionMatrix();
       mapView?.resize(width, height);
       mapLabelsDirty = true;
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      if (renderer.getPixelRatio() !== dpr) renderer.setPixelRatio(dpr);
       renderer.setSize(width, height, false);
       dirty = true;
+      window.clearTimeout(resizeTimer);
+      if (changed && overviewManaged && !showingMap) {
+        resizeTimer = window.setTimeout(() => {
+          if (overviewManaged && !showingMap && element.clientWidth > 0 && element.clientHeight > 0) startScanOverviewFlight(false);
+        }, 120);
+      }
     };
     const observer = new ResizeObserver(resize);
     observer.observe(element);
+    window.addEventListener('resize', resize);
     const visibilityChanged = () => {
       // Hidden windows suspend playback; resuming does not jump to wall-clock now.
       prev = performance.now();
@@ -2968,6 +3109,8 @@ export function OrreryScene({
         cameraQuaternion: camera.quaternion.clone(),
         cameraRotation: rotationMode,
         orientationMotion,
+        overviewManaged,
+        overviewFitAspect,
         cameraFlight: cameraFlight ? {
           ...cameraFlight,
           fromPosition: cameraFlight.fromPosition.clone(),
@@ -2992,7 +3135,9 @@ export function OrreryScene({
         mapView?.dispose();
         interactionOverlay?.dispose();
       };
+      window.clearTimeout(resizeTimer);
       observer.disconnect();
+      window.removeEventListener('resize', resize);
       document.removeEventListener('visibilitychange', visibilityChanged);
       element.removeEventListener('keydown', mapKeys);
       removeOrbitGestures();
