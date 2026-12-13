@@ -6,9 +6,9 @@ Orbitographer is an unofficial Windows desktop companion for *Elite Dangerous*. 
 
 Orbitographer runs locally. It reads your journal files without changing them, keeps its system catalogue in a local SQLite database, and does not need an online account, game-memory access or any other third-party apps.
 
-**[Download Beta v0.7.0](https://github.com/Puppies-On-Acid/orbitographer/releases/tag/v0.7.0)** · [Installation guide](docs/INSTALL.md) · [What's New](WHATS_NEW.md) · [Roadmap](ROADMAP.md) · [Screenshot showcase](docs/SHOWCASE.md) · [Discord community](https://discord.gg/S6X4GTDMJr)
+**[Download Beta v0.8.0](https://github.com/Puppies-On-Acid/orbitographer/releases/tag/v0.8.0)** · [Installation guide](docs/INSTALL.md) · [What's New](WHATS_NEW.md) · [Roadmap](ROADMAP.md) · [Screenshot showcase](docs/SHOWCASE.md) · [Discord community](https://discord.gg/S6X4GTDMJr)
 
-**Source code:** [Browse the released v0.7.0 source](https://github.com/Puppies-On-Acid/orbitographer/tree/v0.7.0) (the tagged source for the published installer) · [Browse latest reviewed development source](https://github.com/Puppies-On-Acid/orbitographer/tree/main). Contributors should start from `main`. See the [Exploration Update highlights](WHATS_NEW.md#070---2026-12-10).
+**Source code:** [Browse the released v0.8.0 source](https://github.com/Puppies-On-Acid/orbitographer/tree/v0.8.0) (the tagged source for the published installer) · [Browse latest reviewed development source](https://github.com/Puppies-On-Acid/orbitographer/tree/main). Contributors should start from `main`. See the [Clarity Update highlights](WHATS_NEW.md#080---2026-12-12).
 
 ![Complex multi-star orrery](docs/images/showcase/hero-orrery.png)
 
@@ -46,7 +46,7 @@ How Orbitographer runs on your computer helps the Beta, and reports that it runs
 - View multi-star systems, barycentres, planets, moons, belts and rings in 3D.
 - Select a body to inspect its recorded properties and orbital information.
 - Pause, accelerate or seek simulation time, and follow a body along its orbit.
-- Switch between linear and compressed orbital distances, and between physical and enlarged body sizes.
+- Switch between linear and compressed orbital distances, and between physical and enlarged body sizes, and optionally keep distant planets and moons readable with adaptive body scaling.
 - Explore modeled lighting, atmospheres, layered gas giants, stellar effects, nebulae and other visual details.
 - Find 33 kinds of exploration discovery, inspect their evidence, set your own thresholds and compare personal Galactic Records, including 22 categories added in Beta 0.7.0.
 - Identify catalogued, predicted and personally observed Green Gas Giants without treating predictions as confirmations.
@@ -71,7 +71,9 @@ The native app lets you select your Elite Dangerous journal folder and the locat
 npm.cmd run dev
 ~~~
 
-The source includes the assets required for the application build. For release highlights, see [What's New](WHATS_NEW.md); for the full version history, see the [changelog](CHANGELOG.md). For implementation details, see [system architecture](docs/architecture/system-architecture.md) and [validation](docs/quality/validation-plan.md). A packaged installer is not required to build and run from source. To reproduce the source corresponding to the published Beta, check out the `v0.7.0` tag. The current `main` also includes post-release documentation and gallery updates.
+Experimental Linux source builds are also available for x86-64; see the [Linux source build guide](docs/development/linux-source-builds.md).
+
+The source includes the assets required for the application build. For release highlights, see [What's New](WHATS_NEW.md); for the full version history, see the [changelog](CHANGELOG.md). For implementation details, see [system architecture](docs/architecture/system-architecture.md) and [validation](docs/quality/validation-plan.md). A packaged installer is not required to build and run from source. To reproduce the source corresponding to the published Beta, check out the `v0.8.0` tag. The current `main` also includes post-release documentation and gallery updates.
 
 ## Community
 
