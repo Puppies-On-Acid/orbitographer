@@ -6,6 +6,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and
 
 ## [Unreleased]
 
+Orbitographer 0.8.0 is the third public Beta. It makes distant planets and moons easier to see, keeps the app responsive while it upgrades your catalog or loads your records, frames live discoveries automatically again, and adds experimental Linux source builds.
+
+### Added
+
+- **Adaptive body scaling.** Optional adaptive body scaling (NLIPS) keeps distant planets and moons readable, with adjustable strength and extra enlargement where spacing allows, without changing orbital positions or recorded sizes. Natural foreground occultations remain intact; enlargement is constrained by three-dimensional spacing, not apparent overlap. Thanks to the community for the feature suggestion.
+- **Experimental Linux source builds.** Build Orbitographer Beta from source on x86-64 Linux as a standalone executable, with prerequisites and launch instructions for Ubuntu 22.04 and Arch-based systems (including CachyOS), journal discovery for Elite Dangerous under Steam Proton, and the optional material cache on ext4, Btrfs and XFS. Linux support is experimental: no prebuilt Linux package is published, and it has not been verified with live Elite Dangerous under Proton, on native Linux desktops and GPU drivers beyond limited testing, or on other distributions.
+
+### Changed
+
+- **Version 0.8.0.** The application, installer and bottom-right version display use version 0.8.0.
+- **System framing.** Restore automatic system framing during live discoveries while retaining newly scanned body inspection; improve Fit System composition and adapt fitted 3D overviews to window and panel sizes.
+- **Personal source builds.** Personal standalone builds on Windows and Linux support the same stable Rust range (1.97.1 to 1.100.1) and compatible releases of Node.js 24 and 26 with npm 11, with locked dependencies and instructions for both platforms.
+
+### Fixed
+
+- Clearly show progress while upgrading an existing exploration catalog, including long-running database preparation.
+- Keep Orbitographer responsive when opening Highlights & Records and Galactic Records for the first time, with visible feedback while records load.
+
+Performance has been checked on high-end hardware only; it has not been measured on lower-tier systems. Reports from your own PC through the hardware feedback form help.
+
 ## [0.7.0] - 2026-12-10
 
 Orbitographer 0.7.0 is the second public Beta. It brings layered gas giant atmospheres and Green Gas Giants, an exploration discovery engine, a redesigned workspace, and an optional cache for generated materials.

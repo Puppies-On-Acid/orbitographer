@@ -6,6 +6,17 @@ Release headings follow [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 
 ## [Unreleased]
 
+### Added
+
+Orbitographer 0.8.0 is the third public Beta. Here is what it brings.
+
+- **See distant worlds clearly.** Optional adaptive body scaling enlarges faraway planets and moons so they stay readable, with a strength slider. Orbits and recorded sizes never change, and bodies still pass naturally in front of one another.
+- **A smoother start.** Upgrading your catalog shows clear progress, and opening Highlights & Records or Galactic Records for the first time stays responsive while your records load.
+- **Live discoveries framed again.** New discoveries frame the system automatically, and Fit System adapts to your window and panel sizes.
+- **Experimental Linux source builds.** Build Orbitographer on x86-64 Linux from source. There is no prebuilt Linux package yet.
+
+See the [changelog](CHANGELOG.md) for the full list of changes and limitations.
+
 ## [0.7.0] - 2026-12-10
 
 ### Added
