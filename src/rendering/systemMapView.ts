@@ -22,7 +22,9 @@ export function mapPortraitLighting(lights: readonly DisplayLight[], rotation: T
   return rotation.setFromUnitVectors(direction.set(x, y, z), portraitKey);
 }
 
-export function createSystemMapView(layout: SystemMapLayout, frame: THREE.Quaternion, hasBody: (id: number) => boolean, previous?: SystemMapPose) {
+/** `previousFitted`: the earlier scene's map was still in its managed fit, so a live rebuild
+ * (new bodies, grown layout) refits instead of keeping a pose sized for the old layout. */
+export function createSystemMapView(layout: SystemMapLayout, frame: THREE.Quaternion, hasBody: (id: number) => boolean, previous?: SystemMapPose, previousFitted = false) {
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 200);
   const skyCamera = new THREE.PerspectiveCamera(48, 1, 0.1, 5000);
   camera.quaternion.copy(frame);
@@ -31,8 +33,8 @@ export function createSystemMapView(layout: SystemMapLayout, frame: THREE.Quater
   const diagram = new THREE.Group();
   diagram.name = 'system-map-links';
   let aspect = 1;
-  let fitted = !previous;
-  let pose = previous ?? fitSystemMap(layout, aspect);
+  let fitted = !previous || previousFitted;
+  let pose = previous && !previousFitted ? previous : fitSystemMap(layout, aspect);
 
   function apply() {
     const half = pose.height / 2;
@@ -184,6 +186,7 @@ export function createSystemMapView(layout: SystemMapLayout, frame: THREE.Quater
   return {
     camera, sky, skyCamera, diagram, layout,
     pose: () => ({ ...pose }),
+    fitted: () => fitted,
     setLinks(visible: boolean) { connectorLines.visible = visible; },
     fit() { fitted = true; pose = bounds(); apply(); },
     focus(id: number) {
