@@ -709,7 +709,8 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
           following: !pickedRef.current, currentAddress: snapshot.address, bodyIds: snapshot.bodies.map(body => body.id),
           lastManualSelectionMs: lastManualSelectionRef.current });
         const fitDiscovery = (snapshot: SystemSnapshot) => {
-          if (latest.current.isSystemMap || manualSelectionRevisionRef.current !== manualRevision || manualCameraRevisionRef.current !== cameraRevision) return;
+          // #199 (hotfix): the System Map frames discoveries too; the scene's fitSystem command routes to it.
+          if (manualSelectionRevisionRef.current !== manualRevision || manualCameraRevisionRef.current !== cameraRevision) return;
           const discovery = liveDiscoveryFit({ scan: report?.latestDiscoveryScan, primed,
             following: !pickedRef.current, currentAddress: snapshot.address, bodyIds: snapshot.bodies.map(body => body.id),
             lastManualSelectionMs: Math.max(lastManualSelectionRef.current ?? 0, lastManualCameraRef.current ?? 0) });

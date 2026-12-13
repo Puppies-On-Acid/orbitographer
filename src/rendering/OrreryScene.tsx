@@ -244,6 +244,8 @@ type OrientationMotion = {
 type SceneContinuity = {
   address: string;
   mapPose?: SystemMapPose;
+  /** The map was still in its managed whole-system fit (never panned or zoomed). */
+  mapFitted?: boolean;
   mode: DistanceMode;
   projection: DisplayProjection;
   cameraPosition: THREE.Vector3;
@@ -2356,7 +2358,7 @@ export function OrreryScene({
       if (showingMap) {
         if (!mapView) {
           const layout = buildSystemMap(tree);
-          mapView = createSystemMapView(layout, frameQuat, id => !!tracker.get(id)?.body.visible, previousScene?.mapPose);
+          mapView = createSystemMapView(layout, frameQuat, id => !!tracker.get(id)?.body.visible, previousScene?.mapPose, previousScene?.mapFitted);
           mapView.sky.background = background;
           systemFrame.add(mapView.diagram);
         }
@@ -2785,11 +2787,12 @@ export function OrreryScene({
       dirty = true;
     };
     const panMap = (dx: number, dy: number) => {
+      cameraInteractionRef.current?.();
       mapView!.pan(dx, dy, element.clientHeight);
       mapLabelsDirty = true;
       dirty = true;
     };
-    const zoomMap = (factor: number) => { mapView!.zoom(factor); mapLabelsDirty = true; dirty = true; };
+    const zoomMap = (factor: number) => { cameraInteractionRef.current?.(); mapView!.zoom(factor); mapLabelsDirty = true; dirty = true; };
     const mapKeys = (event: KeyboardEvent) => {
       if (!showingMap || event.target !== element || event.ctrlKey || event.altKey || event.metaKey) return;
       switch (event.key) {
@@ -3093,6 +3096,7 @@ export function OrreryScene({
       continuityRef.current = {
         address: tree.address,
         mapPose: mapView?.pose() ?? previousScene?.mapPose,
+        mapFitted: mapView ? mapView.fitted() : previousScene?.mapFitted,
         mode: modeRef.current,
         projection: {
           tree, mode: modeRef.current, schematic: schematicLayout, scale: scaleContext, metresPerUnit: linearMetresPerUnit,

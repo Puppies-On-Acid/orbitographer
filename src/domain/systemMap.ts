@@ -26,6 +26,8 @@ export interface SystemMapLayout {
   entries: ReadonlyMap<number, SystemMapEntry>;
   width: number;
   height: number;
+  /** Tight extent of the placed bodies, labels, rails and brackets (display units). */
+  bounds?: { minX: number; maxX: number; minY: number; maxY: number };
 }
 
 const FAMILY_GAP = 2.2;
@@ -266,12 +268,40 @@ export function buildSystemMap(tree: BodyTree): SystemMapLayout {
     }
     entries.set(entry.id, entry);
   }
-  return { entries, width: left + right + 4, height: height + 4 };
+  // Tight occupied extent, using the same per-body reach the packer reserved
+  // (label width, artwork extent, label row below) but none of the slack
+  // between sibling rectangles. It never exceeds the packed rectangle.
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  const include = (x: number, y: number, l = 0, r = 0, below = 0, above = 0) => {
+    minX = Math.min(minX, x - l); maxX = Math.max(maxX, x + r);
+    minY = Math.min(minY, y - below); maxY = Math.max(maxY, y + above);
+  };
+  for (const { node, entry } of ordered) {
+    const labelWidth = Math.min(9, Math.max(3.4, systemMapLabel(node, tree.name, tree).length * 0.24 + 1.7));
+    include(entry.x, entry.y, Math.max(labelWidth, entry.extent + 0.8), Math.max(labelWidth, entry.extent + 0.4),
+      entry.extent + 2.5, entry.extent + 0.4);
+    if (entry.junction) include(entry.junction.x, entry.junction.y);
+    if (entry.stellarRail) include(entry.stellarRail.x, entry.stellarRail.originY);
+  }
+  const bounds = Number.isFinite(minX) ? { minX, maxX, minY, maxY } : undefined;
+  return { entries, width: left + right + 4, height: height + 4, ...(bounds ? { bounds } : {}) };
 }
 
 export interface SystemMapPose { x: number; y: number; height: number }
 
+/** Whole-system orthographic fit. Uses the tight occupied bounds (never larger than
+ * the packed rectangle) with the established padding: 25 % vertical, which keeps
+ * overhead links and the last label clear of viewport controls, and 12 % horizontal,
+ * plus the packer's 4-unit margin. The pose is centred on those bounds. */
 export function fitSystemMap(layout: SystemMapLayout, aspect: number): SystemMapPose {
-  // Keep overhead links and the last body's label clear of viewport controls.
-  return { x: 0, y: 0, height: Math.max(18, layout.height / 0.8, layout.width / Math.max(0.1, aspect) * 1.12) };
+  const safeAspect = Number.isFinite(aspect) && aspect > 0 ? Math.max(0.1, aspect) : 1;
+  const b = layout.bounds;
+  if (!b || !(b.maxX >= b.minX) || !(b.maxY >= b.minY)) {
+    return { x: 0, y: 0, height: Math.max(18, layout.height / 0.8, layout.width / safeAspect * 1.12) };
+  }
+  const width = Math.min(layout.width, b.maxX - b.minX + 4), height = Math.min(layout.height, b.maxY - b.minY + 4);
+  return {
+    x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2,
+    height: Math.max(18, height / 0.8, width / safeAspect * 1.12)
+  };
 }

@@ -536,3 +536,70 @@ test('mode switches use the live scene and scientific lighting remains on the st
   assert.ok(effectDependencies);
   assert.doesNotMatch(effectDependencies, /workspaceView/);
 });
+
+function growingSystem(planets: number) {
+  return buildSystemMap(buildHierarchy({ name: 'Grow', address: '9007199254740993', bodies: [
+    body(0, 'Star', 'Star', {}),
+    ...Array.from({ length: planets }, (_, index) =>
+      body(index + 1, 'Planet ' + (index + 1), 'Planet', fullOrbit([{ Star: 0 }], 1e10 * (index + 1))))
+  ] }));
+}
+
+test('Issue #199 hotfix: a managed System Map fit follows a grown layout, a moved one is kept', () => {
+  const before = growingSystem(2), after = growingSystem(7);
+  const frame = new Quaternion();
+  const first = createSystemMapView(before, frame, () => true);
+  first.resize(900, 500);
+  assert.equal(first.fitted(), true);
+  const managed = createSystemMapView(after, frame, () => true, first.pose(), first.fitted());
+  managed.resize(900, 500);
+  assert.deepEqual(managed.pose(), fitSystemMap(after, 900 / 500), 'refits the live-grown layout');
+  assert.equal(managed.fitted(), true);
+
+  first.pan(30, 0, 500);
+  assert.equal(first.fitted(), false);
+  const moved = createSystemMapView(after, frame, () => true, first.pose(), first.fitted());
+  moved.resize(900, 500);
+  assert.deepEqual(moved.pose(), first.pose(), 'a manually moved map keeps its pose across a rebuild');
+  moved.fit();
+  assert.deepEqual(moved.pose(), fitSystemMap(after, 900 / 500), 'explicit Fit System still refits');
+  for (const view of [first, managed, moved]) view.dispose();
+});
+
+test('Issue #199 hotfix: System Map discovery framing and manual-input wiring', () => {
+  const app = readFileSync(new URL('../src/ui/App.tsx', import.meta.url), 'utf8');
+  const fit = app.match(/const fitDiscovery = [\s\S]*?\n        \};/)?.[0] ?? '';
+  assert.match(fit, /liveDiscoveryFit\(/);
+  assert.doesNotMatch(fit, /isSystemMap/, 'the System Map is no longer excluded from discovery fits');
+  assert.match(fit, /manualCameraRevisionRef\.current !== cameraRevision/, 'manual camera guard retained');
+  const scene = readFileSync(new URL('../src/rendering/OrreryScene.tsx', import.meta.url), 'utf8');
+  assert.match(scene, /const panMap = \(dx: number, dy: number\) => \{\s*cameraInteractionRef\.current\?\.\(\);/);
+  assert.match(scene, /const zoomMap = \(factor: number\) => \{ cameraInteractionRef\.current\?\.\(\);/);
+  assert.match(scene, /fitSystem: \(\) => \{\s*if \(showingMap\) \{ mapView!\.fit\(\)/);
+});
+
+test('Issue #199 hotfix: System Map fit is tight, centred, deterministic and never looser than before', () => {
+  const layouts = [growingSystem(1), growingSystem(2), growingSystem(9), buildSystemMap(buildHierarchy(historicalSystem()))];
+  for (const layout of layouts) {
+    const b = layout.bounds!;
+    assert.ok(b && b.maxX > b.minX && b.maxY > b.minY);
+    assert.ok(b.maxX - b.minX <= layout.width && b.maxY - b.minY <= layout.height, 'within the packed rectangle');
+    for (const entry of layout.entries.values()) {
+      assert.ok(entry.x >= b.minX && entry.x <= b.maxX && entry.y >= b.minY && entry.y <= b.maxY);
+    }
+    for (const aspect of [0.56, 1, 1.19, 1.59, 1.78, 2.39, 0, NaN, -3, Infinity]) {
+      const fit = fitSystemMap(layout, aspect);
+      const legacyAspect = Number.isFinite(aspect) && aspect > 0 ? Math.max(0.1, aspect) : 1;
+      const legacy = Math.max(18, layout.height / 0.8, layout.width / legacyAspect * 1.12);
+      assert.ok(Number.isFinite(fit.height) && fit.height >= 18 && fit.height <= legacy + 1e-9);
+      assert.equal(fit.x, (b.minX + b.maxX) / 2);
+      assert.deepEqual(fit, fitSystemMap(layout, aspect));
+      // The tight bounds with the packer's margin stay inside the frustum.
+      if (Number.isFinite(aspect) && aspect > 0) {
+        assert.ok(fit.height >= (b.maxY - b.minY) / 0.8 - 1e-9, 'vertical padding keeps links and labels clear');
+        assert.ok(fit.height * Math.max(0.1, aspect) >= (b.maxX - b.minX) * 1.12 - 1e-9);
+      }
+    }
+  }
+  assert.deepEqual(fitSystemMap({ entries: new Map(), width: 4, height: 4 }, 1), { x: 0, y: 0, height: 18 });
+});
