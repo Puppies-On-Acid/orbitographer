@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-12
+
 Orbitographer 0.8.0 is the third public Beta. It makes distant planets and moons easier to see, keeps the app responsive while it upgrades your catalog or loads your records, frames live discoveries automatically again, and adds experimental Linux source builds.
 
 ### Added
@@ -312,6 +314,7 @@ The first public Beta. This entry consolidates development from the privately di
 
 Version `0.6.0` is the first public Beta release.
 
-[Unreleased]: https://github.com/Puppies-On-Acid/orbitographer/compare/v0.7.0...main
+[Unreleased]: https://github.com/Puppies-On-Acid/orbitographer/compare/v0.8.0...main
+[0.8.0]: https://github.com/Puppies-On-Acid/orbitographer/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/Puppies-On-Acid/orbitographer/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/Puppies-On-Acid/orbitographer/releases/tag/v0.6.0
