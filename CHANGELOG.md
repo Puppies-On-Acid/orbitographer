@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- **Version 0.8.1.** The application, installer and bottom-right version display use version 0.8.1.
+
+### Fixed
+
+- The System Map now reframes to show newly discovered bodies as you explore, and keeps its framing when new scans arrive. A map you have panned or zoomed is not reset by older scans, and Fit System still refits on demand.
+
 ## [0.8.0] - 2026-12-12
 
 Orbitographer 0.8.0 is the third public Beta. It makes distant planets and moons easier to see, keeps the app responsive while it upgrades your catalog or loads your records, frames live discoveries automatically again, and adds experimental Linux source builds.
