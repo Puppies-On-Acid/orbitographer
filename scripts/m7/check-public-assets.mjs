@@ -200,6 +200,24 @@ function checkNebulaJson(full) {
   return expected.rows;
 }
 function gitTracked(root) {
+  if (!existsSync(path.join(root, '.git')) && existsSync(path.join(root, 'CORRESPONDING-SOURCE.json'))) {
+    // Extracted GPL Corresponding Source archive (no .git): enumerate all
+    // non-build source files on disk while still failing closed if `.git` is present.
+    const skip = new Set(['node_modules', 'dist', '.local', 'target']);
+    const out = [];
+    (function scan(dir) {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const abs = path.join(dir, entry.name);
+        const rel = path.relative(root, abs).split(path.sep).join('/');
+        if (skip.has(entry.name) || rel === 'src-tauri/target') continue;
+        const st = lstatSync(abs);
+        if (st.isSymbolicLink()) fail('symlink not permitted: ' + rel);
+        if (st.isDirectory()) scan(abs);
+        else if (st.isFile()) out.push(rel);
+      }
+    })(root);
+    return out.sort();
+  }
   try {
     const output = execFileSync('git', ['ls-files', '-z'], { cwd: root, maxBuffer: 16 * 1024 * 1024 });
     return output.toString('utf8').split('\0').filter(Boolean);
