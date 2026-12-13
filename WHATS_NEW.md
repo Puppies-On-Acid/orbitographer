@@ -6,6 +6,10 @@ Release headings follow [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 
 ## [Unreleased]
 
+### Fixed
+
+- **System Map framing.** The System Map now reframes as you discover new bodies, just like the 3D view, and it respects your own pan and zoom.
+
 ## [0.8.0] - 2026-12-12
 
 ### Added
