@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   LAYOUT_EASE_MS, motionEase, blendPoint, blendHierarchyPositions,
   blendPathVertices, scaleContextChanged, cameraFlightDuration, cameraFlightPose, previousCameraFlightDuration, CAMERA_FLIGHT_MAX_MS,
-  overviewCameraDistance, scanOverviewFlightDuration
+  overviewCameraDistance, scanOverviewFlightDuration, fitProjectedOverview
 } from '../src/domain/layoutMotion.ts';
 import { buildHierarchy } from '../src/domain/hierarchy.ts';
 import type { SystemDisplayScaleContext } from '../src/domain/visualScaleV2.ts';
@@ -182,4 +182,31 @@ test('v0.5.6 selected-body flights move about 50% slower; scan overview unchange
     assert.ok(duration >= previous - 1e-9, 'monotone at ' + travel);
     previous = duration;
   }
+});
+
+test('#199: projected overview fits asymmetric geometry and spheres across viewport ratios', () => {
+  const right = { x: 1, y: 0, z: 0 }, up = { x: 0, y: 1, z: 0 }, back = { x: 0, y: 0, z: 1 };
+  const points = [{ x: 40, y: -5, z: 2, extent: 3 }, { x: 110, y: 15, z: -9, extent: 7 }];
+  for (const aspect of [3440/1440, 2293/1440, 1720/1440, 1920/1080, 1, 9/16, 0.25]) {
+    const fit = fitProjectedOverview(points, right, up, back, 48, aspect);
+    assert.ok(fit);
+    const tx = Math.tan(48 * Math.PI / 360) * aspect * 0.88;
+    const ty = Math.tan(48 * Math.PI / 360) * 0.88;
+    for (const p of points) {
+      const depth = fit.distance + fit.target.z - p.z;
+      assert.ok(depth > p.extent);
+      assert.ok(Math.abs(p.x-fit.target.x) + p.extent * Math.hypot(1, tx) <= depth * tx + 1e-8);
+      assert.ok(Math.abs(p.y-fit.target.y) + p.extent * Math.hypot(1, ty) <= depth * ty + 1e-8);
+    }
+    assert.ok(fit.target.x > 40);
+  }
+});
+test('#199: tiny body fit removes arbitrary 35-unit floor; invalid viewport rejected', () => {
+  const r = {x:1,y:0,z:0}, u = {x:0,y:1,z:0}, b = {x:0,y:0,z:1};
+  const points = [{x:7,y:2,z:3,extent:0.001}];
+  const fit = fitProjectedOverview(points,r,u,b,48,1.8);
+  assert.ok(fit && fit.distance < 0.01);
+  assert.deepEqual(fit.target,{x:7,y:2,z:3});
+  assert.equal(fitProjectedOverview(points,r,u,b,48,0),null);
+  assert.equal(fitProjectedOverview([],r,u,b,48,1),null);
 });

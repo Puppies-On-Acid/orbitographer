@@ -243,3 +243,53 @@ export function cameraFlightPose(
     target
   };
 }
+
+/** A displayed point or conservative spherical extent, in scene units. */
+export interface OverviewPoint extends Vector3 { extent: number }
+
+/** Padded perspective-frustum fit in an orthonormal camera basis.
+ * Sphere support for each frustum plane is r * sqrt(1 + slope²).
+ * Every sampled line vertex is enclosed, hence so are connecting segments.
+ */
+export function fitProjectedOverview(
+  points: readonly OverviewPoint[], right: Vector3, up: Vector3, back: Vector3,
+  verticalFovDegrees: number, aspect: number
+): { target: Vector3; distance: number; occupancy: number } | null {
+  if (!(aspect > 0) || !Number.isFinite(aspect) ||
+      !(verticalFovDegrees > 0 && verticalFovDegrees < 179)) return null;
+  const ty = Math.tan(verticalFovDegrees * Math.PI / 360) * 0.88;
+  const tx = ty * aspect;
+  if (!(tx > 0 && ty > 0) || !Number.isFinite(tx)) return null;
+  const sx = Math.hypot(1, 1 / tx), sy = Math.hypot(1, 1 / ty);
+  let minX = Infinity, minY = Infinity, minZ = Infinity;
+  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  let xp = -Infinity, xn = -Infinity, yp = -Infinity, yn = -Infinity;
+  for (const p of points) {
+    const r = p.extent;
+    if (!Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.z) ||
+        !Number.isFinite(r) || r < 0) continue;
+    const x = p.x * right.x + p.y * right.y + p.z * right.z;
+    const y = p.x * up.x + p.y * up.y + p.z * up.z;
+    const z = p.x * back.x + p.y * back.y + p.z * back.z;
+    minX = Math.min(minX, x - r); maxX = Math.max(maxX, x + r);
+    minY = Math.min(minY, y - r); maxY = Math.max(maxY, y + r);
+    minZ = Math.min(minZ, z - r); maxZ = Math.max(maxZ, z + r);
+    xp = Math.max(xp, z + x / tx + r * sx);
+    xn = Math.max(xn, z - x / tx + r * sx);
+    yp = Math.max(yp, z + y / ty + r * sy);
+    yn = Math.max(yn, z - y / ty + r * sy);
+  }
+  if (!Number.isFinite(maxZ)) return null;
+  const cx = minX + (maxX - minX) / 2, cy = minY + (maxY - minY) / 2, cz = minZ + (maxZ - minZ) / 2;
+  const span = Math.max(maxX - minX, maxY - minY, maxZ - minZ);
+  const distance = Math.max(1e-6, maxZ - cz + Math.max(1e-8, span * 0.01),
+    xp - cz - cx / tx, xn - cz + cx / tx, yp - cz - cy / ty, yn - cz + cy / ty);
+  if (!Number.isFinite(distance)) return null;
+  return {
+    target: { x: right.x * cx + up.x * cy + back.x * cz,
+      y: right.y * cx + up.y * cy + back.y * cz, z: right.z * cx + up.z * cy + back.z * cz },
+    distance,
+    occupancy: Math.min(1, (maxX - minX) / (2 * distance * tx)) *
+      Math.min(1, (maxY - minY) / (2 * distance * ty))
+  };
+}

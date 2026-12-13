@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  describeRecordMetric, findRecordCategories, formatRecordValue, recordCategories, recordCategoryFamilies,
+  describeRecordMetric, findRecordCategories, formatRecordValue, recordCategories, recordCategoryFamilies, RecordMetadataLoader,
   recordCategoryOrder
 } from '../src/domain/galacticRecords.ts';
 import type { BodyRecordBadge } from '../src/domain/galacticRecords.ts';
@@ -327,4 +327,69 @@ test('discovery record registry preserves independent eligibility, provenance, u
     ...systems.matchAll(/"(system_guardian_signals|system_fsd_material_coverage)"/g)].map(m=>m[1]));
   assert.equal(ids.size,22);
   for(const metric of ids) assert.ok(describeRecordMetric(metric),metric);
+});
+
+test('Issue #221: record metadata reads are deferred to the Galactic Records tab and leave the native UI thread', () => {
+  const panel = readFileSync(new URL('../src/ui/HighlightsRecordsPanel.tsx', import.meta.url), 'utf8');
+  const native = readFileSync(new URL('../src-tauri/src/main.rs', import.meta.url), 'utf8');
+  assert.match(panel, /if \(!open \|\| !desktop \|\| tab !== 'galaxy'\) return;/);
+  assert.match(panel, /Loading record categories/);
+  assert.match(panel, /loadedRevision === catalogRevision/);
+  assert.match(panel, /setRetry\(value => value \+ 1\)/);
+  for (const command of ['list_record_metrics', 'list_record_planet_classes']) {
+    const body = native.split('async fn ' + command + '(')[1]?.split('#[tauri::command]')[0];
+    assert.match(body ?? '', /spawn_blocking/);
+  }
+});
+
+test('record metadata reopens share one pending pair and reuse the successful revision', async () => {
+  const loader = new RecordMetadataLoader();
+  let calls = 0;
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const metrics = async () => { calls++; await gate; return [{ metric: 'world_mass', qualifyingBodies: 3 }]; };
+  const classes = async () => { calls++; await gate; return ['Rocky body']; };
+  let open = true;
+  const first = loader.request(1, () => open, metrics, classes);
+  open = false;
+  const reopened = loader.request(1, () => true, metrics, classes);
+  await Promise.resolve();
+  assert.equal(calls, 2);
+  release();
+  assert.deepEqual(await first, await reopened);
+  assert.deepEqual(await loader.request(1, () => true, metrics, classes), await reopened);
+  assert.equal(calls, 2);
+  await loader.request(2, () => true, metrics, classes);
+  assert.equal(calls, 4);
+});
+
+test('metadata waits for both native reads before retrying or starting a newer revision', async () => {
+  const loader = new RecordMetadataLoader();
+  let calls = 0;
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const first = loader.request(1, () => true,
+    async () => { calls++; throw new Error('locked'); },
+    async () => { calls++; await gate; return []; });
+  const failed = assert.rejects(first, /locked/);
+  let current = true;
+  const obsolete = loader.request(2, () => current, async () => { calls++; return []; }, async () => { calls++; return []; });
+  current = false;
+  const next = loader.request(3, () => true, async () => { calls++; return []; }, async () => { calls++; return []; });
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(calls, 2, 'no second native pair while the first sibling is running');
+  release();
+  await failed;
+  assert.equal(await obsolete, undefined);
+  assert.deepEqual(await next, { metrics: [], classes: [] });
+  assert.equal(calls, 4);
+  // A failed revision is not cached.
+  await loader.request(1, () => true, async () => { calls++; return []; }, async () => { calls++; return []; });
+  assert.equal(calls, 6);
+});
+
+test('saving a catalog connection invalidates cached record metadata even without imported events', () => {
+  const app = readFileSync(new URL('../src/ui/App.tsx', import.meta.url), 'utf8');
+  assert.match(app, /function connectionSaved\(next: DataConnection\) \{[\s\S]*?catalogPublisher\.publish\(\);\s*void refresh\(\);/);
 });

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { formatDatabasePathPreview } from '../domain/databasePathPreview.ts';
 import {
   canSubmitConnection,
   initialRecoveryDatabaseDirectory,
@@ -6,9 +7,10 @@ import {
   recoveryTitle,
   type DataConnection,
   type RecoveryMode,
-  type StartupRecovery
+  type StartupRecovery,
+  type StartupProgress
 } from '../domain/types.ts';
-import { browseDataFolder, cancelDataConnectionChange, exitDataSetup, getDataConnection, getHardwareCapacity, isDesktop, saveDataConnection } from '../services/catalog.ts';
+import { browseDataFolder, cancelDataConnectionChange, exitDataSetup, getDataConnection, getStartupProgress, getHardwareCapacity, isDesktop, saveDataConnection } from '../services/catalog.ts';
 
 import { configureDecodedBaseHardware } from '../rendering/terrestrialTextureCache.ts';
 
@@ -41,57 +43,105 @@ export function DataConnectionStartup({ render }: { render: (connection: DataCon
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
   const [checking, setChecking] = useState(desktop);
+  const [progress, setProgress] = useState<StartupProgress | null>(null);
+  const [elapsed, setElapsed] = useState(0);
   const [recoveryMode, setRecoveryMode] = useState<RecoveryMode | null>(null);
   useEffect(() => {
     if (!desktop) return;
     let current = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const started = performance.now();
     setChecking(true);
+    setProgress(null);
+    setElapsed(0);
+    // Read a retained native snapshot independently of the catalog lock.
+    // Serial polling avoids a request backlog and does not depend on event delivery.
+    const poll = async () => {
+      try {
+        const next = await getStartupProgress();
+        if (current && next) setProgress(next);
+      } catch { /* The connection request owns startup error reporting. */ }
+      if (current) {
+        setElapsed(Math.floor((performance.now() - started) / 1000));
+        timer = setTimeout(() => void poll(), 250);
+      }
+    };
+    const stop = () => {
+      current = false;
+      if (timer !== undefined) clearTimeout(timer);
+    };
+    void poll();
     void Promise.all([getDataConnection(), initializeHardware()]).then(([value]) => {
       if (!current) return;
       setConnection(value);
       setError('');
       setRecoveryMode(null);
       setChecking(false);
+      stop();
     }).catch(cause => {
       if (!current) return;
       setError(String(cause));
       setChecking(false);
+      stop();
     });
-    return () => { current = false; };
+    return stop;
   }, [desktop, retry]);
   if (!desktop || connection?.configured) return render(connection);
   const recovery = connection?.recovery ?? null;
+  const retryConnection = () => {
+    setError('');
+    setProgress(null);
+    setElapsed(0);
+    setChecking(true);
+    setRetry(value => value + 1);
+  };
   return <main className="connection-startup" aria-labelledby="connection-title">
-    {connection && recovery
+    {checking ? <section className="settings-modal connection-panel">
+      <h1 id="connection-title">{progress?.upgrading ? "Updating your exploration catalog" : TITLE}</h1>
+      <StartupProgressView progress={progress} elapsed={elapsed} />
+    </section> : connection && recovery
       ? recoveryMode
         ? <ConnectionForm key={`recovery-${recoveryMode}`} connection={connection} recoveryMode={recoveryMode}
             onSaved={saved => { setRecoveryMode(null); setConnection(saved); }}
             onClose={() => setRecoveryMode(null)} />
         : <StartupRecoveryPanel recovery={recovery} journalDirectory={connection.journalDirectory}
-            checking={checking} error={error}
+            error={error}
             onLocateExisting={() => { setError(''); setRecoveryMode('existing'); }}
             onCreateNew={() => { setError(''); setRecoveryMode('new'); }}
-            onRetry={() => { setError(''); setRetry(value => value + 1); }}
+            onRetry={retryConnection}
             onExit={() => void exitDataSetup()} />
       : connection
         ? <ConnectionForm connection={connection} onSaved={setConnection} onClose={exitDataSetup} />
         : <section className="settings-modal connection-panel">
           <h1 id="connection-title">{TITLE}</h1>
-          {error ? <>
+          {error && <>
             <p role="alert" className="connection-error">{error}</p>
             <div className="settings-footer">
               <button type="button" className="cancel-button" onClick={() => void exitDataSetup()}>Exit</button>
-              <button type="button" className="fit-button" onClick={() => { setError(''); setRetry(value => value + 1); }}>Try again</button>
+              <button type="button" className="fit-button" onClick={retryConnection}>Try again</button>
             </div>
-          </> : <p role="status">Checking the data connection…</p>}
+          </>}
         </section>}
   </main>;
 }
 
-function StartupRecoveryPanel({ recovery, journalDirectory, checking, error, onLocateExisting, onCreateNew, onRetry, onExit }: {
+function StartupProgressView({ progress, elapsed }: { progress: StartupProgress | null; elapsed: number }) {
+  const total = progress?.total ?? 0;
+  const completed = progress?.completed;
+  const count = total > 0 && completed != null ? Math.max(0, Math.min(completed, total)) : undefined;
+  return <div className="startup-progress">
+    {progress?.upgrading && <p>Orbitographer is preparing your existing exploration data for this version.</p>}
+    <p role="status">{progress?.phase ?? 'Checking the data connection'}…</p>
+    <progress aria-label="Current catalog preparation stage" max={total || 1} value={count} />
+    {count !== undefined && <p>{count.toLocaleString()} of {total.toLocaleString()} systems processed ({Math.floor(count / total * 100)}% of this stage)</p>}
+    {elapsed > 0 && <p className="settings-hint">Elapsed time: {Math.floor(elapsed / 60)}m {elapsed % 60}s</p>}
+    {progress?.upgrading && <p className="settings-hint">This update may take several minutes for large catalogs. Please keep Orbitographer open until it finishes.</p>}
+  </div>;
+}
+
+function StartupRecoveryPanel({ recovery, journalDirectory, error, onLocateExisting, onCreateNew, onRetry, onExit }: {
   recovery: StartupRecovery;
   journalDirectory: string;
-  checking: boolean;
   error: string;
   onLocateExisting: () => void;
   onCreateNew: () => void;
@@ -112,19 +162,18 @@ function StartupRecoveryPanel({ recovery, journalDirectory, checking, error, onL
     <p className="settings-hint">
       Your saved connection metadata and Elite Dangerous journal files have not been modified.
     </p>
-    {checking && <p role="status">Checking the saved catalog connection…</p>}
     {error && <p role="alert" className="connection-error">{error}</p>}
     <div className="connection-recovery-actions">
-      <button type="button" className="cancel-button" disabled={checking} onClick={onLocateExisting}>
+      <button type="button" className="cancel-button" onClick={onLocateExisting}>
         Locate existing catalog
       </button>
-      <button type="button" className="cancel-button" disabled={checking} onClick={onCreateNew}>
+      <button type="button" className="cancel-button" onClick={onCreateNew}>
         Create new catalog
       </button>
     </div>
     <div className="settings-footer">
-      <button type="button" className="cancel-button" disabled={checking} onClick={onExit}>Exit</button>
-      <button type="button" className="fit-button" disabled={checking} onClick={onRetry}>Try again</button>
+      <button type="button" className="cancel-button" onClick={onExit}>Exit</button>
+      <button type="button" className="fit-button" onClick={onRetry}>Try again</button>
     </div>
   </section>;
 }
@@ -153,7 +202,7 @@ export function DataConnectionDialog({ connection, onSaved, onClose, onBusyChang
       onBusyChange={value => { busy.current = value; onBusyChange(value); }} />
       : <>
         <h2 id="connection-title">{TITLE}</h2>
-        <p>The browser demo uses synthetic systems. Connect to local journals and a catalog in the Windows app.</p>
+        <p>The browser demo uses synthetic systems. Connect to local journals and a catalog in the desktop app.</p>
         <div className="settings-footer"><button type="button" className="cancel-button" onClick={onClose}>Close</button></div>
       </>}
   </dialog>;
@@ -181,8 +230,7 @@ function ConnectionForm({ connection, recoveryMode = null, onSaved, onClose, onB
   const moving = !firstRun && !recovering && databaseDirectory !== connection.databaseDirectory;
   const processing = pending !== null;
   const canSubmit = canSubmitConnection({ processing, recoveryMode, confirmReplace, journalDirectory, databaseDirectory });
-  const filePath = databaseDirectory === connection.databaseDirectory ? connection.databasePath
-    : databaseDirectory.replace(/[\\/]$/, '') + '\\orbitographer.sqlite3';
+  const filePath = formatDatabasePathPreview(databaseDirectory, connection.databaseDirectory, connection.databasePath);
   const Heading = firstRun || recovering ? 'h1' : 'h2';
 
   async function browse(value: string, change: (path: string) => void) {
@@ -260,6 +308,16 @@ function ConnectionForm({ connection, recoveryMode = null, onSaved, onClose, onB
     </div>
     {connection.effectiveJournalDirectory !== connection.journalDirectory &&
       <p className="settings-hint">Journal override in use for this session. {connection.effectiveJournalDirectory}</p>}
+    {(connection.journalCandidates?.length ?? 0) > 1 &&
+      <div className="connection-candidates" role="group" aria-label="Discovered Steam and Proton journal folders">
+        <p className="settings-hint">Multiple Steam/Proton journal folders were found. Select one or enter a custom Wine/Proton path:</p>
+        <div className="connection-candidate-list">
+          {connection.journalCandidates!.map(candidate =>
+            <button key={candidate} type="button" className="cancel-button connection-candidate-button"
+              disabled={processing} onClick={() => setJournal(candidate)}>{candidate}</button>
+          )}
+        </div>
+      </div>}
     <label htmlFor="database-directory">Database storage folder</label>
     <div className="connection-field">
       <input id="database-directory" required disabled={processing || connection.databaseOverride} spellCheck={false}

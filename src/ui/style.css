@@ -935,6 +935,8 @@ html.is-resizing-preview, html.is-resizing-preview * { cursor: row-resize !impor
 .view-info-title { margin: 0 0 var(--ob-space-2); font-family: var(--ob-font); font-size: var(--ob-text-xs); font-weight: var(--ob-weight-strong); color: var(--ob-text-secondary); }
 .view-setting { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 3px var(--ob-space-5); padding: 5px 0; }
 .view-setting.stacked { grid-template-columns: minmax(0, 1fr); }
+.view-adaptive-strength input[type="range"] { grid-column: 1 / -1; width: 100%; min-width: 0; margin: 3px 0; accent-color: var(--ob-accent); }
+.view-adaptive-strength input[type="range"]:disabled { opacity: var(--ob-disabled-opacity); cursor: not-allowed; }
 .view-setting-label { font-size: var(--ob-text-sm); color: var(--ob-text); }
 .view-setting-note { grid-column: 1 / -1; font-size: var(--ob-text-xs); color: var(--ob-text-muted); }
 .view-cache-disclosure { padding: var(--ob-space-3) var(--ob-space-6); }
@@ -1084,6 +1086,11 @@ html.is-resizing-preview, html.is-resizing-preview * { cursor: row-resize !impor
 .connection-choice input { width: auto; accent-color: var(--ob-accent); }
 .connection-panel .connection-error { color: var(--ob-error); overflow-wrap: anywhere; }
 .connection-panel .settings-hint { overflow-wrap: anywhere; }
+.connection-candidates { margin-top: var(--ob-space-4); }
+.connection-candidate-list { display: flex; flex-direction: column; gap: var(--ob-space-3); margin-top: var(--ob-space-3); }
+.connection-candidate-button { text-align: left; height: auto; padding: var(--ob-space-3) var(--ob-space-5); overflow-wrap: anywhere; font-size: var(--ob-text-xs); }
+.startup-progress progress { width: 100%; accent-color: var(--ob-accent); }
+.records-empty progress { width: 100%; accent-color: var(--ob-accent); }
 .connection-recovery-box { margin: var(--ob-space-6) 0; padding: var(--ob-space-6); border: 1px solid var(--ob-border); border-left: 3px solid var(--ob-error); border-radius: var(--ob-radius); background: var(--ob-panel-sunken); }
 .connection-recovery-heading { margin: 0 0 var(--ob-space-3); color: var(--ob-error); font-weight: var(--ob-weight-strong); font-size: var(--ob-text-md); }
 .connection-recovery-path { margin: 0 0 var(--ob-space-4); font-family: var(--ob-font-mono); font-size: var(--ob-text-xs); color: var(--ob-text); overflow-wrap: anywhere; }

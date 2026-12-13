@@ -1,0 +1,24 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "identifier": "dev.orbitographer.beta",
+  "productName": "Orbitographer Beta",
+  "mainBinaryName": "orbitographer-beta",
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "create": false,
+        "title": "Orbitographer Beta — The Living Atlas of Distant Worlds",
+        "width": 1540,
+        "height": 920,
+        "minWidth": 980,
+        "minHeight": 620,
+        "backgroundColor": "#090e18",
+        "resizable": true
+      }
+    ]
+  },
+  "bundle": {
+    "icon": ["icons/icon.png", "icons/16x16.png", "icons/32x32.png"]
+  }
+}

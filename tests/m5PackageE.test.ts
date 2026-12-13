@@ -77,10 +77,10 @@ test('ORR-086: Fit System is a camera-only, accessible scene control distinct fr
   assert.doesNotMatch(fit, /clock|select\(|onSelect|warp/);
   const flight = scene.slice(scene.indexOf('const startScanOverviewFlight'), scene.indexOf('// Scale-mode changes only rewrite'));
   assert.match(flight, /trackedId = null/);
-  assert.match(flight, /systemFitDistance\(\)/);
+  assert.match(flight, /systemFit\(chooseOrientation\)/);
   assert.doesNotMatch(flight, /clock =|selectedRef\.current =/);
   // Overview arrival restores a finite near/far range.
-  assert.match(scene, /if \(flight\.bodyId === null && !flight\.group\) \{[\s\S]{0,400}camera\.near = 0\.1;/);
+  assert.match(scene, /if \(flight\.bodyId === null && !flight\.group\) \{[\s\S]{0,400}camera\.near = Math\.max\(1e-10, Math\.min\(0\.1, flight\.standoff \* 1e-3\)\);/);
 });
 
 test('ORR-086: overview distance frames the reach for wide, narrow and tiny windows', () => {

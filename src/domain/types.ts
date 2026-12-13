@@ -93,12 +93,16 @@ export interface ImportReport {
   deferredJournalFiles?: number;
   restartedJournalFiles?: number;
   discoveryIndexRebuilt: boolean;
+  /** Versioned import changed catalog data, even without new journal events. */
+  catalogMigrationChanged?: boolean;
   /** Present only when the one-time historical coordinate backfill ran. */
   coordinateBackfill?: CoordinateBackfillReport;
   /** Issue #178: the latest eligible planet/moon Scan read from appended
    * journal lines (never from a replay or a re-read file). Committed when
    * the report arrives; whether it is live activity is decided by the caller. */
   latestPlanetScan?: LiveBodyScan;
+  /** #199: latest committed live Scan of a newly catalogued physical star or world. */
+  latestDiscoveryScan?: LiveBodyScan;
 }
 
 /** Exact scanned-body identity; the 64-bit address stays decimal text. */
@@ -178,6 +182,13 @@ export function canSubmitConnection(options: {
   return true;
 }
 
+export interface StartupProgress {
+  phase: string;
+  upgrading: boolean;
+  completed: number | null;
+  total: number | null;
+}
+
 export interface DataConnection {
   configured: boolean;
   journalDirectory: string;
@@ -185,6 +196,7 @@ export interface DataConnection {
   databasePath: string;
   effectiveJournalDirectory: string;
   databaseOverride: boolean;
+  journalCandidates?: string[];
   recovery?: StartupRecovery;
 }
 export interface CoordinateBackfillReport {

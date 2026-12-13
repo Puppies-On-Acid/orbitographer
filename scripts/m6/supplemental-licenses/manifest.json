@@ -29,6 +29,20 @@
       "version": "0.38.0",
       "file": "selectors-0.38.0.LICENSE.txt",
       "source": "Canonical MPL-2.0 text copied from cssparser's sibling public repository servo/rust-cssparser LICENSE, SHA-1 blob 14e2f777f6c395e7e04ab4aa306bbcc4b0c1120e; byte-for-byte compared 2026-11-24. The selectors crate declares MPL-2.0 and its pinned upstream servo/stylo revision does not supply a licence file."
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "dlopen2",
+      "version": "0.8.2",
+      "file": "dlopen2-0.8.2.LICENSE.txt",
+      "source": "https://github.com/OpenByteDev/dlopen2/blob/cc80e4a0a90d499b677fdf7743699b4b3a43a989/LICENSE (commit recorded in the crate's .cargo_vcs_info.json; workspace root licence omitted from subcrate tarball)"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "libappindicator-sys",
+      "version": "0.9.0",
+      "file": "libappindicator-sys-0.9.0.LICENSE.txt",
+      "source": "https://github.com/tauri-apps/libappindicator-rs/blob/eafd1e3682a1247f595410266091e9684021cb6f/LICENSE-MIT (commit recorded in the crate's .cargo_vcs_info.json; byte-for-byte compared with sibling crate libappindicator 0.9.0)"
     }
   ]
 }

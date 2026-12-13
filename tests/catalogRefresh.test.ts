@@ -59,6 +59,8 @@ test('#176: every committed change kind publishes; a missing report does not', (
   assert.equal(importChangedCatalog(report(1)), true);
   assert.equal(importChangedCatalog(report(0, { restartedJournalFiles: 1 })), true);
   assert.equal(importChangedCatalog(report(0, { discoveryIndexRebuilt: true })), true);
+  assert.equal(importChangedCatalog(report(0, { catalogMigrationChanged: true })), true);
+  assert.equal(importChangedCatalog(report(0, { catalogMigrationChanged: false })), false);
   // The one-time coordinate backfill can insert systems with no new events (R176 F3).
   assert.equal(importChangedCatalog(report(0, { coordinateBackfill: { filesScanned: 1, bytesScanned: 10, travelEvents: 1,
     validPositions: 1, invalidPositions: 0, missingPositions: 0, elapsedMs: 1 } })), true);

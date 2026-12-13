@@ -294,6 +294,266 @@ fn changing_journal_folder_preserves_history_and_override_precedence() {
     assert_eq!(catalog::get_setting(&path, "current_address").unwrap().as_deref(), Some(ADDRESS));
 }
 
+#[cfg(unix)]
+#[test]
+fn failed_atomic_config_replacement_removes_the_unpublished_copy_unix() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new();
+    let storage = f.storage();
+    let original = f.connect(&storage).database_path;
+    let config = fs::read(f.setup_file()).unwrap();
+    // Make the config directory read-only so NamedTempFile::new_in fails (non-root).
+    fs::set_permissions(&f.config, fs::Permissions::from_mode(0o500)).unwrap();
+    let probe = NamedTempFile::new_in(&f.config);
+    if probe.is_ok() {
+        // Running as root bypasses mode 0o500; restore permissions and skip assertion.
+        let _ = fs::set_permissions(&f.config, fs::Permissions::from_mode(0o700));
+        return;
+    }
+    let failure = storage.apply(&f.journal, &f.moved, false, false).unwrap_err().to_string();
+    fs::set_permissions(&f.config, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(!failure.is_empty());
+    assert_eq!(storage.connection().unwrap().database_path, original);
+    assert_eq!(fs::read(f.setup_file()).unwrap(), config);
+    assert!(!f.moved.join(DATABASE_NAME).exists());
+    assert!(original.exists());
+}
+
+#[test]
+fn parse_steam_library_folders_handles_modern_legacy_escaped_and_rejects_relative() {
+    let vdf = r#"
+"libraryfolders"
+{
+    // comment line
+    "0"
+    {
+        "path"		"/home/.../.local/share/Steam"
+        "label"		""
+    }
+    "1"
+    {
+        "path"		"/mnt/nvme/Steam Library/Games"
+    }
+    "2"		"/media/cmdr/My \"Drive\"/SteamLibrary"
+    "3"		"relative/should/be/ignored"
+    "4"		"C:\\Windows\\NotPosix"
+}
+"#;
+    let parsed = parse_steam_library_folders(vdf);
+    assert_eq!(
+        parsed,
+        vec![
+            PathBuf::from("/home/.../.local/share/Steam"),
+            PathBuf::from("/mnt/nvme/Steam Library/Games"),
+            PathBuf::from("/media/cmdr/My \"Drive\"/SteamLibrary"),
+        ]
+    );
+}
+
+#[test]
+fn linux_proton_discovery_handles_single_flatpak_extra_library_and_ambiguity() {
+    let root = tempfile::tempdir().unwrap();
+    let home = canonical_display(root.path()).unwrap();
+
+    // 0 candidates: falls back to editable conventional primary Steam Proton path
+    let (default_none, cands_none) = discover_linux_journal_candidates(&home);
+    assert!(cands_none.is_empty());
+    assert_eq!(default_none, proton_journal_subpath(&home.join(".local/share/Steam")));
+
+    // Single native Steam Proton candidate: auto-selected unambiguously
+    let steam_root = home.join(".local/share/Steam");
+    let steam_journals = proton_journal_subpath(&steam_root);
+    fs::create_dir_all(&steam_journals).unwrap();
+    #[cfg(unix)]
+    {
+        // Symlinked alias (~/.steam/steam -> ~/.local/share/Steam) must deduplicate to ONE candidate
+        fs::create_dir_all(home.join(".steam")).unwrap();
+        std::os::unix::fs::symlink(&steam_root, home.join(".steam/steam")).unwrap();
+    }
+    let (default_one, cands_one) = discover_linux_journal_candidates(&home);
+    assert_eq!(cands_one.len(), 1);
+    assert_eq!(default_one, canonical_display(&steam_journals).unwrap());
+
+    // Add a second distinct candidate via Flatpak Steam -> must NOT silently guess
+    let flatpak_journals = proton_journal_subpath(&home.join(".var/app/com.valvesoftware.Steam/.local/share/Steam"));
+    fs::create_dir_all(&flatpak_journals).unwrap();
+    let (default_multi, cands_multi) = discover_linux_journal_candidates(&home);
+    assert_eq!(cands_multi.len(), 2);
+    assert_eq!(default_multi, PathBuf::new(), "ambiguous multiple candidates must not silently pick one");
+
+    // Additional Steam library via libraryfolders.vdf (POSIX absolute paths on Unix)
+    #[cfg(unix)]
+    {
+        let extra_lib = home.join("External Games/Steam Library");
+        let extra_journals = proton_journal_subpath(&extra_lib);
+        fs::create_dir_all(&extra_journals).unwrap();
+        fs::create_dir_all(steam_root.join("steamapps")).unwrap();
+        let vdf = format!(
+            "\"libraryfolders\"\n{{\n  \"0\"\n  {{\n    \"path\" \"{}\"\n  }}\n  \"1\"\n  {{\n    \"path\" \"{}\"\n  }}\n}}\n",
+            steam_root.display(),
+            extra_lib.display()
+        );
+        fs::write(steam_root.join("steamapps/libraryfolders.vdf"), vdf).unwrap();
+        let (default_three, cands_three) = discover_linux_journal_candidates(&home);
+        assert_eq!(cands_three.len(), 3);
+        assert_eq!(default_three, PathBuf::new());
+        assert!(cands_three.contains(&canonical_display(&extra_journals).unwrap()));
+    }
+}
+
+#[test]
+fn manual_custom_wine_prefix_with_spaces_reads_journals_without_modifying_them() {
+    let f = Fixture::new();
+    let wine_journals = f
+        .moved
+        .join("Custom Wine Prefix")
+        .join("drive_c")
+        .join("users")
+        .join("cmdr")
+        .join("Saved Games")
+        .join("Frontier Developments")
+        .join("Elite Dangerous");
+    fs::create_dir_all(&wine_journals).unwrap();
+    let log_path = wine_journals.join("Journal.2026-12-07T120000.01.log");
+    let raw = format!(
+        "{{\"timestamp\":\"2026-12-07T12:00:00Z\",\"event\":\"Location\",\"StarSystem\":\"Linux Prefix\",\"SystemAddress\":{ADDRESS},\"StarPos\":[10,20,30]}}\n"
+    );
+    fs::write(&log_path, &raw).unwrap();
+    let before = fs::read(&log_path).unwrap();
+
+    // Ambiguous candidates force explicit selection until the user enters a path
+    let storage = DataStorage::with_paths_and_candidates(
+        f.config.clone(),
+        f.default_db.clone(),
+        PathBuf::new(),
+        vec![f.journal.clone(), wine_journals.clone()],
+        None,
+        None,
+    );
+    let initial = storage.connection().unwrap();
+    assert!(!initial.configured);
+    assert_eq!(initial.journal_candidates.len(), 2);
+    assert!(storage.apply(Path::new(""), &f.default_db, false, false).is_err());
+
+    let connected = storage.apply(&wine_journals, &f.default_db, false, false).unwrap();
+    assert!(connected.configured);
+    assert_eq!(import(&storage).processed_events, 1);
+    assert_eq!(fs::read(&log_path).unwrap(), before, "journal files must stay strictly read-only");
+    assert_eq!(catalog::get_setting(&connected.database_path, "current_address").unwrap().as_deref(), Some(ADDRESS));
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_symlinks_inaccessible_journals_and_private_config_permissions_behave_safely() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new();
+    let link_journal = f.moved.join("linked journal");
+    fs::create_dir_all(&f.moved).unwrap();
+    std::os::unix::fs::symlink(&f.journal, &link_journal).unwrap();
+    f.journal();
+
+    let storage = f.storage();
+    assert!(!storage.connection().unwrap().configured);
+    // Newly created config directory is owner-only (0700) on Unix
+    let mode = fs::metadata(&f.config).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o700);
+
+    // Symlinked journal directory resolves canonically and imports cleanly
+    let connected = storage.apply(&link_journal, &f.default_db, false, false).unwrap();
+    assert_eq!(connected.journal_directory, f.journal);
+    assert_eq!(import(&storage).processed_events, 2);
+
+    // Inaccessible directory (0000) is rejected cleanly when non-root
+    let locked_dir = f.moved.join("no-access");
+    fs::create_dir(&locked_dir).unwrap();
+    fs::set_permissions(&locked_dir, fs::Permissions::from_mode(0o000)).unwrap();
+    let readable = fs::read_dir(&locked_dir).is_ok();
+    if !readable {
+        let err = storage.apply(&locked_dir, &f.default_db, false, false).unwrap_err().to_string();
+        assert!(err.contains("Cannot read the journal folder"), "{err}");
+    }
+    let _ = fs::set_permissions(&locked_dir, fs::Permissions::from_mode(0o700));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_vdf_discovery_skips_fifo_and_oversized_and_follows_legitimate_symlinks() {
+    use std::{ffi::CString, os::unix::ffi::OsStrExt};
+    let root = tempfile::tempdir().unwrap();
+    let home = canonical_display(root.path()).unwrap();
+
+    // Create a real POSIX FIFO at steamapps/libraryfolders.vdf (must NOT block!).
+    let steam_root = home.join(".local/share/Steam");
+    fs::create_dir_all(steam_root.join("steamapps")).unwrap();
+    fs::create_dir_all(steam_root.join("config")).unwrap();
+    let fifo_path = steam_root.join("steamapps/libraryfolders.vdf");
+    let c_fifo = CString::new(fifo_path.as_os_str().as_bytes()).unwrap();
+    // SAFETY: `c_fifo` is a valid NUL-terminated path inside our disposable tempdir.
+    assert_eq!(unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) }, 0, "mkfifo failed");
+
+    // Create a legitimate symlinked config/libraryfolders.vdf pointing to a regular VDF file.
+    let extra_lib = home.join("External/SteamLibrary");
+    let extra_journals = proton_journal_subpath(&extra_lib);
+    fs::create_dir_all(&extra_journals).unwrap();
+    let real_vdf = home.join("real-libraryfolders.vdf");
+    let vdf_text =
+        format!("\"libraryfolders\"\n{{\n  \"0\"\n  {{\n    \"path\" \"{}\"\n  }}\n}}\n", extra_lib.display());
+    fs::write(&real_vdf, vdf_text).unwrap();
+    std::os::unix::fs::symlink(&real_vdf, steam_root.join("config/libraryfolders.vdf")).unwrap();
+
+    // Create an oversized regular VDF (> MAX_VDF_BYTES) under ~/.steam/debian-installation.
+    let debian_root = home.join(".steam/debian-installation");
+    fs::create_dir_all(debian_root.join("steamapps")).unwrap();
+    let huge_vdf = " ".repeat(MAX_VDF_BYTES + 1024);
+    fs::write(debian_root.join("steamapps/libraryfolders.vdf"), huge_vdf).unwrap();
+
+    // Run discovery in a worker thread with a hard 2-second timeout to prove FIFO never blocks.
+    let (tx, rx) = std::sync::mpsc::channel();
+    let home_clone = home.clone();
+    std::thread::spawn(move || {
+        let _ = tx.send(discover_linux_journal_candidates(&home_clone));
+    });
+    let (default, candidates) =
+        rx.recv_timeout(Duration::from_secs(2)).expect("Steam VDF discovery must never block on a FIFO");
+    assert_eq!(candidates, vec![canonical_display(&extra_journals).unwrap()]);
+    assert_eq!(default, canonical_display(&extra_journals).unwrap());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_private_config_dir_validates_safety_without_modifying_parent_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let base = canonical_display(temp.path()).unwrap();
+    let parent = base.join("xdg-config-parent");
+    fs::create_dir(&parent).unwrap();
+    fs::set_permissions(&parent, fs::Permissions::from_mode(0o755)).unwrap();
+
+    // 1. Creating app-owned config leaf sets 0700 on leaf and never chmods parent.
+    let config_dir = parent.join("orbitographer");
+    let storage = DataStorage::with_paths(config_dir.clone(), base.join("db"), base.join("journals"), None, None);
+    assert!(!storage.connection().unwrap().configured);
+    assert_eq!(fs::metadata(&config_dir).unwrap().permissions().mode() & 0o777, 0o700);
+    assert_eq!(fs::metadata(&parent).unwrap().permissions().mode() & 0o777, 0o755);
+    drop(storage);
+
+    // 2. Group/world-writable pre-existing config directory fails closed.
+    let unsafe_dir = parent.join("world-writable");
+    fs::create_dir(&unsafe_dir).unwrap();
+    fs::set_permissions(&unsafe_dir, fs::Permissions::from_mode(0o777)).unwrap();
+    let bad_storage = DataStorage::with_paths(unsafe_dir, base.join("db2"), base.join("journals"), None, None);
+    assert!(bad_storage.connection().is_err());
+
+    // 3. Symlinked config directory fails closed.
+    let target_dir = parent.join("real-target");
+    fs::create_dir(&target_dir).unwrap();
+    fs::set_permissions(&target_dir, fs::Permissions::from_mode(0o700)).unwrap();
+    let link_dir = parent.join("symlink-config");
+    std::os::unix::fs::symlink(&target_dir, &link_dir).unwrap();
+    let link_storage = DataStorage::with_paths(link_dir, base.join("db3"), base.join("journals"), None, None);
+    assert!(link_storage.connection().is_err());
+}
+
 #[test]
 fn recovery_locate_moved_catalog_requires_confirmation_and_preserves_data() {
     let f = Fixture::new();
@@ -598,4 +858,30 @@ fn recovery_preserves_backups_rejects_wrong_schema_and_keeps_normal_reinstall_re
     assert!(created.configured);
     assert_eq!(fs::read(&path).unwrap(), wrong_bytes);
     assert_eq!(fs::read(&backup_path).unwrap(), backup_bytes);
+}
+
+#[test]
+fn startup_progress_snapshot_is_independent_of_the_session_lock() {
+    let f = Fixture::new();
+    let storage = f.storage();
+    assert!(storage.startup_progress().is_none());
+    let session = storage.session.write().unwrap();
+    storage.report_startup(catalog::StartupProgress::stage("Rebuilding body classifications", true));
+    storage.report_startup(catalog::StartupProgress::systems(32, 100));
+    let snapshot = std::thread::scope(|scope| {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let storage = &storage;
+        scope.spawn(move || {
+            let _ = sender.send(storage.startup_progress());
+        });
+        let result = receiver.recv_timeout(Duration::from_secs(2));
+        drop(session);
+        result.unwrap().unwrap()
+    });
+    assert_eq!((snapshot.completed, snapshot.total), (Some(32), Some(100)));
+    storage.report_startup(catalog::StartupProgress::stage("Finalizing catalog preparation", false));
+    assert!(storage.startup_progress().unwrap().upgrading);
+    *storage.startup_progress.lock().unwrap() = None;
+    assert!(!storage.connection().unwrap().configured);
+    assert!(storage.startup_progress().is_none());
 }

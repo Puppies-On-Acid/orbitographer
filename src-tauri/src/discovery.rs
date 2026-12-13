@@ -1108,7 +1108,13 @@ fn analyze(bodies: &[Body]) -> Matches {
 /// Mark writes transactionally (including journal SAVEPOINT rollback).
 /// Separate from per-body A1 triggers; work is drained once per affected
 /// system before publishing the import transaction, never per scan/frame.
-pub fn ensure(conn: &Connection, body_facets_rebuilt: bool) -> rusqlite::Result<()> {
+pub fn ensure(
+    conn: &Connection,
+    body_facets_rebuilt: bool,
+    report: &mut dyn FnMut(crate::catalog::StartupProgress),
+) -> rusqlite::Result<()> {
+    use crate::catalog::StartupProgress;
+    report(StartupProgress::stage("Preparing discovery indexes", false));
     let existed: bool = conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='discovery_dirty_systems')",
         [],
@@ -1140,6 +1146,7 @@ pub fn ensure(conn: &Connection, body_facets_rebuilt: bool) -> rusqlite::Result<
         |row| row.get(0),
     )?;
     if !existed || version.as_deref() != Some(VERSION) || triggers != TRIGGERS.len() as i64 || body_facets_rebuilt {
+        report(StartupProgress::stage("Preparing system discovery rebuild", true));
         conn.execute_batch(
             "DROP TRIGGER IF EXISTS discovery_dirty_insert;
              DROP TRIGGER IF EXISTS discovery_dirty_update;
@@ -1167,10 +1174,11 @@ pub fn ensure(conn: &Connection, body_facets_rebuilt: bool) -> rusqlite::Result<
             [VERSION],
         )?;
     }
-    refresh_dirty(conn, &mut |_, _| {})?;
+    report(StartupProgress::stage("Checking pending system discoveries", false));
+    refresh_dirty(conn, &mut |done, total| report(StartupProgress::systems(done, total)))?;
     // Issue #102: GGG facets have their own marker so adding them does not
     // force a full relationship rebuild; the backfill reads giants only.
-    green_gas_giant::backfill(conn)
+    green_gas_giant::backfill(conn, report)
 }
 
 pub(crate) fn load_bodies(conn: &Connection, address: &str) -> rusqlite::Result<Vec<Body>> {
@@ -1741,7 +1749,7 @@ mod tests {
         )
         .unwrap();
         let tx = conn.transaction().unwrap();
-        ensure(&tx, false).unwrap();
+        ensure(&tx, false, &mut |_| {}).unwrap();
         // Repeated insert/update in a single transaction, including a
         // previously dirty address and OLD == NEW on the UPDATE trigger.
         let address = "18446744073709551615";
@@ -1797,7 +1805,7 @@ mod tests {
         .unwrap();
         conn.execute("INSERT INTO body_facets VALUES(?1,2,'discovery:tiny')", [address]).unwrap();
         let tx = conn.transaction().unwrap();
-        ensure(&tx, false).unwrap();
+        ensure(&tx, false, &mut |_| {}).unwrap();
         tx.commit().unwrap();
         let tx = conn.transaction().unwrap();
         tx.execute(
@@ -1847,7 +1855,7 @@ mod tests {
         // facets are rebuilt from cached scans, preserving the A1 facet.
         let tx = conn.transaction().unwrap();
         tx.execute_batch("DROP TRIGGER discovery_dirty_update;").unwrap();
-        ensure(&tx, false).unwrap();
+        ensure(&tx, false, &mut |_| {}).unwrap();
         let repaired: i64 = tx
             .query_row(
                 "SELECT COUNT(*) FROM body_facets WHERE system_address=?1 AND body_id=2
@@ -1864,7 +1872,7 @@ mod tests {
         let tx = conn.transaction().unwrap();
         tx.execute("UPDATE settings SET value='2' WHERE key='discovery_relationship_version'", []).unwrap();
         tx.execute("INSERT INTO body_facets VALUES(?1,2,'discovery:rel_shepherd')", [address]).unwrap();
-        ensure(&tx, false).unwrap();
+        ensure(&tx, false, &mut |_| {}).unwrap();
         let obsolete: i64 = tx
             .query_row(
                 "SELECT COUNT(*) FROM body_facets WHERE system_address=?1 AND facet='discovery:rel_shepherd'",

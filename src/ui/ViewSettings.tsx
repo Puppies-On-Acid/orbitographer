@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { BodySizeMode, DistanceMode } from '../domain/displayScale.ts';
+import { adaptiveScaleCalibration, MIN_ADAPTIVE_STRENGTH, MAX_ADAPTIVE_STRENGTH, DEFAULT_ADAPTIVE_STRENGTH } from '../domain/adaptiveBodyScale.ts';
 import type { SystemOrientation } from '../domain/systemOrientation.ts';
 import type { CameraRotationMode } from '../domain/orbitNavigation.ts';
 import type { RecordBadgeMode } from '../domain/galacticRecords.ts';
@@ -52,6 +53,10 @@ type Props = {
   onDistanceMode: (mode: DistanceMode) => void;
   bodySizeMode: BodySizeMode;
   onBodySizeMode: (mode: BodySizeMode) => void;
+  adaptiveBodyScaling: boolean;
+  onAdaptiveBodyScaling: (value: boolean) => void;
+  adaptiveStrength: number;
+  onAdaptiveStrength: (value: number) => void;
   showOrbitLines: boolean;
   onShowOrbitLines: (visible: boolean) => void;
   showBodyLabels: boolean;
@@ -118,6 +123,27 @@ function Switch({ setting, label, checked, onChange, title, stateText, disabled 
       </span>
       <span className="view-switch-track" aria-hidden="true"><span className="view-switch-thumb" /></span>
     </button>
+  </div>;
+}
+
+function AdaptiveStrength({ value, onChange, disabled, note }: {
+  value: number; onChange: (value: number) => void; disabled: boolean; note: string;
+}) {
+  const id = useId();
+  const calibration = adaptiveScaleCalibration(value);
+  const anchor = value === 0 ? 'Subtle' : value === 25 ? 'Moderate' :
+    value === DEFAULT_ADAPTIVE_STRENGTH ? 'Enhanced' : value === 75 ? 'Strong' : value === 100 ? 'Maximum' : '';
+  const valueText = anchor ? `${value}% · ${anchor}` : `${value}%`;
+  const targets = `Distant diameter targets: ${Math.round(calibration.nominal * 2)}–${Math.round(calibration.spacious * 2)} CSS px, before clearance limits.`;
+  return <div className="view-dependent">
+    <div className="view-setting view-adaptive-strength" data-view-setting="adaptive-strength">
+      <label className="view-setting-label" htmlFor={id}>Scaling strength</label>
+      <span className="view-setting-value" aria-hidden="true">{valueText}</span>
+      <input id={id} type="range" min={MIN_ADAPTIVE_STRENGTH} max={MAX_ADAPTIVE_STRENGTH} step={1}
+        value={value} disabled={disabled} aria-valuetext={valueText} aria-describedby={id + '-note'}
+        onChange={event => onChange(event.currentTarget.valueAsNumber)} />
+      <span className="view-setting-note" id={id + '-note'}>{disabled ? note : targets + ' Close-up sizes are unchanged.'}</span>
+    </div>
   </div>;
 }
 
@@ -260,7 +286,7 @@ export function ViewSettings(props: Props) {
   const texture = effectiveTextureQuality(props.textureQuality, props.highQualityAvailable);
   const low = texture === 'low';
   const lowNote = featureInactiveNote('atmospheres', 'low');
-  const physicalScale = props.distanceMode === 'linear' && props.bodySizeMode === 'real';
+  const physicalScale = props.distanceMode === 'linear' && props.bodySizeMode === 'real' && !props.adaptiveBodyScaling;
   const orientationLabel = props.orientation.kind === 'sol-j2000-ecliptic' ? 'J2000 ecliptic plane'
     : props.orientation.kind === 'illustrative' ? 'Illustrative plane tilt' : 'Unknown plane tilt';
 
@@ -336,6 +362,14 @@ export function ViewSettings(props: Props) {
             { value: 'exaggerated', label: 'Enlarged', title: 'Exaggerated (EXAG): enlarge small bodies for easier viewing' },
             { value: 'real', label: 'True size', title: 'Physical (REAL) body and ring radii (known journal sizes only)' }
           ]} />
+        <Switch setting="adaptive-body-scaling" label="Adaptive body scaling (NLIPS)" checked={props.adaptiveBodyScaling}
+          onChange={props.onAdaptiveBodyScaling} disabled={props.systemMap}
+          disabledNote="Applies only to the 3D orrery"
+          stateText={props.adaptiveBodyScaling ? 'Distant planets and moons may be enlarged; not physically to scale' : 'Use baseline body sizes at every zoom'}
+          title="Keep small distant planets and moons visible with smooth, bounded visual enlargement. Orbital positions and physical calculations are unchanged. Some crowded or unsupported bodies retain their baseline size." />
+        <AdaptiveStrength value={props.adaptiveStrength} onChange={props.onAdaptiveStrength}
+          disabled={!props.adaptiveBodyScaling || !!props.systemMap}
+          note={props.systemMap ? 'Applies only to the 3D orrery' : 'Enable adaptive body scaling to adjust strength.'} />
         <Segmented setting="planet-illumination" label="Planet illumination" value={planetMode} onChange={setPlanetDisplayMode}
           options={[
             { value: 'exploration', label: 'Exploration', title: 'Exploration reveals dim planetary materials with adaptive neutral visibility assistance. Both views share this setting; scientific values are unchanged.' },
@@ -369,7 +403,7 @@ export function ViewSettings(props: Props) {
         <Switch setting="auto-inspect" label="Automatically inspect scanned and mapped bodies" checked={props.autoInspectScans}
           onChange={props.onAutoInspectScans}
           stateText={props.autoInspectScans ? 'New planet and moon scans and mappings open in the inspector' : 'The inspector changes only when you choose a body'}
-          title="While following your current Elite system, select each newly scanned or surface-mapped planet or moon in the Body Inspector. The camera never moves for a scan, whether this is on or off." />
+          title="While following your current Elite system, select each newly scanned or surface-mapped planet or moon in the Body Inspector. New body discoveries independently fit the 3D system; surface mapping only changes inspection. This option controls selection, not camera fitting." />
       </Group>
       <Group title="Performance & quality" hint="Presets change only rendering cost; orbits, positions, lighting and journal data are unchanged." {...group('performance')}>
         <div className="view-setting view-presets" data-view-setting="preset" data-preset={activePreset}>

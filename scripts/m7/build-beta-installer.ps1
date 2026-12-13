@@ -136,9 +136,10 @@ try {
     $rust = (& rustc.exe -Vv | Out-String).Trim()
     if ($LASTEXITCODE -ne 0) { throw "Unable to inspect Rust toolchain." }
     $wantNode = (Get-Content -Raw -LiteralPath ".\.node-version").Trim()
-    $wantNpm = [string]$package.engines.npm
+    if ($package.packageManager -notmatch '^npm@([0-9]+\.[0-9]+\.[0-9]+)$') { throw "packageManager must pin an exact npm version." }
+    $wantNpm = $Matches[1]
     $wantRust = ([regex]::Match((Get-Content -Raw -LiteralPath ".\rust-toolchain.toml"), 'channel\s*=\s*"([^"]+)"')).Groups[1].Value
-    $rustVersion = ([regex]::Match($rust, '(?m)^rustc\s+([0-9]+\.[0-9]+\.[0-9]+)\b')).Groups[1].Value
+    $rustVersion = ([regex]::Match($rust, '(?m)^rustc\s+(\S+)')).Groups[1].Value
     $rustHost = ([regex]::Match($rust, '(?m)^host:\s+(\S+)')).Groups[1].Value
     Write-BuildLine ("Detected toolchains: Node " + $node + ", npm " + $npm +
         ", rustc " + $rustVersion + ", host " + $rustHost)

@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { liveScanSelection } from '../src/domain/liveScan.ts';
+import { liveDiscoveryFit, liveScanSelection } from '../src/domain/liveScan.ts';
 
 const address = '18446744073709550001';
 const scan = { systemAddress: address, bodyId: 5, timestamp: '2026-12-06T10:03:00Z', event: 'Scan' as const };
@@ -47,11 +47,11 @@ test('#178 A: the app wires scan selection without camera movement or history st
   assert.match(app, /if \(busy\) sessionPrimedRef\.current = false;/);
 });
 
-test('#178 A: a newly scanned body never repositions the camera (no automatic scan overview)', () => {
+test('#199: scene rebuilds do not trigger a discovery fit; explicit requests use the shared flight', () => {
   const scene = readFileSync(new URL('../src/rendering/OrreryScene.tsx', import.meta.url), 'utf8');
-  // Owner decision: no newly scanned body (star or world) repositions the camera.
+  // The discovery report is separate from the scene rebuild and selection intent.
   assert.doesNotMatch(scene, /hasNewPositionedBody/);
-  assert.equal(scene.match(/startScanOverviewFlight\(\)/g)?.length, 1, 'only Fit System starts the overview flight');
+  assert.equal(scene.match(/startScanOverviewFlight\(\)/g)?.length, 1, 'explicit and automatic requests share the Fit System command');
   assert.match(scene, /if \(!previousScene\) fitView\(\);/);
   // The scan selection itself is observe-only (no follow release, no flight).
   assert.match(scene, /const observe = \(id: number \| null\) => \{\s*select\(id, false\);\s*dirty = true;\s*\};/);
@@ -65,11 +65,23 @@ test('#178 A: a completed surface mapping selects its body under the same safegu
   assert.equal(liveScanSelection({ ...base, scan: mapping, lastManualSelectionMs: Date.parse(mapping.timestamp) + 1500 }), null);
 });
 
-test('#178 A: the View Settings option gates selection only; no scan path moves the camera', () => {
+test('#199: the View Settings option gates selection only; discovery fits are independent', () => {
   const app = readFileSync(new URL('../src/ui/App.tsx', import.meta.url), 'utf8');
   assert.match(app, /const scanned = \(snapshot: SystemSnapshot\) => !autoInspectRef\.current \? null : liveScanSelection\(/);
   const settings = readFileSync(new URL('../src/ui/ViewSettings.tsx', import.meta.url), 'utf8');
   assert.match(settings, /<Switch setting="auto-inspect" label="Automatically inspect scanned and mapped bodies" checked=\{props\.autoInspectScans\}/);
   const scene = readFileSync(new URL('../src/rendering/OrreryScene.tsx', import.meta.url), 'utf8');
   assert.doesNotMatch(scene, /autoInspect/, 'the camera never depends on the option');
+  assert.match(app, /liveDiscoveryFit\(\{ scan: report\?\.latestDiscoveryScan, primed,/);
+  assert.match(app, /manualCameraRevisionRef\.current !== cameraRevision/);
+});
+
+test('#199: discovery fit shares exact identity and live guards, but never fits mapping', () => {
+  assert.equal(liveDiscoveryFit(base), 5);
+  assert.equal(liveDiscoveryFit({ ...base, scan: { ...scan, event: 'SAAScanComplete' } }), null);
+  assert.equal(liveDiscoveryFit({ ...base, primed: false }), null);
+  assert.equal(liveDiscoveryFit({ ...base, following: false }), null);
+  assert.equal(liveDiscoveryFit({ ...base, currentAddress: '18446744073709550002' }), null);
+  assert.equal(liveDiscoveryFit({ ...base, bodyIds: [0, 3] }), null);
+  assert.equal(liveDiscoveryFit({ ...base, lastManualSelectionMs: Date.parse(scan.timestamp) + 1500 }), null);
 });

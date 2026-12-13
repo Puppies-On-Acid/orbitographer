@@ -52,6 +52,7 @@ pub struct DataConnection {
     pub database_path: PathBuf,
     pub effective_journal_directory: PathBuf,
     pub database_override: bool,
+    pub journal_candidates: Vec<PathBuf>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recovery: Option<StartupRecovery>,
 }
@@ -78,21 +79,208 @@ pub struct DataStorage {
     config_dir: PathBuf,
     default_database_dir: PathBuf,
     default_journal: PathBuf,
+    journal_candidates: Vec<PathBuf>,
     database_override: Option<PathBuf>,
     journal_override: Option<PathBuf>,
     // Held for the process lifetime. Per-catalog leases also cover profiles
     // that independently select the same SQLite file, including aliases.
     profile_lease: Mutex<Option<File>>,
     session: RwLock<Session>,
+    // Independent of the session and SQLite locks held throughout bootstrap.
+    startup_progress: Mutex<Option<catalog::StartupProgress>>,
     operation: Mutex<Option<Arc<AtomicU8>>>,
 }
 
-pub fn default_journal_directory() -> Result<PathBuf> {
-    Ok(dirs::home_dir()
-        .ok_or("Cannot resolve the Windows user profile.")?
+#[cfg(any(target_os = "linux", test))]
+const ELITE_PROTON_APP_ID: &str = "359320";
+#[cfg(any(target_os = "linux", test))]
+const MAX_VDF_BYTES: usize = 256 * 1024;
+#[cfg(any(target_os = "linux", test))]
+const MAX_STEAM_LIBRARIES: usize = 64;
+
+#[cfg(any(target_os = "linux", test))]
+fn proton_journal_subpath(steam_library: &Path) -> PathBuf {
+    steam_library
+        .join("steamapps")
+        .join("compatdata")
+        .join(ELITE_PROTON_APP_ID)
+        .join("pfx")
+        .join("drive_c")
+        .join("users")
+        .join("steamuser")
         .join("Saved Games")
         .join("Frontier Developments")
-        .join("Elite Dangerous"))
+        .join("Elite Dangerous")
+}
+
+/// Bounded parser for Valve KeyValues `libraryfolders.vdf` (both modern
+/// `"path" "..."` and legacy numeric `"1" "/path"` layouts). Rejects relative
+/// paths and caps output so discovery never performs unbounded filesystem scans.
+#[cfg(any(target_os = "linux", test))]
+fn parse_steam_library_folders(content: &str) -> Vec<PathBuf> {
+    let mut libraries = Vec::new();
+    for line in content.lines() {
+        if libraries.len() >= MAX_STEAM_LIBRARIES {
+            break;
+        }
+        let mut tokens = Vec::with_capacity(2);
+        let mut chars = line.chars().peekable();
+        while let Some(ch) = chars.next() {
+            if ch == '/' && chars.peek() == Some(&'/') {
+                break;
+            }
+            if ch == '"' {
+                let mut value = String::new();
+                while let Some(next) = chars.next() {
+                    if next == '\\' {
+                        if let Some(escaped) = chars.next() {
+                            value.push(escaped);
+                        }
+                    } else if next == '"' {
+                        break;
+                    } else {
+                        value.push(next);
+                    }
+                }
+                tokens.push(value);
+                if tokens.len() >= 2 {
+                    break;
+                }
+            }
+        }
+        if tokens.len() == 2 {
+            let key = tokens[0].trim();
+            let candidate = tokens[1].trim();
+            let is_path_key =
+                key.eq_ignore_ascii_case("path") || (!key.is_empty() && key.bytes().all(|b| b.is_ascii_digit()));
+            if is_path_key && candidate.starts_with('/') {
+                libraries.push(PathBuf::from(candidate));
+            }
+        }
+    }
+    libraries
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn read_bounded_vdf(path: &Path) -> Option<String> {
+    use std::io::Read;
+    #[cfg(target_os = "linux")]
+    let file = {
+        use std::os::unix::fs::OpenOptionsExt;
+        // Open non-blocking so a FIFO/named pipe or special device can never
+        // hang discovery, while still following legitimate Steam symlinks
+        // (e.g. `~/.steam/steam` or a symlinked `libraryfolders.vdf`).
+        let file = OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC).open(path).ok()?;
+        let meta = file.metadata().ok()?;
+        if !meta.file_type().is_file() || meta.len() > MAX_VDF_BYTES as u64 {
+            return None;
+        }
+        file
+    };
+    #[cfg(not(target_os = "linux"))]
+    let file = {
+        let file = File::open(path).ok()?;
+        let meta = file.metadata().ok()?;
+        if !meta.file_type().is_file() || meta.len() > MAX_VDF_BYTES as u64 {
+            return None;
+        }
+        file
+    };
+    let mut bytes = Vec::new();
+    file.take((MAX_VDF_BYTES + 1) as u64).read_to_end(&mut bytes).ok()?;
+    if bytes.len() > MAX_VDF_BYTES {
+        return None;
+    }
+    String::from_utf8(bytes).ok()
+}
+
+/// Safe, bounded discovery of conventional Linux Steam Proton, Flatpak Steam
+/// and additional Steam library journal directories. Never scans arbitrary
+/// filesystems, never modifies game directories, and deduplicates symlinked
+/// roots by canonical path so aliases never create false ambiguity.
+#[cfg(any(target_os = "linux", test))]
+fn discover_linux_journal_candidates(home: &Path) -> (PathBuf, Vec<PathBuf>) {
+    let conventional_primary = proton_journal_subpath(&home.join(".local").join("share").join("Steam"));
+    let steam_roots = [
+        home.join(".local").join("share").join("Steam"),
+        home.join(".steam").join("debian-installation"),
+        home.join(".steam").join("steam"),
+        home.join(".steam").join("root"),
+        home.join(".var").join("app").join("com.valvesoftware.Steam").join(".local").join("share").join("Steam"),
+        home.join(".var").join("app").join("com.valvesoftware.Steam").join("data").join("Steam"),
+    ];
+
+    let mut libraries = Vec::new();
+    let mut seen_libraries = std::collections::HashSet::new();
+    let mut push_library = |lib: PathBuf| {
+        if libraries.len() >= MAX_STEAM_LIBRARIES {
+            return;
+        }
+        if let Ok(canonical) = canonical_display(&lib) {
+            if seen_libraries.insert(canonical.clone()) {
+                libraries.push(canonical);
+            }
+        }
+    };
+
+    for root in steam_roots {
+        if !root.is_dir() {
+            continue;
+        }
+        for vdf in [root.join("steamapps").join("libraryfolders.vdf"), root.join("config").join("libraryfolders.vdf")] {
+            if let Some(content) = read_bounded_vdf(&vdf) {
+                for extra in parse_steam_library_folders(&content) {
+                    push_library(extra);
+                }
+            }
+        }
+        push_library(root);
+    }
+
+    let mut candidates = Vec::new();
+    let mut seen_candidates = std::collections::HashSet::new();
+    for library in libraries {
+        let candidate = proton_journal_subpath(&library);
+        if let Ok(canonical) = canonical_display(&candidate) {
+            if canonical.is_dir() && fs::read_dir(&canonical).is_ok() && seen_candidates.insert(canonical.clone()) {
+                candidates.push(canonical);
+            }
+        }
+    }
+
+    let default = match candidates.as_slice() {
+        // Single unambiguous existing Steam/Proton prefix: pre-populate it.
+        [single] => single.clone(),
+        // Multiple distinct prefixes: leave empty so the user selects explicitly.
+        [_, _, ..] => PathBuf::new(),
+        // None found: pre-populate conventional editable default (manual Wine/Proton entry supported).
+        [] => conventional_primary,
+    };
+    (default, candidates)
+}
+
+#[cfg(test)]
+pub fn default_journal_directory() -> Result<PathBuf> {
+    Ok(default_journal_discovery()?.0)
+}
+
+fn default_journal_discovery() -> Result<(PathBuf, Vec<PathBuf>)> {
+    #[cfg(target_os = "linux")]
+    {
+        let home = dirs::home_dir().ok_or("Cannot resolve the user home directory.")?;
+        Ok(discover_linux_journal_candidates(&home))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Ok((
+            dirs::home_dir()
+                .ok_or("Cannot resolve the Windows user profile.")?
+                .join("Saved Games")
+                .join("Frontier Developments")
+                .join("Elite Dangerous"),
+            Vec::new(),
+        ))
+    }
 }
 
 fn env_path(variable: &str) -> Option<PathBuf> {
@@ -101,15 +289,18 @@ fn env_path(variable: &str) -> Option<PathBuf> {
 
 impl DataStorage {
     pub fn new(config_dir: PathBuf, default_database_dir: PathBuf) -> Result<Self> {
-        Ok(Self::with_paths(
+        let (default_journal, journal_candidates) = default_journal_discovery()?;
+        Ok(Self::with_paths_and_candidates(
             config_dir,
             default_database_dir,
-            default_journal_directory()?,
+            default_journal,
+            journal_candidates,
             if cfg!(debug_assertions) { env_path("ORBITOGRAPHER_DATABASE_PATH") } else { None },
             env_path("ORRERY_JOURNAL_DIR"),
         ))
     }
 
+    #[cfg(test)]
     fn with_paths(
         config_dir: PathBuf,
         default_database_dir: PathBuf,
@@ -117,14 +308,34 @@ impl DataStorage {
         database_override: Option<PathBuf>,
         journal_override: Option<PathBuf>,
     ) -> Self {
+        Self::with_paths_and_candidates(
+            config_dir,
+            default_database_dir,
+            default_journal,
+            Vec::new(),
+            database_override,
+            journal_override,
+        )
+    }
+
+    fn with_paths_and_candidates(
+        config_dir: PathBuf,
+        default_database_dir: PathBuf,
+        default_journal: PathBuf,
+        journal_candidates: Vec<PathBuf>,
+        database_override: Option<PathBuf>,
+        journal_override: Option<PathBuf>,
+    ) -> Self {
         Self {
             config_dir,
             default_database_dir,
             default_journal,
+            journal_candidates,
             database_override,
             journal_override,
             profile_lease: Mutex::new(None),
             session: RwLock::new(Session::Unchecked),
+            startup_progress: Mutex::new(None),
             operation: Mutex::new(None),
         }
     }
@@ -132,9 +343,26 @@ impl DataStorage {
     pub fn connection(&self) -> Result<DataConnection> {
         let mut session = self.session.write().map_err(|_| "Catalog state is unavailable.")?;
         if matches!(*session, Session::Unchecked | Session::Recovery(_)) {
-            *session = self.bootstrap()?;
+            self.report_startup(catalog::StartupProgress::stage("Checking the saved data connection", false));
+            let result = self.bootstrap();
+            if let Ok(mut progress) = self.startup_progress.lock() {
+                *progress = None;
+            }
+            *session = result?;
         }
         Ok(self.describe(&session))
+    }
+
+    pub fn startup_progress(&self) -> Option<catalog::StartupProgress> {
+        self.startup_progress.lock().ok().and_then(|progress| progress.clone())
+    }
+
+    fn report_startup(&self, mut next: catalog::StartupProgress) {
+        if let Ok(mut progress) = self.startup_progress.lock() {
+            // Keep the upgrade heading through subsequent preparation/commit stages.
+            next.upgrading |= progress.as_ref().is_some_and(|previous| previous.upgrading);
+            *progress = Some(next);
+        }
     }
 
     fn bootstrap(&self) -> Result<Session> {
@@ -143,10 +371,7 @@ impl DataStorage {
             let directory = ensure_directory(parent(&path)?)?;
             let path = directory.join(path.file_name().ok_or("Invalid debug database path.")?);
             if canonical_display(&self.default_database_dir).ok().as_ref() == Some(&directory)
-                && path
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .is_some_and(|name| name.eq_ignore_ascii_case(DATABASE_NAME))
+                && path.file_name().and_then(|name| name.to_str()).is_some_and(database_name_matches)
             {
                 return Err("The debug override must point to an isolated catalog, outside the default catalog.".into());
             }
@@ -154,7 +379,7 @@ impl DataStorage {
             if !path.try_exists()? {
                 OpenOptions::new().write(true).create_new(true).open(&path)?;
             }
-            catalog::initialize_existing(&path)?;
+            catalog::initialize_existing_with_progress(&path, &mut |event| self.report_startup(event))?;
             let journal = self.legacy_journal(&path)?;
             return Ok(Session::Ready(ActiveCatalog { database: path, journal, _lease: lease }));
         }
@@ -162,7 +387,7 @@ impl DataStorage {
         {
             let mut profile = self.profile_lease.lock().map_err(|_| "Configuration state is unavailable.")?;
             if profile.is_none() {
-                fs::create_dir_all(&self.config_dir)?;
+                ensure_private_directory(&self.config_dir)?;
                 *profile = Some(lock_file(&self.config_dir.join("data-connection.lock"))?);
             }
         }
@@ -363,6 +588,7 @@ impl DataStorage {
             return fail(reason, message, true);
         }
 
+        self.report_startup(catalog::StartupProgress::stage("Verifying your exploration catalog", false));
         let readonly = match open_readonly(&resolved) {
             Ok(conn) => conn,
             Err(err) => {
@@ -375,7 +601,8 @@ impl DataStorage {
         }
         drop(readonly);
 
-        if let Err(err) = catalog::initialize_existing(&resolved) {
+        if let Err(err) = catalog::initialize_existing_with_progress(&resolved, &mut |event| self.report_startup(event))
+        {
             let (reason, message) = classify_sqlite_error(&resolved, &err);
             return fail(reason, message, true);
         }
@@ -423,6 +650,7 @@ impl DataStorage {
             database_path,
             effective_journal_directory: self.journal_override.as_ref().unwrap_or(&journal).clone(),
             database_override: self.database_override.is_some(),
+            journal_candidates: self.journal_candidates.clone(),
             recovery,
         }
     }
@@ -655,6 +883,21 @@ fn canonical_display(path: &Path) -> io::Result<PathBuf> {
     Ok(absolute)
 }
 
+fn ensure_private_directory(directory: &Path) -> io::Result<()> {
+    crate::material_cache::location::ensure_private_app_dir(directory)
+}
+
+fn database_name_matches(name: &str) -> bool {
+    #[cfg(windows)]
+    {
+        name.eq_ignore_ascii_case(DATABASE_NAME)
+    }
+    #[cfg(not(windows))]
+    {
+        name == DATABASE_NAME
+    }
+}
+
 fn ensure_directory(directory: &Path) -> Result<PathBuf> {
     fs::create_dir_all(directory)
         .map_err(|err| format!("Cannot use database folder {}: {err}", directory.display()))?;
@@ -673,10 +916,7 @@ fn existing_database(path: &Path) -> Result<PathBuf> {
     // otherwise resolve to a different file than its WAL and lease.
     let resolved = canonical_display(path)?;
     if parent(&resolved)? != canonical_display(parent(path)?)?
-        || !resolved
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| name.eq_ignore_ascii_case(DATABASE_NAME))
+        || !resolved.file_name().and_then(|name| name.to_str()).is_some_and(database_name_matches)
     {
         return Err("Select the folder containing the actual orbitographer.sqlite3 file.".into());
     }

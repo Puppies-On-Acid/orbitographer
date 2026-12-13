@@ -103,7 +103,7 @@ test('UI-05: badges open their exact record without inspecting or moving the cam
 test('UI-06: approximate-geometry markers follow Orbit lines in the orrery', () => {
   const scene = read('../src/rendering/OrreryScene.tsx');
   assert.match(scene, /item\.group\.visible = !item\.geometryMarker \|\| orbitLinesRef\.current;/);
-  assert.match(scene, /tracker\.set\(node\.id, \{ group, body, sourceRadiusMetres: null,\s*isMoon: false, siblingMoons: 0, rings: \[\], belts: \[\], radiusFactor: 1, symbolic: true, geometryMarker: true \}\);/);
+  assert.match(scene, /tracker\.set\(node\.id, \{ group, body, sourceRadiusMetres: null,\s*baselineRadius: body\.scale\.x,\s*isMoon: false, siblingMoons: 0, rings: \[\], belts: \[\], radiusFactor: 1, symbolic: true, geometryMarker: true \}\);/);
   assert.match(scene, /pickables\.filter\(object => !object\.userData\.geometryMarker\)/);
   // Orbit paths keep their existing rule; Recorded Data Only stays independent.
   assert.match(scene, /line\.visible = !!point && orbitLinesRef\.current;/);

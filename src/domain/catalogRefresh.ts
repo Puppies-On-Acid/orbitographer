@@ -3,13 +3,13 @@ import type { ImportReport } from './types.ts';
 /**
  * Issue #176: did a journal import COMMIT changes that the system picker and
  * other catalogue views must re-read? New events, a re-read journal file, a
- * discovery-index rebuild, or the one-time coordinate backfill (which can
- * insert systems while reading no new events). Unchanged polling returns
+ * discovery-index rebuild, or any committed versioned import migration
+ * (which can change records while reading no new events). Unchanged polling returns
  * false, so it never triggers a new query.
  */
 export function importChangedCatalog(report: ImportReport | null): boolean {
   return !!report && (report.processedEvents > 0 || (report.restartedJournalFiles ?? 0) > 0
-    || report.discoveryIndexRebuilt || report.coordinateBackfill !== undefined);
+    || report.discoveryIndexRebuilt || report.catalogMigrationChanged || report.coordinateBackfill !== undefined);
 }
 
 /**
