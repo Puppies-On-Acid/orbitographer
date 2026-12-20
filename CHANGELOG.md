@@ -6,6 +6,72 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and
 
 ## [Unreleased]
 
+Orbitographer 0.9.0 is the fourth public Beta. It brings living stars, optional community data from Spansh, science overlays, more values calculated from your journals, a unified Settings panel with larger interface text, and live journal updates.
+
+### Added
+
+- **Living stars.** Stars show evolving granulation, starspots, faculae (clearest in Enhanced), prominences, filaments, flares and eruptions. A deterministic, illustrative activity model drives them with simulation time; each star's activity class follows the Rossby-number scale. It is never an observation or a forecast, and it never changes lighting, temperatures or habitability.
+- **Stellar detail (Natural / Enhanced) and Transient stellar phenomena** settings. Enhanced reveals more of the same illustrative activity; it doesn't change timing, eligibility, lighting or luminosity.
+- **Class-specific stars**, all illustrative, each under its existing optional control:
+  - pulsating and asymmetric giants and supergiants;
+  - red-supergiant mass ejections with dust dimming;
+  - O/B and Wolf–Rayet winds with outflowing clumps;
+  - decretion disks on eligible B stars;
+  - banded, cloudy L/T/Y brown dwarfs;
+  - white-dwarf atmosphere differences;
+  - neutron-star activity profiles with turning hotspots and bursts.
+- **Colliding winds.** Eligible wind pairs show a thin, glowing colliding-wind shell wrapped around the star with the weaker wind. Eligible carbon-rich Wolf–Rayet binaries trail a soft dust spiral. At true distances and sizes, the spiral is drawn at its physical size, which spans light-years, so it is effectively out of view there.
+- **Neutron-star relativity.** Neutron stars show their light-bent apparent disc, lensing of the background stars behind them, and hotspots that turn with the recorded spin, smeared into bands on millisecond pulsars. Very compact neutron stars, with a recorded radius near or inside their own photon sphere, show the full enlarged disc.
+- **Notes for unusual records.** The inspector notes when:
+  - a recorded temperature is atypical for the star's class;
+  - a neutron star's recorded mass is below the observed range, or its radius is smaller than realistic for its mass;
+  - a neutron star lies inside its own photon sphere.
+
+  White-dwarf notes state the tiny light bending at the limb, worked out from the recorded mass and radius.
+- **Closer approach to stars.** You can zoom in until the granulation is resolved. The camera never passes through a star's surface.
+- **Science overlays.** An Overlays button with optional science overlays: Hill spheres, Roche limits, Roche lobes, Lagrange points and habitable-zone bands that follow the stars, plus inspector panels with the values behind them, gravitational acceleration and how much of each orbit lies in the habitable zone. Everything is computed from recorded journal data with its model and assumptions shown; zones and limits are approximate criteria and do not predict stability, liquid water or life.
+- **Optional community data from Spansh.** Off by default; turn it off and Orbitographer never connects to the internet. With it on:
+  - Orbitographer asks Spansh once for any system your journals leave incomplete, within Spansh's request limits, and keeps the answer.
+  - Bodies you have not scanned are drawn from Spansh and marked ◇ Spansh; they never count as scanned or discovered.
+  - Search Spansh by system name from the ◇ Spansh button and open systems you have never visited, clearly marked as community data. Systems you opened before are found again offline in the system picker.
+  - You can also import Spansh system files. Journal values always win, and community values are labelled in the inspector.
+  - Community data is kept in its own file beside your catalog, or in a folder you choose.
+- **FSS body count.** The system overview now shows the FSS body count.
+- **Derived properties.** The Body Inspector shows more values calculated from your journal data: escape velocity, orbital speeds, rotation speed and breakup limit, gravitational redshift for white dwarfs and neutron stars, plus starlight, equilibrium temperature and implied albedo, atmosphere scale height and mass, gas retention, tides and day length in the categories they belong to, and a new Sky from this body section showing how large other bodies look from the selected one. Each section lists how its values are calculated.
+- **Rearrange the Body Inspector.** Drag a menu by its title bar, or focus a menu title and press Alt+Shift+Arrow keys. Stars, planets and moons, barycentres and belt clusters each remember their own order. Settings → View → Reset inspector layout restores the default order and which menus are open.
+- **Window position.** The window now reopens at the position and size you left it, including maximized, and falls back to a visible position if a monitor is no longer connected.
+
+### Changed
+
+- **Version 0.9.0.** The application, installer and bottom-right version display use version 0.9.0.
+- **One Settings panel.** All settings now live under one Settings button in the top bar, in a redesigned panel beside the 3D view, with an Overall Quality setting (Low, Medium, High, Max). Your existing choices are kept. About links to the public repository, Discord invite and email open in your browser or email app.
+- Interface text is larger, and Settings → View has a new Interface text size option: Small (the earlier size), Normal, Large or Extra large.
+- New journal entries, such as scans, now appear in Orbitographer almost immediately instead of after up to six seconds.
+- **One row per value.** Density, luminosity and star surface gravity now appear once, under Physical characteristics.
+- **Body Inspector columns.** With two or more Body Inspector columns, menus now read top to bottom, then left to right, and an open menu no longer leaves empty space beside it.
+- **Star colour and brightness.** Star colours are the plain blackbody colour of the recorded surface temperature; brown dwarfs keep their molecular colours. Stars show temperature-dependent limb darkening from published model-atmosphere coefficients (Claret & Bloemen 2011) and a soft glow scaled by temperature. Spots darken and redden according to the photosphere's temperature. Smooth dark gradients in stellar glows and volumes are dithered, and star edges are antialiased.
+- **Smoother surfaces.** Photosphere detail stays smooth at every zoom level. Hot stars show soft travelling patterns, and giants show large, soft convective plumes. Chromospheres, coronae and prominences are softer and irregular.
+- **Wolf–Rayet stars and white dwarfs.** Wolf–Rayet stars glow continuously into their winds, and the decorative nebula presets are removed. White dwarfs are brighter, with temperature-dependent limb darkening, and visible pulsations on variable classes.
+- **Brown dwarfs.**
+  - Drifting zonal bands and cloud gaps.
+  - Polar weather as continuous vortices.
+  - A warm glow from inside where clouds thin. It is strongest in L dwarfs, faint in late T dwarfs and absent in Y dwarfs.
+  - Y-dwarf bands follow the recorded spin axis.
+  - Reflected companion light keeps the atmosphere's colour.
+- **Young stars.** Disks take their colour and brightness from the host star, with lit cavities and brighter inner rims. Accretion funnels are smooth streams. Edge-on disks are tidied up (a realistic edge-on look follows in a later update).
+- **Black holes.** Lensing uses exact, non-rotating light deflection. Bodies behind a black hole appear only through their lensed images, while bodies, orbits and labels in front of it are never lensed.
+- **Interacting binaries.** Mass-transfer streams flow from launch to arrival and persist after the stars detach.
+- **Neutron-star effects.** Jets and beams appear only for eligible illustrative profiles, with jet odds that follow the recorded rotation period smoothly. The surface is the brightest element, with a tight glare, in both Natural and Enhanced. Beams, bursts and a twisted magnetosphere on rare magnetar-like profiles (about 2 % of neutron stars) are Enhanced-only.
+- **Sphere detail.** Bodies use a denser sphere mesh when they are large on screen.
+- **Inspector.** Stellar model notes are organised as labelled rows (recorded, derived, illustrative, unknown), and rotation periods keep millisecond precision.
+
+### Fixed
+
+- Planetary rings no longer show through a moon's atmosphere where two moons' atmospheres overlap in front of the rings. Rings also no longer show faintly at the very edge of a planet in front of them.
+- The top bar no longer flickers every few seconds while Orbitographer checks for new journal entries.
+
+Performance has been checked on high-end hardware only; it has not been measured on lower-tier systems. Close-up views of stars, colliding-wind shells and black holes with nearby bodies cost more GPU time than before. The Overall Quality levels are presets over existing switches for now; quality tiers tuned for lower-end systems are planned. Reports from your own PC through the hardware feedback form help.
+
 ## [0.8.1] - 2026-12-12
 
 Orbitographer 0.8.1 is a small update to the third public Beta. It brings live-discovery framing to the System Map.
