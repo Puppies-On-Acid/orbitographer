@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-20
+
 Orbitographer 0.9.0 is the fourth public Beta. It brings living stars, optional community data from Spansh, science overlays, more values calculated from your journals, a unified Settings panel with larger interface text, and live journal updates.
 
 ### Added
@@ -392,7 +394,8 @@ The first public Beta. This entry consolidates development from the privately di
 
 Version `0.6.0` is the first public Beta release.
 
-[Unreleased]: https://github.com/Puppies-On-Acid/orbitographer/compare/v0.8.1...main
+[Unreleased]: https://github.com/Puppies-On-Acid/orbitographer/compare/v0.9.0...main
+[0.9.0]: https://github.com/Puppies-On-Acid/orbitographer/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/Puppies-On-Acid/orbitographer/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/Puppies-On-Acid/orbitographer/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/Puppies-On-Acid/orbitographer/compare/v0.6.0...v0.7.0
