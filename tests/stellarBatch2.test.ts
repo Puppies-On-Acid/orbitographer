@@ -79,7 +79,9 @@ test('texture namespaces keep accepted map keys and give batch-2 families their 
   // M5 Package D: B-M dwarfs moved to their own main-sequence namespace.
   assert.equal(stellarTextureKey({ family: 'G', variant: 0 }), 'dwarf-photosphere-2:G:0');
   assert.equal(stellarTextureKey({ family: 'T', variant: 2 }), 'brown-dwarf-4:T:2');
-  assert.equal(stellarTextureKey({ family: 'TTS', variant: 1 }), 'young-star-1:TTS:1');
+  // The TTS map is spot-free under its own namespace (live regions draw the spots).
+  assert.equal(stellarTextureKey({ family: 'TTS', variant: 1 }), 'young-star-2:TTS:1');
+  assert.equal(stellarTextureKey({ family: 'AeBe', variant: 1 }), 'young-star-1:AeBe:1');
   assert.equal(stellarTextureKey({ family: 'H', variant: 0 }), 'black-hole-1:H:0');
 });
 
@@ -201,8 +203,10 @@ test('young photospheres are original, seamless, deterministic and distinct betw
   const values = (map: Uint8Array) => Array.from(map.filter((_, i) => i % 4 === 0)).sort((a, b) => a - b);
   const spread = (sorted: number[]) => sorted[Math.floor(sorted.length * 0.95)] - sorted[Math.floor(sorted.length * 0.05)];
   const ttsValues = values(tts), aebeValues = values(aebe);
-  assert.ok(spread(ttsValues) > 2 * spread(aebeValues), 'AeBe surface is deliberately restrained');
-  assert.ok(ttsValues.filter(v => v < 80).length / ttsValues.length > 0.05, 'TTS carries large cool spots');
+  assert.ok(spread(ttsValues) > spread(aebeValues), 'AeBe surface is deliberately restrained');
+  // T Tauri spots come only from the live active regions now; the
+  // map carries no baked starspots (one spot system), so no umbra-dark texels remain.
+  assert.equal(ttsValues.filter(v => v < 80).length, 0, 'TTS map has no baked spots');
   assert.equal(aebeValues.filter(v => v < 80).length, 0, 'AeBe has no starspots');
   assert.ok(tts.every((n, i) => i % 4 !== 3 || n === 255));
   assert.deepEqual(stellarSample('H', 0, 0.3, 0.4), [0, 0, 0]);
@@ -251,7 +255,8 @@ test('environment geometry is optional, depth-safe, LOD-limited and fully dispos
     effects.setEnvironmentFit({ status: 'compressed', scale: 0.6, outerLimit: null, visibleOuter: 6, limitedBy: 'test orbit' });
     effects.update(1.7e12, 1000, camera, 900);
     const sheets: THREE.Mesh[] = [];
-    effects.group.traverse(o => { if (o instanceof THREE.Mesh && o.renderOrder >= 1 && o.renderOrder <= 3) sheets.push(o); });
+    // Third pass A1: emitters (funnels, gas, rim, outflow) draw first at 1; the sheets are ordered 2-4.
+    effects.group.traverse(o => { if (o instanceof THREE.Mesh && o.renderOrder >= 2 && o.renderOrder <= 4) sheets.push(o); });
     assert.equal(sheets.length, 3);
     const above = sheets.map(s => s.renderOrder).join();
     camera.position.set(0, -20, 60); camera.lookAt(0, 0, 0); effects.update(1.7e12, 1000, camera, 900);

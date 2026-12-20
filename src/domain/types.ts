@@ -11,6 +11,129 @@ export interface BodyRecord {
   name: string;
   kind: BodyKind;
   scan: RawScan;
+  /** Scan keys filled or disputed by community data (only while it is enabled). */
+  community?: BodyCommunity;
+}
+/** Per-body provenance of community (Spansh) data. Journal values always win. */
+export interface BodyCommunity {
+  /** Scan keys (plus `@name`/`@kind`) whose values came from community data. */
+  filled: string[];
+  /** Journal values kept where the community value disagrees. */
+  conflicts: CommunityConflict[];
+  /** P2b: the whole body is known only from community data (absent = false). */
+  communityOnly?: boolean;
+}
+export interface CommunityConflict {
+  key: string;
+  journal: unknown;
+  community: unknown;
+}
+export interface CommunityIdentityConflict {
+  bodyId: number;
+  journalName: string;
+  communityName: string;
+  journalKind: string;
+  communityKind: string;
+}
+/** Community-data status of one system (present only while enabled). */
+export interface SystemCommunity {
+  provider: string;
+  status: 'stored' | 'notFound' | 'none';
+  retrievedAt: string | null;
+  sourceUpdatedAt: string | null;
+  filledFields: number;
+  conflicts: number;
+  /** Bodies only the stored record lists; counted, not drawn. */
+  communityOnlyBodies: number;
+  identityConflicts: CommunityIdentityConflict[];
+  missingInfo: boolean;
+  /** What is missing, grouped by kind with body counts. */
+  missing: MissingSummary;
+  /** P4: the journals never recorded this system; everything comes from community data (absent = false). */
+  communityOnlySystem?: boolean;
+}
+/** The missing-info test's findings, grouped (sizes do not grow with the system). */
+export interface MissingSummary {
+  bodyCountUnknown: boolean;
+  bodiesMissing?: MissingBodies;
+  parentsMissing: number;
+  unscannedBodies: number;
+  /** Most frequent first. */
+  fields: MissingField[];
+}
+export interface MissingBodies {
+  recorded: number;
+  known: number;
+}
+export interface MissingField {
+  field: string;
+  bodies: number;
+}
+/** Native community-data setting and store usage. */
+export interface CommunityStatus {
+  enabled: boolean;
+  /** 0 = no limit. */
+  limitMib: number;
+  systems: number;
+  bytes: number;
+  location: string | null;
+  /** P4: the user chose the folder (otherwise beside the journal catalogue). */
+  customLocation: boolean;
+  lastError: string | null;
+}
+/** P4: `choose` opens a folder dialog; `default` returns the store beside the catalogue. */
+export type CommunityLocationChange = 'choose' | 'default';
+export interface CommunityChange {
+  enabled?: boolean;
+  limitMib?: number;
+}
+export interface CommunityImport {
+  imported: CommunityImportedSystem[];
+  rejected: string[];
+  evicted: number;
+}
+export interface CommunityImportedSystem {
+  address: string; // decimal string
+  name: string;
+  bodies: number;
+}
+/**
+ * One fetch attempt. `off`, `stored`, `skipped` and
+ * `rateLimited` sent nothing; `fetched`/`notFound` stored an answer.
+ */
+export type CommunityFetchOutcome = 'off' | 'stored' | 'skipped' | 'rateLimited' | 'fetched' | 'notFound' | 'failed';
+export interface CommunityFetch {
+  outcome: CommunityFetchOutcome;
+  retryAfterMs?: number;
+  message?: string;
+}
+/** One Spansh search; `off`, `invalid` and `rateLimited` sent nothing. */
+export type CommunitySearchOutcome = 'off' | 'invalid' | 'rateLimited' | 'found' | 'failed';
+export interface CommunitySearch {
+  outcome: CommunitySearchOutcome;
+  /** Spansh's total match count (stops at 10,000). */
+  count: number;
+  /** At most ten, best first. */
+  results: CommunitySearchResult[];
+  retryAfterMs?: number;
+  message?: string;
+}
+export interface CommunitySearchResult {
+  address: string; // exact decimal id64
+  name: string;
+  /** Light years, Elite galactic frame. */
+  x: number;
+  y: number;
+  z: number;
+  /** In the journal catalogue: opens the normal view. */
+  inCatalogue: boolean;
+  /** A Spansh answer is stored: opening sends nothing. */
+  stored: boolean;
+}
+/** A stored community system for the picker's offline search. */
+export interface CommunityStoredSystem {
+  address: string; // decimal string
+  name: string;
 }
 export interface SystemSnapshot {
   address: string; // decimal string; never coerce a 64-bit system address to JS number
@@ -28,12 +151,22 @@ export interface SystemSnapshot {
   firstScanAt?: string | null;
   /** Latest observed Location/FSDJump visit; distinct from later Scan events. */
   lastVisitedAt?: string | null;
-  /** Issue #102: the user's own local giant observations (desktop catalog only). */
+  /** The user's own local giant observations (desktop catalog only). */
   gasObservations?: GasObservation[];
-  /** Issue #102: EDGGG catalogue entries matched to bodies of this system (desktop catalog only). */
+  /** EDGGG catalogue entries matched to bodies of this system (desktop catalog only). */
   gasCatalogue?: GasCatalogueMatch[];
+  /** Stars and planets per the newest journal FSS honk; absent when never recorded. */
+  recordedBodyCount?: number;
+  /** Present only while community data is enabled. */
+  community?: SystemCommunity;
+  /**
+   * Bodies known only from community data (journal Scan shape,
+   * no `event`). Kept apart from `bodies`: only `buildHierarchy(system,
+   * { community: true })` reads them, for drawing. Absent while disabled.
+   */
+  communityBodies?: BodyRecord[];
 }
-/** Issue #102: one bundled EDGGG catalogue entry matched natively to an exact
+/** One bundled EDGGG catalogue entry matched natively to an exact
  * scanned body (name + StarPos + class corroboration); see gasGiantEvidence.ts. */
 export interface GasCatalogueMatch {
   bodyId: number;
@@ -47,7 +180,7 @@ export interface GasCatalogueMatch {
   notes: string[];
   attribution: string;
 }
-/** Issue #102: one local, editable Green Gas Giant observation of an exact
+/** One local, editable Green Gas Giant observation of an exact
  * body. User data, never a journal fact; see domain/gasGiantEvidence.ts. */
 export interface GasObservation {
   bodyId: number;
@@ -81,6 +214,12 @@ export interface SystemSearchPage {
   total: number;
   nextOffset: number | null;
 }
+/** Native event sent as soon as a journal file grows or a new one appears (no payload);
+ * mirrors `journal_watch::EVENT` in src-tauri/src/main.rs. */
+export const JOURNAL_CHANGED_EVENT = 'journal-changed';
+/** The interface's fallback refresh while journals are watched natively (was every 6 s). */
+export const JOURNAL_FALLBACK_REFRESH_MS = 30_000;
+
 export interface ImportReport {
   journalDirectory: string;
   processedEvents: number;
@@ -97,11 +236,11 @@ export interface ImportReport {
   catalogMigrationChanged?: boolean;
   /** Present only when the one-time historical coordinate backfill ran. */
   coordinateBackfill?: CoordinateBackfillReport;
-  /** Issue #178: the latest eligible planet/moon Scan read from appended
+  /** The latest eligible planet/moon Scan read from appended
    * journal lines (never from a replay or a re-read file). Committed when
    * the report arrives; whether it is live activity is decided by the caller. */
   latestPlanetScan?: LiveBodyScan;
-  /** #199: latest committed live Scan of a newly catalogued physical star or world. */
+  /** Latest committed live Scan of a newly catalogued physical star or world. */
   latestDiscoveryScan?: LiveBodyScan;
 }
 
@@ -243,15 +382,18 @@ export interface BodyNode extends BodyRecord {
   /** True when the body exists only because another body's `Parents` names it
    * (no cached Scan): its `scan` is empty and its orbit quality is 'unknown'. */
   inferred: boolean;
+  /** Known only from community data (Spansh); drawn and
+   * inspectable, never counted, recorded or forecast. */
+  communityOnly?: true;
 }
 export interface BodyTree {
   /** 64-bit SystemAddress as a decimal string; never convert to a JS number. */
   address: string;
   name: string;
   nodes: Map<number, BodyNode>;
-  /** Issue #102: the user's local giant observations (desktop catalog only). */
+  /** The user's local giant observations (desktop catalog only). */
   gasObservations?: readonly GasObservation[];
-  /** Issue #102: catalogue matches of this system (desktop catalog only). */
+  /** Catalogue matches of this system (desktop catalog only). */
   gasCatalogue?: readonly GasCatalogueMatch[];
 }
 export const EMPTY: Vector3 = { x: 0, y: 0, z: 0 };

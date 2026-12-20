@@ -184,7 +184,7 @@ test('physical lighting depends only on system + UTC, never on LOG/REAL, EXAG/RE
   // M5 Package D: L/T/Y companion starlight shares the same block.
   const block = scene.slice(scene.indexOf('if (physicalLights.size || starRingViews.size || beltHosts.size || ultracoolBodies.size)'), scene.indexOf('const trackedBefore')).replace(/\/\/.*$/gm, '');
   assert.ok(block.length > 100, 'physical lighting block found');
-  // Issue #88: the block builds ONE physical LightingGeometry (exact relative frames; labelled
+  // The block builds ONE physical LightingGeometry (exact relative frames; labelled
   // estimates only from the Exploration/Recorded-Data-Only flags, never from a display mode).
   assert.match(block, /const illumination = computeSystemIllumination\(tree, clock, id, geometry\);\s*const lit = starRingLights\(tree, illumination, view\.model, lightingExposure\)/);
   assert.doesNotMatch(block, /displayPositionsAt\(/);
@@ -194,7 +194,7 @@ test('physical lighting depends only on system + UTC, never on LOG/REAL, EXAG/RE
   assert.match(block, /ultracoolLighting\(tree, clock, id, dwarf\.family, dwarf\.temperatureK, lightingExposure, geometry\)/);
   assert.doesNotMatch(block, /modeRef|sizeRef|camera|scaleContext|linearMetresPerUnit/);
   const preview = readFileSync(new URL('../src/rendering/BodyPreview3D.tsx', import.meta.url), 'utf8');
-  // Issue #170: every preview consumer uses the same bounded interpolated UTC.
+  // Every preview consumer uses the same bounded interpolated UTC.
   assert.match(preview, /const previewUtcMs = advanceSimulationClock\(time\.utcMs, elapsed, time\.warp\)\.utcMs/);
   assert.match(preview, /spinAt\(body\.scan, previewUtcMs\)/);
   assert.match(preview, /lightingGeometryAt\(lightingTree, previewUtcMs, \{ estimates \}\)/);
@@ -423,7 +423,7 @@ test('shader bridge loops over every physical source via RE_Direct (solid) or La
   // Solid planets use the same bridge, wrapped by the Priority 5 atmosphere only when recorded optics exist.
   // M3 P6: a ringed host also receives its own ring shadow (null for ringless bodies).
   // v0.5.6: the Atmospheres & clouds switch joins the DEV review A/B (atmosphereOn).
-  // Issue #102: the gas program also receives its (illustrative) emission colour.
+  // The gas program also receives its (illustrative) emission colour.
   assert.match(scene, /surface\.gas \? configureGasMaterial\(material, ringShadow, atmosphereOn \? surface\.gas\.optics : null, gasEmissionColor\(surface\.gas\), gasReliefOf\(surface\.gas\)\)\s*: optics \? configureAtmosphericLighting\(material, optics, 'surface', 1, ringShadow, surface\.aerosol\) : configurePhysicalLighting\(material, ringShadow\)/);
   assert.match(scene, /const atmosphereOn = reviewAtmosphere && plan\.atmospheres;/);
   assert.match(scene, /renderer\.toneMappingExposure = LIGHTING_DISPLAY\.toneMappingExposure;/);

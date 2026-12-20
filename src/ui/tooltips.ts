@@ -1,5 +1,5 @@
 /**
- * Issue #162: consistent contextual tooltips for the whole interface.
+ * Consistent contextual tooltips for the whole interface.
  *
  * One delegated listener set and one floating element (no per-control React
  * state). Controls declare `data-tooltip` (and optionally `data-shortcut`);

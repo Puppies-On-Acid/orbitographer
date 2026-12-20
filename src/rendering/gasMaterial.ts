@@ -318,7 +318,7 @@ export function gasReliefOf(recipe: GasRecipe | null): GasReliefParams | null {
 }
 
 const DEV_RELIEF_TOGGLE = !!import.meta.env?.DEV;
-// DEV-only native A/B of relief shading (scripts/issue-102/relief-review.mjs):
+// DEV-only native A/B of relief shading (the relief review script was retired in the QA cleanup; the hook stays for manual A/B):
 // window.__issue102SetRelief(false|true) rewrites every live relief uniform.
 const devReliefUniforms = new Set<WeakRef<{ uniform: { value: THREE.Vector4 }; relief: GasReliefParams }>>();
 if (DEV_RELIEF_TOGGLE) Object.assign(globalThis, {

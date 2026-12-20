@@ -24,7 +24,13 @@ test('L/T/Y retain exact journal identity, unusual temperatures and unknown meas
     assert.notEqual(recipe.seed, stellarRecipe(source, '18446744073709551614')!.seed);
   }
   // TTS is a T Tauri star, never the T brown dwarf; AeBe is not an A star.
-  assert.equal(stellarRecipe(body('TTS'), '42')!.family, 'TTS'); assert.equal(stellarRecipe(body('TTS'), '42')!.brownDwarf, false);
+  assert.equal(stellarRecipe(body('TTS'), '42')!.family, 'TTS');
+  // Only a RECORDED L/T/Y-like temperature selects the ultracool rendering regime;
+  // the journal classification stays exactly TTS.
+  assert.equal(stellarRecipe(body('TTS', 4300), '42')!.brownDwarf, false);
+  const cold = stellarRecipe(body('TTS', 1500), '42')!;
+  assert.equal(cold.family, 'TTS'); assert.equal(cold.brownDwarf, true); assert.equal(cold.bakeFamily, 'L');
+  assert.equal(stellarRecipe(body('TTS', 900), '42')!.bakeFamily, 'T');
   assert.equal(stellarRecipe(body('AeBe'), '42')!.family, 'AeBe');
   for (const family of ['L0V', 'Y0V', 'T_massive', 'WR', 'SC', 'TT', 'AE']) assert.equal(stellarRecipe(body(family), '42'), null);
 });
@@ -89,9 +95,10 @@ test('brown dwarfs have no unobserved corona/prominences and use matching scene/
       lighting.push([...heat.toArray(), ...(shader.uniforms.brownScatter.value as THREE.Vector3).toArray(), ...(shader.uniforms.brownEmber.value as THREE.Vector3).toArray()]);
       if (enhanced) assert.deepEqual(heat.toArray(), [1,0,0]);
       else {
-        assert.equal(heat.x, { L: .65, T: .55, Y: .62 }[family], 'cloud background brightness is unchanged');
-        assert.ok(heat.y >= 0 && heat.y <= .18);
-        assert.ok(heat.z > 0 && heat.z <= .12);
+        // Third pass D1: T/Y night sides near black (background scale 0.3).
+        assert.equal(heat.x, { L: .65, T: .3, Y: .3 }[family], 'cloud background brightness');
+        // No ember strands (y) or pockets (z) on brown dwarfs.
+        assert.equal(heat.y, 0); assert.equal(heat.z, 0);
         if (family === 'Y') {
           assert.equal(heat.y, 0, 'Y has diffuse warmth only, no strand core');
           assert.deepEqual((shader.uniforms.brownScatter.value as THREE.Vector3).toArray(), [0,0,4]);

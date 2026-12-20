@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { DEMO_SYSTEMS } from '../domain/demoGallery.ts';
 import {
   appendSystemPage, bookmarkSystemScroll, nearCatalogPageEnd, readSystemCatalogPrefix
@@ -7,11 +7,11 @@ import {
   CONTENTS_SECTIONS, contentsQuery, contentsSummary, facetLabel
 } from '../domain/catalogContents.ts';
 import type { ContentsCriterion, ContentsMatchMode } from '../domain/catalogContents.ts';
-import type { SystemSearchPage, SystemSummary } from '../domain/types.ts';
+import type { CommunityStoredSystem, SystemSearchPage, SystemSummary } from '../domain/types.ts';
 import { discoveryCriterion, discoveryDetail } from '../domain/discoveryCriteria.ts';
 import type { DiscoveryOverrides } from '../domain/discoveryPreferences.ts';
 import { DiscoveryCriteriaEditor } from './DiscoveryCriteriaEditor.tsx';
-import { searchSystems } from '../services/catalog.ts';
+import { searchSystems, storedCommunitySystems } from '../services/catalog.ts';
 
 const PAGE_SIZE = 60;
 const EMPTY_PAGE: SystemSearchPage = { items: [], total: 0, nextOffset: null };
@@ -25,6 +25,8 @@ type Props = {
   onSelect: (address: string) => void;
   discoveryThresholds: DiscoveryOverrides;
   onDiscoveryThresholds: (next: DiscoveryOverrides) => void;
+  /** Controls shown right after the contents filter (the ◇ Spansh search). */
+  actions?: ReactNode;
 };
 
 /** "Col 285 Sector AB-C d1 A" in system "Col 285 Sector AB-C d1" -> "A". */
@@ -51,7 +53,7 @@ function matchText(item: SystemSummary): string | null {
  * systems are not journal data and are hidden while it is active.
  */
 export function SystemPicker({
-  desktop, activeAddress, activeName, catalogRevision, onSelect, discoveryThresholds, onDiscoveryThresholds
+  desktop, activeAddress, activeName, catalogRevision, onSelect, discoveryThresholds, onDiscoveryThresholds, actions
 }: Props) {
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
@@ -61,6 +63,8 @@ export function SystemPicker({
   const [error, setError] = useState('');
   const [retryKey, setRetryKey] = useState(0);
   const [criteria, setCriteria] = useState<string[]>([]);
+  // Stored Spansh systems matching the text (offline; empty while off).
+  const [stored, setStored] = useState<CommunityStoredSystem[]>([]);
   const [matchMode, setMatchMode] = useState<ContentsMatchMode>('all');
   const [filterOpen, setFilterOpen] = useState(false);
   const [editingCriteria, setEditingCriteria] = useState(false);
@@ -186,6 +190,15 @@ export function SystemPicker({
     // contentsKey captures every change to `contents`.
   }, [desktop, search, contentsKey, catalogRevision, retryKey]);
 
+  useEffect(() => {
+    if (!desktop || !search || filtering) { setStored([]); return; }
+    let live = true;
+    const timer = window.setTimeout(() => {
+      storedCommunitySystems(search).then(found => { if (live) setStored(found); }, () => { if (live) setStored([]); });
+    }, 160);
+    return () => { live = false; window.clearTimeout(timer); };
+  }, [desktop, search, filtering, catalogRevision]);
+
   const canPage = !loading && loadedRevisionRef.current === catalogRevision;
   const loadMore = async () => {
     const offset = page.nextOffset;
@@ -239,7 +252,7 @@ export function SystemPicker({
   const firstPageLoading = loading && page.items.length === 0;
 
   return <div className="system-picker" ref={rootRef}>
-    {/* Issue #162: the picker lives in the masthead. The ACTIVE system is a
+    {/* The picker lives in the masthead. The ACTIVE system is a
         separate control from the search text, so typing never looks like a
         system change; the popup lists results under both. */}
     <button id="systemPickerButton" className="system-picker-button" type="button"
@@ -294,6 +307,7 @@ export function SystemPicker({
         {criteria.length > 0 && <span className="contents-filter-badge">{criteria.length}</span>}
       </button>
     </div>
+    {actions}
     {filterOpen && <div id="contentsFilterPanel" ref={filterPanelRef} className="contents-panel"
       role="dialog" aria-label={editingCriteria ? 'Discovery criteria' : 'Contents filter'}
       onKeyDown={event => {
@@ -401,8 +415,9 @@ export function SystemPicker({
           if (nearCatalogPageEnd(element.scrollTop, element.clientHeight,
             element.scrollHeight, page.nextOffset !== null)) void loadMore();
         }}>
+        {/* Data-system-address (exact decimal SystemAddress) lets QA drivers pick a system by address. */}
         {demos.map(demo => <button key={demo.address} type="button" role="option"
-          aria-selected={activeAddress === demo.address}
+          aria-selected={activeAddress === demo.address} data-system-address={demo.address}
           className={'system-result' + (activeAddress === demo.address ? ' active' : '')}
           onClick={() => selectSystem(demo.address)}>
           <span>{demo.name.replace(' · DEMO', '')} — Demo{activeAddress === demo.address && <em className="system-result-viewing"> · Viewing</em>}</span>
@@ -411,7 +426,7 @@ export function SystemPicker({
         {page.items.map(item => {
           const matched = matchText(item);
           return <button type="button" key={item.address} role="option"
-            aria-selected={activeAddress === item.address}
+            aria-selected={activeAddress === item.address} data-system-address={item.address}
             className={'system-result' + (activeAddress === item.address ? ' active' : '')}
             onClick={() => selectSystem(item.address)} title={item.name}>
             <span>{item.name}{activeAddress === item.address && <em className="system-result-viewing"> · Viewing</em>}</span>
@@ -419,7 +434,16 @@ export function SystemPicker({
             {matched && <small className="system-result-matches" title={matched}>{matched}</small>}
           </button>;
         })}
-        {!loading && !error && demos.length === 0 && page.total === 0 &&
+        {stored.length > 0 && <div className="system-results-heading" role="presentation" data-community-stored>
+          <span aria-hidden="true">◇</span> Stored from Spansh · not in your journals</div>}
+        {stored.map(entry => <button type="button" key={'spansh-' + entry.address} role="option"
+          aria-selected={activeAddress === entry.address} data-community-address={entry.address} data-system-address={entry.address}
+          className={'system-result community' + (activeAddress === entry.address ? ' active' : '')}
+          onClick={() => selectSystem(entry.address)} title={entry.name}>
+          <span><span aria-hidden="true">◇ </span>{entry.name}{activeAddress === entry.address && <em className="system-result-viewing"> · Viewing</em>}</span>
+          <small>Spansh community data · not visited</small>
+        </button>)}
+        {!loading && !error && demos.length === 0 && page.total === 0 && stored.length === 0 &&
           <div className="system-results-message">{filtering
             ? 'No imported system ' + (search ? 'matching this text ' : '') + 'records ' +
               (criteria.length === 1 ? '' : modeWord + ' of: ') + summary +

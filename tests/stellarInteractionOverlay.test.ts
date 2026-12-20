@@ -33,7 +33,9 @@ test('overlay: none for quiet systems; hidden while OFF; additive, depth-tested,
     const material = (object as THREE.Mesh).material as THREE.Material | undefined;
     if (material && 'depthWrite' in material) {
       assert.equal(material.depthWrite, false); assert.equal(material.depthTest, true);
-      assert.equal(material.blending, THREE.AdditiveBlending); assert.equal(material.transparent, true);
+      // The stream composites absorb-then-emit (premultiplied); disk/hotspot stay additive.
+      assert.ok(material.blending === THREE.AdditiveBlending || (material.blending === THREE.CustomBlending
+        && material.blendSrc === THREE.OneFactor && material.blendDst === THREE.OneMinusSrcAlphaFactor)); assert.equal(material.transparent, true);
     }
   });
   overlay.dispose();
@@ -133,7 +135,7 @@ test('default OFF, ref-driven toggle (no scene rebuild), lens untouched, labelle
   assert.match(ui, /Illustrative, not journal-observed/);
   assert.match(ui, /Journal facts/); assert.match(ui, /Derived geometric screening/); assert.match(ui, /Assumed model/); assert.match(ui, /Illustrative effect/);
   // The toggle now lives in the consolidated View Settings popover.
-  const button = readFileSync(new URL('../src/ui/ViewSettings.tsx', import.meta.url), 'utf8');
+  const button = readFileSync(new URL('../src/ui/SettingsPanel.tsx', import.meta.url), 'utf8');
   assert.match(button, /Physics-informed illustrative AUTO/);
   assert.match(button, /'OFF'/);
 });

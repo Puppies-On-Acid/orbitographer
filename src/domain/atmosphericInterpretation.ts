@@ -67,6 +67,32 @@ function compositionOf(scan: RawScan, validComposition: boolean) {
   };
 }
 
+function molarMassOf(knownPercentages: Partial<Record<string, number>>, knownTotal: number): number {
+  return Object.entries(knownPercentages).reduce((sum, [gas, percent]) => sum + GASES[gas].molarMass * percent!, 0) / knownTotal;
+}
+
+/** One recognised gas of the recorded composition. */
+export interface RecognisedGas { gas: string; label: string; molarMassGmol: number; percent: number }
+/** The recorded AtmosphereComposition as the chemistry model reads
+ * it (same parsing and the same >= 90 % recognised rule), shared with the
+ * inspector's derived atmosphere rows so both use one mean molar mass. */
+export interface RecognisedComposition {
+  gases: RecognisedGas[];
+  /** Mean molar mass (g/mol) normalised over the recognised gases; null unless usable. */
+  meanMolarMassGmol: number | null;
+  /** 100 minus the recognised percentages; null when no composition is recorded. */
+  unknownPercent: number | null;
+  usable: boolean;
+}
+export function recognisedComposition(scan: RawScan): RecognisedComposition {
+  const env = normalizeEnvironment(scan);
+  const { knownPercentages, unknownPercent, usable, knownTotal } = compositionOf(scan, env.composition !== null);
+  const gases = Object.entries(knownPercentages).filter(([, percent]) => percent! > 0)
+    .map(([gas, percent]) => ({ gas, label: GASES[gas].label, molarMassGmol: GASES[gas].molarMass, percent: percent! }))
+    .sort((a, b) => b.percent - a.percent || a.gas.localeCompare(b.gas));
+  return { gases, meanMolarMassGmol: usable && knownTotal > 0 ? molarMassOf(knownPercentages, knownTotal) : null, unknownPercent, usable };
+}
+
 interface Profile { pressure: number; temperature: number; gravity: number; radius: number; scaleHeight: number; mass: number }
 
 /** T = T₀ (P/P₀)^κ, integrated analytically under hydrostatic, constant-g,
@@ -138,8 +164,7 @@ export function interpretAtmosphere(scan: RawScan): AtmosphericInterpretation {
   if (!usable) return result;
   // Normalizing the known constituents is confined to the scale-height mass
   // estimate. The equilibrium partial pressures still use raw percentages.
-  const mass = Object.entries(knownPercentages).reduce((sum, [gas, percent]) =>
-    sum + GASES[gas].molarMass * percent!, 0) / knownTotal;
+  const mass = molarMassOf(knownPercentages, knownTotal);
   const scaleHeight = R * temperature / (mass / 1000) / gravity;
   if (Number.isFinite(scaleHeight)) result.scaleHeightM = scaleHeight;
   result.haze = plausibleHaze(knownPercentages, temperature, pressure);

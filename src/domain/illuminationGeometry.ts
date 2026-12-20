@@ -5,7 +5,7 @@ import type { IllustrativeOrbit } from './schematicOrbits.ts';
 import type { BodyTree, OrbitalElements, Vector3 } from './types.ts';
 
 /**
- * Issue #88: geometry for lighting and occultation when the journal does not
+ * Geometry for lighting and occultation when the journal does not
  * tie every body to one absolute origin (pure; metres; no rendering).
  *
  * WHY. `positionsAt` positions a body only when it AND every ancestor up to

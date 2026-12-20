@@ -10,7 +10,7 @@ import { traceRay } from '../src/domain/atmosphereScattering.ts';
 import { GAS_LIMB_VERSION, gasLimbGeometry, gasLimbOptics } from '../src/domain/gasLimbHaze.ts';
 import type { BodyRecord, RawScan } from '../src/domain/types.ts';
 
-// Issue #102 limb-haze remediation (owner acceptance 2026-12-06, the one
+// Limb-haze remediation (owner acceptance 2026-12-06, the one
 // failed check: "the haze around the planetary limb looks more glossy").
 const address = '10477373803';
 const recipeOf = (scan: RawScan) => {

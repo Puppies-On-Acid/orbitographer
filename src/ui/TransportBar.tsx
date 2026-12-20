@@ -11,7 +11,7 @@ type Props = {
 };
 
 /**
- * Issue #162: the simulation transport. Presentation only: every control
+ * The simulation transport. Presentation only: every control
  * keeps its previous behaviour (Pause, 1x resume from the current simulated
  * time, acceleration steps and a custom FIT speed, exact Elite date/time,
  * reset to now, fit the selected orbit to 30 s). FIT ORBIT changes playback

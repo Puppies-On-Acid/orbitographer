@@ -5,7 +5,7 @@ import { RETRY_DELAYS_MS } from '../src/domain/recordPages.ts';
 import { LeaderboardController, type ControllerClock, type LeaderboardQuery } from '../src/ui/leaderboardController.ts';
 
 /**
- * Issue #162 F04: controller-level asynchronous regression tests. The fake
+ * Controller-level asynchronous regression tests. The fake
  * backend records the exact parameters of every request and resolves or
  * rejects them on demand; a manual clock drives retry timers.
  */

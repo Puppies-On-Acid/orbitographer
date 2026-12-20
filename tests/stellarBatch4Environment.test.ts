@@ -13,7 +13,7 @@ const CODES = ['A_BlueWhiteSuperGiant', 'B_BlueWhiteSuperGiant', 'F_WhiteSuperGi
 const EXPECTED = { A_BlueWhiteSuperGiant: 'extended-atmosphere', B_BlueWhiteSuperGiant: 'radiative-wind', F_WhiteSuperGiant: 'atmospheric-haze' } as const;
 const recipe = (StarType: string, id = 1, young = false, evolved = true, scan: Record<string, unknown> = {}) =>
   stellarRecipe({ id, name: 'x', kind: 'Star', scan: { StarType, SurfaceTemperature: 9000, RotationPeriod: 9e5, AxialTilt: 0.2, ...scan } }, ADDRESS, false, young, evolved)!;
-const volumesOf = (group: THREE.Object3D) => { const out: THREE.Mesh[] = []; group.traverse(o => { if (o instanceof THREE.Mesh && (o.material as THREE.Material).customProgramCacheKey() === VOLUME_VERSION) out.push(o); }); return out; };
+const volumesOf = (group: THREE.Object3D) => { const out: THREE.Mesh[] = []; group.traverse(o => { if (o instanceof THREE.Mesh && (o.material as THREE.Material).customProgramCacheKey().startsWith(VOLUME_VERSION + ':')) out.push(o); }); return out; };
 const fakeShader = (material: THREE.Material) => {
   const shader = { uniforms: {} as Record<string, { value: unknown }>, vertexShader: '#include <common>\n#include <begin_vertex>', fragmentShader: '#include <common>\n#include <opaque_fragment>' };
   material.onBeforeCompile(shader as never, null as never);
@@ -68,8 +68,10 @@ test('attached orrery fit: never compressed, trimmed to the room, explicit no-ro
   assert.equal(trimmed.attached, true); assert.ok(Math.abs(trimmed.visibleOuter - 2.375) < 1e-9);
   assert.match(environmentFitText(trimmed), /trimmed at 2\.4 displayed stellar radii to stay inside the separation from X/);
   assert.doesNotMatch(environmentFitText(trimmed), /minimum rim/);
+  // An attached atmosphere is part of the star; with little room
+  // it is trimmed to a soft limb, never withheld.
   const none = fitYoungEnvironment(env, ATTACHED_MIN_OUTER / 0.95 - 0.01, 'Y');
-  assert.equal(none.status, 'no-room'); assert.match(environmentFitText(none), /no room/);
+  assert.equal(none.status, 'trimmed'); assert.ok(none.visibleOuter >= 1.12 && none.visibleOuter < ATTACHED_MIN_OUTER);
   // Detached environments keep their accepted rim/compression rule.
   assert.equal(fitYoungEnvironment({ innerRadius: 3.6, outerRadius: 5.2 }, 5).status, 'compressed');
   // LOG/EXAG convention: may cross planetary orbit paths, never a companion.
@@ -100,7 +102,7 @@ test('one depth-safe volume per supergiant: REAL-size visible, own-size LOD, fit
     const shader = fakeShader(m);
     assert.ok(Math.abs((shader.uniforms.volLimit.value as number) - 2.09) < 1e-9, 'soft outer trim reaches the shader');
     effects.setEnvironmentFit(fitYoungEnvironment(env, 1.2, 'companion'));
-    assert.equal(frame.visible, false, 'no-room hides it in the orrery');
+    assert.equal(frame.visible, true, 'item 13: attached layers stay as a soft limb (never withheld)');
     let freed = 0; const owned = new Set<{ addEventListener: (e: string, f: () => void) => void }>();
     for (const mesh of volumesOf(effects.group)) { owned.add(mesh.material as never); owned.add(mesh.geometry as never); }
     for (const o of owned) o.addEventListener('dispose', () => freed++);

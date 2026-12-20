@@ -1,4 +1,5 @@
 import { orbitResolution, orbitResolutionText } from './orbitResolution.ts';
+import { formatPeriod } from './periodFormat.ts';
 import { numberField, textField } from './types.ts';
 import { stellarScanFacts } from './stellarScan.ts';
 import { isAsteroidBeltCluster, orbitingBands } from './orbitingBands.ts';
@@ -8,11 +9,13 @@ import { BELT_RECIPE_VERSION, beltProvenanceFacts, beltSystemModel } from './ast
 import type { OrbitingBand } from './orbitingBands.ts';
 import type { BodyNode, BodyTree, RawScan } from './types.ts';
 import { bodyDesignation } from './barycentreName.ts';
+import { ENVIRONMENT_ATMOSPHERE_IDS, atmosphereQuantities, solarDay, staticDerived } from './derivedProperties.ts';
+import type { DerivedQuantity, TimedDerived } from './derivedProperties.ts';
+import { ASTRONOMICAL_UNIT, SPEED_OF_LIGHT, STANDARD_GRAVITY } from './physicalConstants.ts';
 
-const AU_METRES = 149_597_870_700;
-const LIGHT_SECOND_METRES = 299_792_458;
-const EARTH_GRAVITY = 9.80665;
-const EARTH_MASS_KG = 5.9722e24;
+const AU_METRES = ASTRONOMICAL_UNIT;
+const LIGHT_SECOND_METRES = SPEED_OF_LIGHT;
+const EARTH_GRAVITY = STANDARD_GRAVITY;
 
 export interface BodyFact {
   label: string;
@@ -22,7 +25,12 @@ export interface BodyFact {
 export interface FactSection {
   title: string;
   facts: BodyFact[];
+  /** Every derived value of this section, available or not, for its
+   * "How these are calculated" list (inputs, formula, limits, missing fields). */
+  derived?: DerivedQuantity[];
 }
+/** The one category added for derived values (nothing else fits angular sizes). */
+export const SKY_SECTION = 'SKY FROM THIS BODY';
 export interface BodyReport {
   classification: string;
   sections: FactSection[];
@@ -138,12 +146,36 @@ function addBoolean(rows: BodyFact[], scan: RawScan, key: string, label: string)
   const value = bool(scan[key]);
   if (value !== null) rows.push(fact(label, value));
 }
+/** Derived quantities as "(derived)" rows; the tooltip holds the formula and its limits.
+ * Static values that cannot be calculated stay out of the rows (their reason is in the
+ * section's calculation list); time-dependent ones show "not calculated" with the reason. */
+function derivedFacts(rows: readonly DerivedQuantity[], includeUnavailable = false, suffix = ' (derived)'): BodyFact[] {
+  return rows.filter(row => includeUnavailable || row.unavailableReason === null).map(row => fact(row.label + suffix, row.display,
+    [row.unavailableReason, row.formula + '.', row.applicability, row.note].filter(Boolean).join(' ')));
+}
+
+/** Merge the time-dependent derived values into their sections (pure). */
+export function withTimedDerived(sections: readonly FactSection[], timed: TimedDerived): FactSection[] {
+  const out: FactSection[] = sections.map(section => ({ ...section, facts: [...section.facts], ...(section.derived ? { derived: [...section.derived] } : {}) }));
+  const add = (title: string, rows: DerivedQuantity[], after?: (label: string) => boolean, suffix?: string) => {
+    if (!rows.length) return;
+    let section: FactSection | undefined = out.find(item => item.title === title);
+    if (!section) { section = { title, facts: [] }; out.push(section); }
+    const facts = derivedFacts(rows, true, suffix);
+    const index = after ? section.facts.reduce((last, f, i) => after(f.label) ? i : last, -1) : -1;
+    if (index >= 0) section.facts.splice(index + 1, 0, ...facts);
+    else section.facts.push(...facts);
+    section.derived = [...(section.derived ?? []), ...rows];
+  };
+  add('ENVIRONMENT & SURFACE', timed.environment);
+  add('ORBITAL MECHANICS', timed.orbital, label => /^(Mean orbital speed|Speed at periapsis|Speed at apoapsis) \(derived\)$/.test(label));
+  // The whole sky section is derived (angular sizes), so its rows carry the body names alone.
+  add(SKY_SECTION, timed.sky, undefined, '');
+  return out;
+}
 function period(seconds: number): string {
-  const absolute = Math.abs(seconds);
-  const rendered = absolute >= 86400 ? fmt(absolute / 86400, 3) + ' days'
-    : absolute >= 3600 ? fmt(absolute / 3600, 2) + ' hours'
-    : fmt(absolute, 1) + ' seconds';
-  return rendered + (seconds < 0 ? ' (retrograde)' : '');
+  // Sub-second neutron periods keep their precision ("3.655 ms", never "0 seconds").
+  return formatPeriod(seconds) + (seconds < 0 ? ' (retrograde)' : '');
 }
 function listObjects(value: unknown): Record<string, unknown>[] {
   return Array.isArray(value) ? value.filter(
@@ -250,13 +282,15 @@ function beltModelFacts(node: BodyNode, tree: BodyTree): BodyFact[] {
 export function buildBodyReport(node: BodyNode, tree: BodyTree): BodyReport {
   const scan = node.scan;
   const sections: FactSection[] = [];
-  const pushSection = (title: string, facts: BodyFact[]) => {
-    if (facts.length) sections.push({ title, facts });
+  const pushSection = (title: string, facts: BodyFact[], derivedRows: DerivedQuantity[] = []) => {
+    if (facts.length) sections.push(derivedRows.length ? { title, facts, derived: derivedRows } : { title, facts });
   };
+  const derived = staticDerived(node);
   const physical: BodyFact[] = [fact('Classification', bodyClassLabel(node, tree.nodes))];
   addText(physical, scan, 'PlanetClass', 'Journal planet class');
   addText(physical, scan, 'StarType', 'Journal stellar type');
-  addNumber(physical, scan, 'Radius', 'Radius', value => fmt(value / 1000, 0) + ' km');
+  addNumber(physical, scan, 'Radius', 'Radius', value => fmt(value / 1000, 0) + ' km' + (derived.radiusUnits ? ' (' + derived.radiusUnits + ')' : ''),
+    derived.radiusUnits ? 'Units: IAU 2015 nominal radii (R☉ 695,700 km; R⊕ 6,378.1 km and R_J 71,492 km equatorial).' : undefined);
   addNumber(physical, scan, 'Radius', 'Diameter (derived)', value =>
     fmt(value * 2 / 1000, 0) + ' km', 'Calculated from recorded radius.');
   addNumber(physical, scan, 'SurfaceTemperature', 'Surface temperature', value =>
@@ -273,29 +307,29 @@ export function buildBodyReport(node: BodyNode, tree: BodyTree): BodyReport {
       stellar.bolometricLuminositySolar.toPrecision(4) + ' solar luminosities',
       'Approximate R²T⁴ estimate from recorded radius and effective temperature. Distinct from the journal Luminosity class and AbsoluteMagnitude.'));
     addNumber(physical, scan, 'StellarMass', 'Stellar mass', value => fmt(value, 4) + ' solar masses');
+    // Third pass H1: a recorded 0 means "younger than the journal's 1-million-year resolution".
     addNumber(physical, scan, 'Age_MY', 'Stellar age', value =>
-      value >= 1000 ? fmt(value / 1000, 3) + ' billion years' : fmt(value, 0) + ' million years');
+      value === 0 ? '< 1 million years' : value >= 1000 ? fmt(value / 1000, 3) + ' billion years' : fmt(value, 0) + ' million years',
+      numberField(scan, 'Age_MY') === 0 ? 'The journal recorded Age_MY = 0: younger than one million years (the field has whole-million resolution).' : undefined);
     addNumber(physical, scan, 'Subclass', 'Spectral subclass', value => fmt(value, 0));
     addText(physical, scan, 'Luminosity', 'Luminosity class');
     addNumber(physical, scan, 'AbsoluteMagnitude', 'Absolute magnitude', value => fmt(value, 3));
   } else if (node.kind === 'Planet') {
-    addNumber(physical, scan, 'MassEM', 'Mass', value => fmt(value, 4) + ' Earth masses');
+    addNumber(physical, scan, 'MassEM', 'Mass', value => fmt(value, 4) + ' Earth masses' + (derived.massUnits ? ' (' + derived.massUnits + ')' : ''),
+      derived.massUnits ? 'Jupiter mass from the IAU 2015 nominal GM.' : undefined);
     addNumber(physical, scan, 'SurfaceGravity', 'Surface gravity', value =>
       fmt(value / EARTH_GRAVITY, 3) + ' g (' + fmt(value, 3) + ' m/s²)');
-    const mass = numberField(scan, 'MassEM');
-    const radius = numberField(scan, 'Radius');
-    if (mass !== null && mass > 0 && radius !== null && radius > 0) {
-      const density = mass * EARTH_MASS_KG / (4 / 3 * Math.PI * radius ** 3);
-      if (Number.isFinite(density)) {
-        physical.push(fact('Bulk density (derived)', fmt(density, 0) + ' kg/m³',
-          'Calculated from journal mass and radius; assumes a spherical body.'));
-      }
-    }
   }
+  // Density, surface gravity (stars), escape velocity, redshift (compact stars); one row each.
+  physical.push(...derivedFacts(derived.physical));
   addNumber(physical, scan, 'RotationPeriod', 'Rotation period', period);
+  physical.push(...derivedFacts(derived.spin));
+  const day = solarDay(tree, node.id);
+  if (day) physical.push(...derivedFacts([day]));
+  const physicalDerived = [...derived.physical, ...derived.spin, ...(day ? [day] : [])];
   addNumber(physical, scan, 'AxialTilt', 'Axial tilt', value =>
     fmt(value * 180 / Math.PI, 2) + '°', 'Journal AxialTilt is in radians.');
-  pushSection('PHYSICAL CHARACTERISTICS', physical);
+  pushSection('PHYSICAL CHARACTERISTICS', physical, physicalDerived);
 
   if (node.kind === 'Planet') {
     const environment: BodyFact[] = [];
@@ -304,12 +338,23 @@ export function buildBodyReport(node: BodyNode, tree: BodyTree): BodyReport {
     addBoolean(environment, scan, 'TidalLock', 'Tidally locked');
     addText(environment, scan, 'Atmosphere', 'Atmosphere');
     addText(environment, scan, 'AtmosphereType', 'Atmosphere type');
+    // Owner review (follow-up): Elite often records the same text in both fields
+    // ("No atmosphere"); show it once. Different values keep both rows.
+    const atmosphereRow = environment.find(row => row.label === 'Atmosphere');
+    const typeIndex = environment.findIndex(row => row.label === 'Atmosphere type');
+    if (atmosphereRow && typeIndex >= 0 && atmosphereRow.value.trim().toLowerCase() === environment[typeIndex].value.trim().toLowerCase()) environment.splice(typeIndex, 1);
     addNumber(environment, scan, 'SurfacePressure', 'Surface pressure', value =>
       fmt(value, 0) + ' Pa (' + fmt(value / 101325, 4) + ' atm)');
+    // Scale height, column and total mass beside the pressure; molecular mass and gas retention with the composition.
+    const atmosphere = atmosphereQuantities(node);
+    const besidePressure = atmosphere.filter(row => ENVIRONMENT_ATMOSPHERE_IDS.has(row.id));
+    const withComposition = atmosphere.filter(row => !ENVIRONMENT_ATMOSPHERE_IDS.has(row.id));
+    environment.push(...derivedFacts(besidePressure));
     addText(environment, scan, 'Volcanism', 'Volcanism');
     addText(environment, scan, 'ReserveLevel', 'Reserve level');
-    pushSection('ENVIRONMENT & SURFACE', environment);
-    pushSection('ATMOSPHERIC COMPOSITION', namedPercentRows(scan.AtmosphereComposition));
+    pushSection('ENVIRONMENT & SURFACE', environment, besidePressure);
+    const gases = namedPercentRows(scan.AtmosphereComposition);
+    if (gases.length) pushSection('ATMOSPHERIC COMPOSITION', [...gases, ...derivedFacts(withComposition)], withComposition);
     const composition: BodyFact[] = [];
     if (scan.Composition && typeof scan.Composition === 'object' &&
         !Array.isArray(scan.Composition)) {
@@ -326,7 +371,7 @@ export function buildBodyReport(node: BodyNode, tree: BodyTree): BodyReport {
 
   const orbital: BodyFact[] = [];
   const parent = node.parentId === null ? null : tree.nodes.get(node.parentId);
-  // Issue #178 C: a barycentre parent is named after its members, not "Unknown body".
+  // A barycentre parent is named after its members, not "Unknown body".
   orbital.push(fact('Parent', (parent && parent.kind === 'Barycentre' ? bodyDesignation(tree, parent).short : parent?.name) ?? (node.parentId === null
     ? 'System reference' : 'Unresolved parent')));
   orbital.push(fact('Orbit data', node.orbit.quality === 'full' ? 'Geometry and phase available'
@@ -348,13 +393,14 @@ export function buildBodyReport(node: BodyNode, tree: BodyTree): BodyReport {
     }
   }
   addNumber(orbital, scan, 'OrbitalPeriod', 'Orbital period', period);
+  orbital.push(...derivedFacts(derived.orbit));
   addNumber(orbital, scan, 'Eccentricity', 'Eccentricity', value => fmt(value, 6));
   addNumber(orbital, scan, 'OrbitalInclination', 'Inclination', value => fmt(value, 3) + '°');
   addNumber(orbital, scan, 'AscendingNode', 'Ascending node', value => fmt(value, 3) + '°');
   addNumber(orbital, scan, 'Periapsis', 'Argument of periapsis', value => fmt(value, 3) + '°');
   addNumber(orbital, scan, 'MeanAnomaly', 'Mean anomaly at scan', value => fmt(value, 3) + '°');
   if (node.orbit.reason) orbital.push(fact('Data limitation', node.orbit.reason));
-  pushSection('ORBITAL MECHANICS', orbital);
+  pushSection('ORBITAL MECHANICS', orbital, derived.orbit);
 
   // The journal's Rings collection includes asteroid belts. Keep their
   // measurements, but report them separately from genuine ring bands.

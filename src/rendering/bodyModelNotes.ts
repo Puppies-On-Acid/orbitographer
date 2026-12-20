@@ -20,7 +20,10 @@ import type { BodyNode, BodyTree } from '../domain/types.ts';
 import { numberField } from '../domain/types.ts';
 import { classifyAppearance } from '../domain/appearance.ts';
 import { stellarRecipe } from '../domain/stellarAppearance.ts';
-import { whiteDwarfClass } from '../domain/whiteDwarfs.ts';
+import { neutronAtypicalMassNote, neutronCompactnessNote, neutronProfileBadge, neutronProfileNotice, stellarActivityNotice } from '../domain/stellarActivityNotes.ts';
+import { stellarModelRows } from '../domain/stellarModelRows.ts';
+import type { ModelRow } from '../domain/stellarModelRows.ts';
+import { limbLightBendingDeg, whiteDwarfClass } from '../domain/whiteDwarfs.ts';
 import { evolvedStarEnvironment } from '../domain/evolvedStarEnvironment.ts';
 import { unusualStellarClass } from '../domain/unusualStellarFamilies.ts';
 import { hotSupergiantClass } from '../domain/hotSupergiants.ts';
@@ -69,6 +72,12 @@ export interface BodyModelNote {
   readonly chip: string | null;
   /** Genuine missing/unknown-data or unlit state: always surfaced as a chip. */
   readonly warning: boolean;
+  /** Structured illustrative-model rows (stellar note) and the lead text shown
+   * with them (the class description; the rows replace the long activity paragraph in the UI). */
+  readonly rows?: readonly ModelRow[];
+  /** What the inspector shows in place of `detail` (owner review, follow-up): only what
+   * neither the note's rows nor another inspector section already says. `detail` stays complete. */
+  readonly lead?: string;
   /** Existing QA/data hooks (`data-*` attribute values). */
   readonly data?: Readonly<Record<string, string>>;
   /** Lighting note only: the physical solution behind it (DEV/QA hook). */
@@ -93,7 +102,7 @@ export function observerExposureStops(tree: BodyTree, estimates = false): number
 
 /** Honest starlight summary for a planet: physical W/m^2 per star at the
  * simulated UTC, unavailable stars and what the display does on top.
- * `estimates` (Issue #88; Exploration and not Recorded Data Only) adds the
+ * `estimates` (Exploration and not Recorded Data Only) adds the
  * labelled illustrative lighting. It is never mixed into the physical figures. */
 export function planetLightingNotice(tree: BodyTree, body: BodyNode, utcMs: number, estimates = false): { summary: string; text: string; illumination: TargetIllumination } {
   const illumination = computeSystemIllumination(tree, utcMs, body.id, lightingGeometryAt(tree, utcMs, { estimates }));
@@ -151,6 +160,24 @@ export function stellarNotice(body: BodyNode, systemAddress: string, youngEnviro
   compactEffects = false): string | null {
   const recipe = stellarRecipe(body, systemAddress, false, youngEnvironment, evolvedEnvironment, compactEffects);
   if (!recipe) return null;
+  // Append the living-star model disclosure (derived / illustrative / unknown).
+  const base = baseStellarNotice(body, systemAddress, youngEnvironment, fit, evolvedEnvironment, compactEffects);
+  const activity = stellarActivityNotice(recipe);
+  return base ? (activity ? base + ' ' + activity : base) : activity || null;
+}
+/** Fifth pass E1: light bending at a white dwarf's limb (4GM/(Rc^2), recorded mass and radius); never drawn. */
+export function whiteDwarfLensText(massSolar: number | null, radiusMetres: number | null): string {
+  const deg = limbLightBendingDeg(massSolar, radiusMetres);
+  return deg === null
+    ? 'Light bending at the limb is real but tiny (about a hundredth of a degree); it is not computed because StellarMass or Radius is not recorded, and no lens is drawn.'
+    : 'Light bending at the limb is real but only about ' + deg.toPrecision(2) + '° (4GM/Rc² from the recorded StellarMass and Radius), far too small to display, so no lens is drawn.';
+}
+
+/** `forRows`: the paragraph above the model rows, which never repeats what the rows say (owner review, follow-up). */
+function baseStellarNotice(body: BodyNode, systemAddress: string, youngEnvironment: boolean, fit?: EnvironmentFit, evolvedEnvironment = false,
+  compactEffects = false, forRows = false): string | null {
+  const recipe = stellarRecipe(body, systemAddress, false, youngEnvironment, evolvedEnvironment, compactEffects);
+  if (!recipe) return null;
   const tempText = recipe.facts.temperatureK === null ? 'class only (temperature unknown)' : 'recorded temperature';
   if (recipe.family === 'O') {
     const base = 'O-class star: original hot radiative photosphere; colour led by ' + tempText
@@ -165,7 +192,8 @@ export function stellarNotice(body: BodyNode, systemAddress: string, youngEnviro
     const base = whiteDwarf.name[0].toUpperCase() + whiteDwarf.name.slice(1) + ': original compact high-gravity photosphere; colour led by ' + tempText
       + '. The spectral letters describe absorption features, not visible surface bands; physical radius preserved (REAL size may be sub-pixel). '
       + (whiteDwarf.metals ? 'Metal lines do not imply a metallic surface, debris disk or accretion. ' : '')
-      + 'No disk, jet, nebula or companion interaction is recorded; the photosphere draws none (the optional Stellar-interactions overlay may illustrate a companion-fed disk for a screened candidate).';
+      + 'No disk, jet, nebula or companion interaction is recorded; the photosphere draws none (the optional Stellar-interactions overlay may illustrate a companion-fed disk for a screened candidate).'
+      + ' ' + whiteDwarfLensText(recipe.facts.massSolar, recipe.facts.radiusMetres);
     if (!whiteDwarf.variable) return base;
     return base + (recipe.variability
       ? ' ILLUSTRATIVE variation ON: subtle schematic nonradial brightness modes; no period, frequency or amplitude is recorded or implied; independent of rotation; fades at high time warp.'
@@ -200,6 +228,17 @@ export function stellarNotice(body: BodyNode, systemAddress: string, youngEnviro
     return base + ' ILLUSTRATIVE environment (not detected): ' + env.label + '. Schematic stellar-radius dimensions, not measured sizes; no companion inferred.'
       + (fit ? ' ' + environmentFitText(fit) : '');
   }
+  if (recipe.family === 'N' && recipe.identity !== null) {
+    // One source of truth. The illustrative profile drives the badge, this note
+    // and the rendering; the legacy M5 jet/beam text applies only without an exact identity.
+    const tilt = recipe.facts.axialTiltRad === null ? 'axial tilt not recorded, so the untilted pole is assumed' : 'recorded axial tilt';
+    const atypical = [neutronAtypicalMassNote(recipe.facts.massSolar, recipe.facts.radiusMetres),
+      neutronCompactnessNote(recipe.facts.massSolar, recipe.facts.radiusMetres)].filter(Boolean).join(' ');
+    const base = 'Neutron star: original compact photosphere; physical radius preserved (REAL size is usually sub-pixel); spin axis from the ' + tilt + '.';
+    // The profile, its reasons, beams, jets and bursts are the model rows' own lines.
+    if (forRows) return base + (atypical ? ' ' + atypical : '');
+    return base + ' ' + neutronProfileNotice(recipe, recipe.pulsarBeam) + (atypical ? ' ' + atypical : '');
+  }
   if (recipe.family === 'N') {
     // M5 Package C (ORR-085): jets (outflow) vs pulsar beams (radiation).
     const tilt = recipe.facts.axialTiltRad === null ? 'axial tilt not recorded, so the untilted pole is assumed' : 'recorded axial tilt';
@@ -226,7 +265,9 @@ export function stellarNotice(body: BodyNode, systemAddress: string, youngEnviro
   const base = name + ': original young-star photosphere; colour led by ' + tempText + ', illustrative.';
   if (!recipe.environment) return base + ' Disk, accretion and outflow are not recorded; enable “Young stars: Illustrative environment” for an original schematic model.';
   const env = youngStarEnvironment(recipe)!;
-  return base + ' ILLUSTRATIVE environment (not detected): ' + env.label + '. Schematic stellar-radius dimensions, not AU; orientation follows the recorded spin axis by assumption; '
+  // With model rows, the environment's name is the Disk and debris screens row; the paragraph keeps its geometry.
+  return base + (forRows ? ' ILLUSTRATIVE environment (not detected): schematic' : ' ILLUSTRATIVE environment (not detected): ' + env.label + '. Schematic')
+    + ' stellar-radius dimensions, not AU; orientation follows the recorded spin axis by assumption; '
     + (env.periodBasis === 'kepler-at-schematic-rim' ? 'disk motion uses Kepler’s law at the schematic rim' : 'disk motion period is illustrative (mass/radius unknown)')
     + (env.spinSenseBasis === 'recorded-stellar-rotation'
       ? '; disk assumed to co-rotate with the recorded stellar spin (' + (env.spinSense > 0 ? 'prograde' : 'retrograde') + '), not measured.'
@@ -301,7 +342,7 @@ export interface BodyModelNoteInput {
   readonly simTime: number;
   readonly orreryEnvironmentFit?: EnvironmentFit;
   readonly planetDisplayMode: PlanetDisplayMode;
-  /** Issue #88: labelled illustrative lighting is on (Exploration and not Recorded Data Only). */
+  /** Labelled illustrative lighting is on (Exploration and not Recorded Data Only). */
   readonly estimatedLighting?: boolean;
   readonly brownEnhanced: boolean;
   readonly youngEnvironment: boolean;
@@ -418,7 +459,14 @@ export function buildBodyModelNotes(input: BodyModelNoteInput): BodyModelNote[] 
       ...rings.notes.checks.map(n => 'Data check: ' + n),
       ...(unscaled ? ['Inspector: host Radius not recorded, so rings cannot be drawn to scale here (the orrery still shows them).'] : [])];
     const dataNotes = rings.issues.some(i => i.excluded || i.kind !== 'tau-clamped');
-    notes.push({ id: 'rings', title: 'Rings', summary: rings.summary, detail: lines.join('\n'), warning: dataNotes || unscaled || rings.rings.length === 0,
+    // The inspector's Rings section already lists the summary, recorded radii and mass, surface density,
+    // each ring's optical depth, the radial-structure recipe and the data checks; the note keeps the rest.
+    const lead = [
+      ...rings.notes.illustrative.filter(n => !/^Radial structure/.test(n))
+        .map(n => 'Illustrative: ' + n.replace(/: drawn mean optical depth [^(]*\(illustrative default; no valid mass\)\. /, ': ')),
+      ...rings.notes.unknown.map(n => 'Unknown: ' + n),
+      ...(unscaled ? ['Inspector: host Radius not recorded, so rings cannot be drawn to scale here (the orrery still shows them).'] : [])].join('\n');
+    notes.push({ id: 'rings', title: 'Rings', summary: rings.summary, detail: lines.join('\n'), lead, warning: dataNotes || unscaled || rings.rings.length === 0,
       chip: rings.rings.length === 0 ? 'Rings not drawable' : unscaled ? 'Rings not to scale here' : dataNotes ? 'Ring data notes' : null,
       data: { 'ring-count': String(rings.rings.length), 'ring-issues': rings.issues.map(i => i.kind).join(' ') } });
   }
@@ -433,12 +481,18 @@ export function buildBodyModelNotes(input: BodyModelNoteInput): BodyModelNote[] 
       // Neutron colour is not temperature-led, so a missing temperature is not a display caveat there.
       const temperatureUnknown = !recipe?.lens && recipe?.family !== 'N' && recipe?.facts.temperatureK === null;
       const massUnknown = !!recipe?.lens && !recipe.lens.lensing;
-      const beamWithoutPeriod = /Pulsar beams: rotation period not recorded/.test(text);
+      const beamWithoutPeriod = /Pulsar beams: rotation period not recorded|recorded rotation period \(not recorded\)/.test(text);
       const illustrative = /ILLUSTRATIVE (environment \(not detected\)|variation ON)/.test(text);
-      notes.push({ id: 'stellar', title: 'Stellar model', summary: text.split(/(?<=[.;])\s/)[0], detail: text,
+      const rows = recipe ? stellarModelRows(recipe) : undefined;
+      // The paragraph above the rows says only what the rows do not (owner review, follow-up).
+      const leadBase = baseStellarNotice(body, systemAddress, input.youngEnvironment, input.orreryEnvironmentFit, input.evolvedEnvironment, input.compactEffects, true);
+      const leadActivity = recipe ? stellarActivityNotice(recipe, true).trim() : '';
+      const lead = rows ? [leadBase, leadActivity].filter(Boolean).join(' ') : undefined;
+      notes.push({ id: 'stellar', title: 'Stellar model', summary: text.split(/(?<=[.;])\s/)[0], detail: text, rows, lead,
         warning: temperatureUnknown || massUnknown || beamWithoutPeriod,
         chip: massUnknown ? 'StellarMass not recorded · no lens' : temperatureUnknown ? 'Temperature unknown'
           : beamWithoutPeriod ? 'Rotation period not recorded'
+          : recipe && neutronProfileBadge(recipe) ? neutronProfileBadge(recipe)
           : /ILLUSTRATIVE pulsar beams ON/.test(text) ? 'Illustrative pulsar beams'
           : illustrative ? 'Illustrative environment' : null });
     }
@@ -446,8 +500,8 @@ export function buildBodyModelNotes(input: BodyModelNoteInput): BodyModelNote[] 
   // Low draws neither the visible-light brown-dwarf model nor its companion light.
   if (isBrownDwarf(body) && !plan.minimal) {
     const known = recordedTemperature(body);
-    const summary = input.brownEnhanced ? 'Enhanced exposure: illustrative cloud structure; colors not calibrated.'
-      : 'Dim visible approximation with illustrative subsurface ember strands/pockets; colors not calibrated.';
+    const summary = input.brownEnhanced ? 'Enhanced exposure: illustrative cloud structure; thin cloud glows brighter and warmer than thick cloud; colors not calibrated.'
+      : 'Dim visible approximation: brighter and warmer where clouds thin over deeper, hotter layers (illustrative); colors not calibrated.';
     notes.push({ id: 'brown-dwarf', title: 'Brown dwarf view', summary, detail: summary + (known ? '' : ' Temperature unknown.'),
       warning: !known, chip: known ? null : 'Temperature unknown' });
     if (lightingTree) {
@@ -466,7 +520,7 @@ export function buildBodyModelNotes(input: BodyModelNoteInput): BodyModelNote[] 
   const recipe = appearance.family === 'gas' && body.kind === 'Planet' && !plan.minimal
     ? gasRecipe(body, appearance, systemAddress, lightingTree?.gasObservations ?? null, lightingTree?.gasCatalogue ?? null) : null;
   const gas = recipe?.model ?? null;
-  // Issue #102 limb haze: the shell drawn above a giant with a column (gasLimbHaze.ts).
+  // The shell drawn above a giant with a column (gasLimbHaze.ts).
   const limb = recipe ? gasLimbOptics(recipe) : null;
   if (recipe && gas) {
     const lines = [...gas.notes.recorded.map(n => 'Recorded: ' + n), ...gas.notes.derived.map(n => 'Derived: ' + n),
@@ -485,7 +539,7 @@ export function buildBodyModelNotes(input: BodyModelNoteInput): BodyModelNote[] 
     notes.push({ id: 'gas-model', title: 'Gas giant model', summary, detail: lines.join('\n'), warning: !recipe.optics,
       chip: recipe.optics ? null : 'Gas column unknown',
       data: { 'gas-jets': gas.circulation.jetRatio.toFixed(3), 'gas-column': recipe.optics ? 'on' : 'none', 'gas-layer-scale': recipe.layerScale.toFixed(3) } });
-    // Issue #102: candidate condensate decks (assumed profile; not recorded).
+    // Candidate condensate decks (assumed profile; not recorded).
     const decks = recipe.decks;
     if (decks) {
       const deckLines = [...decks.notes.map(n => 'Assumption/derived: ' + n),
@@ -499,7 +553,7 @@ export function buildBodyModelNotes(input: BodyModelNoteInput): BodyModelNote[] 
         data: { 'gas-decks': String(decks.decks.length), 'gas-reflecting-bar': decks.reflectingLevelBar.toPrecision(3) } });
     }
   }
-  // Issue #102: GGG evidence is cheap arithmetic, shown at every quality level
+  // GGG evidence is cheap arithmetic, shown at every quality level
   // (Low draws no gas map, so the rendered-green lore line is omitted there).
   const observed = lightingTree?.gasObservations?.find(item => item.bodyId === body.id) ?? null;
   const listed = lightingTree?.gasCatalogue?.find(item => item.bodyId === body.id) ?? null;

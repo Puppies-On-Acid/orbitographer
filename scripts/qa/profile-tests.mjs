@@ -1,4 +1,4 @@
-// Per-file wall-clock profiler for the frontend suite (Issue #83).
+// Per-file wall-clock profiler for the frontend suite.
 //
 // Usage: node scripts/qa/profile-tests.mjs [--jobs <n>] [--top <n>] [files...]
 //

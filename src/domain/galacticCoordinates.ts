@@ -255,7 +255,7 @@ export function galacticContextFor(
 }
 
 /**
- * Issue #162 (UI-07): what System Details shows about a system's position.
+ * What System Details shows about a system's position.
  * Coordinates are the RECORDED journal StarPos (validated by
  * `galacticContextFor`); distances are DERIVED from them. When the journal
  * recorded conflicting positions, the newest StarPos is shown but derived

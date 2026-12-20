@@ -547,7 +547,7 @@ test('scene sky: a retired scene starts no further sky work and reports nothing'
 });
 
 
-test('Issue #106: diffuse cube precision has a byte fallback and accounts for storage', () => {
+test('Diffuse cube precision has a byte fallback and accounts for storage', () => {
   assert.equal(galacticSkyCubeType(true, true), THREE.HalfFloatType);
   assert.equal(galacticSkyCubeType(true, false), THREE.UnsignedByteType);
   assert.equal(galacticSkyCubeType(false, true), THREE.UnsignedByteType);
@@ -557,7 +557,7 @@ test('Issue #106: diffuse cube precision has a byte fallback and accounts for st
   assert.equal(galacticSkyCubeBytes(512, THREE.HalfFloatType), 12582912);
 });
 
-test('Issue #106: diffuse and intermediate cubes share a format; dither is display-only', () => {
+test('Diffuse and intermediate cubes share a format; dither is display-only', () => {
   const sky = read('../src/rendering/galacticSky.ts');
   assert.match(sky, /renderer\.extensions\.has\('EXT_color_buffer_float'\)/);
   assert.equal((sky.match(/type, generateMipmaps: false, depthBuffer: false/g) ?? []).length, 2);

@@ -1,5 +1,5 @@
 /**
- * Issue #102 Package C: depth-aware gas giant cloud shading (`gas-relief-1`).
+ * Depth-aware gas giant cloud shading (`gas-relief-1`).
  * CPU reference of the GLSL in `src/rendering/gasMaterial.ts` (change together).
  *
  * Bounded hybrid, no extra texture: the relative cloud-top HEIGHT is derived

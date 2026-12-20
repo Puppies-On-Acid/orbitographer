@@ -421,7 +421,7 @@ test('orrery and inspector create, light and dispose the same atmosphere; BASE m
   assert.equal(surfaceRecipe(gas, classifyAppearance(gas), ADDRESS, 'm3-preview').atmosphere, null);
   const orrery = readFileSync(new URL('../src/rendering/OrreryScene.tsx', import.meta.url), 'utf8');
   const inspector = readFileSync(new URL('../src/rendering/BodyPreview3D.tsx', import.meta.url), 'utf8');
-  // Terrestrial optics keep their aerosol; a gas giant's limb shell (Issue #102) has none.
+  // Terrestrial optics keep their aerosol; a gas giant's limb shell has none.
   assert.match(orrery, /createAtmosphereShell\(skyOptics, optics \? surface\.aerosol : null\)/);
   assert.match(orrery, /const skyOptics = optics \?\? \(surface\.gas && atmosphereOn \? gasLimbOptics\(surface\.gas\) : null\);/);
   assert.match(orrery, /for \(const sky of atmosphereShells\) sky\.dispose\(\);/);

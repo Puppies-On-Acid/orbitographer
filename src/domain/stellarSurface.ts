@@ -316,7 +316,7 @@ function spotCoverage(spots: readonly Spot[], x: number, y: number, z: number, s
  * high-latitude spots) with bright plage around them. AeBe: hot radiative
  * surface, deliberately low-contrast mottling and no spots. Placement and
  * coverage are illustrations, never a measured spot map or filling factor. */
-function youngPhotosphere(family: 'TTS' | 'AeBe', variant: number, profileScale: number, profileNetwork: number,
+function youngPhotosphere(family: 'TTS' | 'AeBe', _variant: number, profileScale: number, profileNetwork: number,
   x: number, y: number, z: number, seed: number, n: (f: number, off?: number) => number,
   broad: number, medium: number, fine: number): number[] {
   const scale = profileScale * (0.78 + broad * 0.4);
@@ -327,38 +327,11 @@ function youngPhotosphere(family: 'TTS' | 'AeBe', variant: number, profileScale:
     const value = 0.58 + 0.26 * cell + (fine - 0.5) * 0.06 + (mottling - 0.5) * 0.14;
     return [Math.round(255 * clamp(value)), Math.round(255 * network * 0.45), Math.round(255 * fine)];
   }
-  // Discrete seeded spots on a coarse 3D lattice: each occupied cell holds at
-  // most one spot of random angular radius with a noisy edge, umbra/penumbra
-  // gradient and a bright plage halo. Some variants add an irregular polar spot.
-  let umbra = 0, penumbra = 0, plage = 0;
-  const edge = 1 + (n(19, 631) - 0.5) * 0.55;
-  const lattice = 2.3, gx = x * lattice, gy = y * lattice, gz = z * lattice;
-  const ix = Math.floor(gx), iy = Math.floor(gy), iz = Math.floor(gz);
-  for (let dz = -1; dz <= 1; dz++) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-    const a = ix + dx, b = iy + dy, c = iz + dz;
-    let cx = a + 0.2 + 0.6 * hash(a, b, c, seed + 607), cy = b + 0.2 + 0.6 * hash(a, b, c, seed + 611), cz = c + 0.2 + 0.6 * hash(a, b, c, seed + 617);
-    const length = Math.hypot(cx, cy, cz);
-    if (length < 1e-6) continue;
-    cx /= length; cy /= length; cz /= length;
-    // Mid/high-latitude preference, as often reported for young rapid rotators.
-    if (hash(a, b, c, seed + 601) > 0.1 + 0.32 * smooth(clamp((Math.abs(cy) - 0.2) / 0.6))) continue;
-    // Reach (1.6 r x noisy edge) stays below one lattice cell: no seams.
-    const radius = 0.05 + 0.1 * hash(a, b, c, seed + 613) ** 2;
-    const d = Math.acos(Math.max(-1, Math.min(1, x * cx + y * cy + z * cz))) * edge;
-    umbra = Math.max(umbra, smooth(clamp((radius * 0.5 - d) / (radius * 0.3))));
-    penumbra = Math.max(penumbra, smooth(clamp((radius - d) / (radius * 0.4))));
-    plage = Math.max(plage, smooth(clamp((radius * 1.6 - d) / (radius * 0.6))));
-  }
-  if (hash(variant, 3, 5, seed + 641) < 0.67) {
-    const fromPole = Math.acos(Math.max(-1, Math.min(1, y))) * edge, cap = 0.3 + 0.08 * n(5, 643);
-    umbra = Math.max(umbra, smooth(clamp((cap * 0.55 - fromPole) / (cap * 0.25))));
-    penumbra = Math.max(penumbra, smooth(clamp((cap - fromPole) / (cap * 0.35))));
-    plage = Math.max(plage, smooth(clamp((cap * 1.6 - fromPole) / (cap * 0.6))));
-  }
-  plage *= 1 - penumbra;
-  const base = 0.43 + 0.47 * cell + (fine - 0.5) * 0.1 + profileNetwork * 0.16 * network;
-  const value = base * (1 - 0.4 * penumbra - 0.42 * umbra) + 0.05 * plage;
-  const regional = Math.max(network * 0.55, plage * 0.8) * (1 - penumbra);
+  // T Tauri spots are drawn ONLY by the live active regions (one spot system);
+  // the map keeps the granulation, network and fine detail. The former baked spot lattice,
+  // umbra/penumbra/plage halos and polar cap are no longer part of the TTS map (young-star-2).
+  const value = 0.43 + 0.47 * cell + (fine - 0.5) * 0.1 + profileNetwork * 0.16 * network;
+  const regional = network * 0.55;
   return [Math.round(255 * clamp(value)), Math.round(255 * clamp(regional)), Math.round(255 * fine)];
 }
 

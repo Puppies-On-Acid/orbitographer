@@ -1,5 +1,6 @@
 import { LightingGeometry, lightingGeometryAt } from './illuminationGeometry.ts';
 import { isBlackHoleStarType } from './materialCatalog.ts';
+import { STEFAN_BOLTZMANN } from './physicalConstants.ts';
 import { numberField, textField } from './types.ts';
 import type { BodyNode, BodyTree, Vector3 } from './types.ts';
 
@@ -26,8 +27,8 @@ import type { BodyNode, BodyTree, Vector3 } from './types.ts';
  * Missing values are never replaced with solar defaults.
  */
 
-/** Stefan-Boltzmann constant (CODATA 2018), W m^-2 K^-4. */
-export const STEFAN_BOLTZMANN = 5.670374419e-8;
+/** Stefan-Boltzmann constant (CODATA 2018), W m^-2 K^-4; defined in `physicalConstants.ts`. */
+export { STEFAN_BOLTZMANN } from './physicalConstants.ts';
 /** Nominal solar values for tests and the display white point ONLY (IAU 2015
  * B3 nominal radius, effective temperature, exact astronomical unit). They
  * are never substituted for a star's missing journal data. */
@@ -213,7 +214,7 @@ export function systemSources(tree: BodyTree): readonly StellarSourceFacts[] {
 
 export type ContributionStatus =
   | 'contributing'            // counted in the physical sums (recorded geometry)
-  | 'estimated'               // Issue #88: Exploration-only illustrative geometry; never in physical sums
+  | 'estimated'               // Exploration-only illustrative geometry; never in physical sums
   | 'black-hole'              // known zero photospheric emission
   | 'source-data-unavailable' // missing/invalid R or T, or unscanned star
   | 'source-unpositioned'     // no recorded geometry relates star and target
@@ -221,7 +222,7 @@ export type ContributionStatus =
   | 'overlapping-target'      // target sphere intersects the photosphere
   | 'non-finite';             // numerical overflow; never clipped silently
 
-/** Where a contribution's displacement comes from (Issue #88). */
+/** Where a contribution's displacement comes from. */
 export type ContributionBasis = 'recorded' | 'estimated';
 
 export interface SourceContribution {
@@ -266,7 +267,7 @@ export interface TargetIllumination {
   totalBolometricWm2: number;
   totalVisibleXyzWm2: readonly [number, number, number];
   totalVisibleLinearRgbWm2: readonly [number, number, number];
-  /** Issue #88: number of `estimated` contributions (0 unless estimates were enabled). */
+  /** Number of `estimated` contributions (0 unless estimates were enabled). */
   estimated: number;
   basis: IlluminationBasis;
   /** DISPLAY totals: recorded + estimated. Only display code reads these. */
@@ -294,7 +295,7 @@ export function displayVisibleY(illumination: TargetIllumination): number {
  * linear sums in BodyID order (no averaging, no dominant-star selection, no
  * normalisation by star count).
  *
- * `geometry` is either a `LightingGeometry` (Issue #88: relative frames and,
+ * `geometry` is either a `LightingGeometry` (relative frames and,
  * only when it was built with `estimates: true`, labelled Exploration
  * estimates) or the legacy absolute map `positionsAt(tree, utcMs, 'linear',
  * 1)` for the SAME UTC (recorded geometry only). Without an argument the

@@ -4,8 +4,8 @@ import type { GasBakeSpec } from '../domain/gasAppearance.ts';
 import { GAS_PROFILES } from '../domain/gasCatalog.ts';
 import { compileSubmissionsDrained, createRetirement, prepareSceneAsync } from './scenePreparation.ts';
 
-/** Issue #129: context-local gas baker. CPU goldens and persistence namespace remain unchanged. */
-/** gas-gpu-layers-3: gas-layers-4 style branch (Issue #102 Package C remediation). */
+/** Context-local gas baker. CPU goldens and persistence namespace remain unchanged. */
+/** gas-gpu-layers-3: gas-layers-4 style branch. */
 export const GAS_GPU_PROTOTYPE_VERSION = 'gas-gpu-layers-3';
 export const GAS_GPU_STRIPE_PIXELS = 65_536;
 export const GAS_GPU_MAX_LIVE_BYTES = 24 * 1024 * 1024;
@@ -35,7 +35,7 @@ export function gasGpuInputs(spec: GasBakeSpec, width: number, height: number) {
     hood: { value: new THREE.Vector4(p.hood[0], p.hood[1], p.hood[2], p.hoodStrength) },
     palette: { value: p.palette.map(c => new THREE.Vector3(c[0], c[1], c[2])) },
     bloom: { value: new THREE.Vector4(spec.bloomColor?.[0] ?? 0, spec.bloomColor?.[1] ?? 0, spec.bloomColor?.[2] ?? 0, spec.bloom) },
-    // Issue #102: fixed-size layer uniforms, ALWAYS present (zero when the
+    // Fixed-size layer uniforms, ALWAYS present (zero when the
     // spec has no layers), so one retained program serves both namespaces.
     // gas-layers-3 bakes its own haze/deep colours and green strength; green
     // placement and Package B layer fields stay untouched.
@@ -491,7 +491,7 @@ async function drain(gl: WebGL2RenderingContext) {
  * No unbounded queue. Caller may retry a busy request or use its CPU fallback.
  * Caller must serialize with its own draws/uploads via canSubmit. This is
  * used by both live views and the isolated research fixture.
- * Issue #102: the one-time program preparation waits on `canPrepare`
+ * The one-time program preparation waits on `canPrepare`
  * (default: canSubmit). Live views pass a gate without the frame permit
  * that opens once the viewer has submitted its own scene preparation, so on
  * a cold shader cache this program compiles right after (and alongside) a
@@ -584,7 +584,7 @@ export class GasGpuPrototype {
     };
     let stage = 'initial gate';
     try {
-      // Issue #102: the one-time program preparation draws nothing, so it
+      // The one-time program preparation draws nothing, so it
       // waits only for its own gate (default: the stripe gate). A live view
       // passes one without the frame permit, so this program compiles in
       // parallel with the scene's own programs instead of after them.
@@ -594,7 +594,7 @@ export class GasGpuPrototype {
         const begin = performance.now();
         let prepare: Promise<void> | undefined;
         const stop = () => this.closed || gl.isContextLost() || !!signal?.aborted || performance.now() - begin > 30_000;
-        // Issue #102 (C-R13 F1): keep paced uploads and sky submissions out
+        // Keep paced uploads and sky submissions out
         // only while the GPU process processes this compile SUBMISSION (its
         // fence; see scenePreparation.ts). The parallel link that follows
         // runs off the main thread and must not hold a new scene's uploads

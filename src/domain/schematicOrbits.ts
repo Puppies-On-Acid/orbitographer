@@ -103,7 +103,7 @@ function orbitCompanion(tree: BodyTree, id: number, evidence: OrbitEvidence) {
 /**
  * The orbit a body is ILLUSTRATED on when its journal orbit is incomplete
  * (ADR-0045): recorded size and shape where present, a seeded node/phase
- * where absent. Issue #88 reuses it for the labelled Exploration lighting
+ * where absent. The lighting fallback for unscanned barycentres reuses it for the labelled Exploration lighting
  * estimate so the drawn and the lit geometry agree. Null without a recorded
  * semi-major axis: there is then no physical scale at all.
  */

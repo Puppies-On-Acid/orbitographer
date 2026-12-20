@@ -170,7 +170,7 @@ const FRAGMENT_BODY = `
           #ifdef RING_ATMOSPHERE_CORRECTED
             if ( ringOverlap != ringAtmosphereSlot ) discard;
           #else
-            if ( ringOverlap >= 0 ) discard;
+            if ( ringOverlap != -1 ) discard;
           #endif
         #endif
         #ifndef RING_ATMOSPHERE_CORRECTED
@@ -432,7 +432,11 @@ export function createRingSystem(model: RingModel | null, displayRadius: (metres
           const entry = active[index];
           mesh.visible = entry !== undefined;
           if (!entry) continue;
+          // Between depth-ranked atmospheres the correction follows its own
+          // shell; otherwise it keeps the established near-ring order.
+          mesh.renderOrder = entry.order ?? RING_RENDER_ORDER.near;
           mask.ringAtmosphereBounds.value[index].copy(entry.sphere);
+          mask.ringAtmosphereShapes.value[index].copy(entry.shape);
           slot.use(entry.shell, view);
         }
       };

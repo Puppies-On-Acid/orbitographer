@@ -7,7 +7,7 @@ import {
 } from '../src/domain/recordPages.ts';
 
 /**
- * Issue #162 independent-review remediation (F01/F02): visible leaderboard
+ * Visible leaderboard
  * rows come from one record generation, obsolete responses never contaminate
  * the population, and page requests are bounded with backoff and manual retry.
  */

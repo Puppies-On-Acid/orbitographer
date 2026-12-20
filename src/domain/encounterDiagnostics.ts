@@ -26,7 +26,7 @@ export function physicalPairSeparationAt(
   if (bodyAId === bodyBId || !isSupportedSimulationTime(utcMs)) return null;
   const a = tree.nodes.get(bodyAId);
   const b = tree.nodes.get(bodyBId);
-  if (!a || !b || a.inferred || b.inferred ||
+  if (!a || !b || a.inferred || b.inferred || a.communityOnly || b.communityOnly ||
       (a.kind !== 'Star' && a.kind !== 'Planet') ||
       (b.kind !== 'Star' && b.kind !== 'Planet')) return null;
   const radiusA = numberField(a.scan, 'Radius');

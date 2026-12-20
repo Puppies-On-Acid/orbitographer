@@ -42,7 +42,7 @@ type Props = {
 };
 
 /**
- * Issue #162: the explorer's orbital hierarchy (ARIA tree).
+ * The explorer's orbital hierarchy (ARIA tree).
  *
  * Interaction semantics are unchanged from the flat list: single click (or
  * Enter) inspects without moving the camera; double-click, F and the focus
@@ -138,7 +138,7 @@ export const BodyHierarchy = memo(function BodyHierarchy({
       <button type="button" className="text-button hierarchy-expand-all" disabled={filter !== 'all' || (allExpanded && !hierarchy.children.size)}
         data-tooltip={allExpanded ? 'Collapse every orbital branch' : 'Expand every orbital branch'}
         onClick={() => onCollapsedChange(allExpanded ? new Set(hierarchy.children.keys()) : new Set())}>
-        {allExpanded ? 'Collapse' : 'Expand'}
+        {allExpanded ? 'Collapse Orbits' : 'Expand Orbits'}
       </button>
     </div>
     <div className="body-list" role="tree" aria-label="Bodies and belts" ref={listRef} onScroll={() => { if (menu) closeMenu(true); }}
@@ -213,7 +213,7 @@ const HierarchyRow = memo(function HierarchyRow({
   const { node } = row;
   const classification = bodyClassLabel(node, tree.nodes);
   const appearance = classifyAppearance(node);
-  // Issue #178 C: barycentres show their members ("A + B Barycentre"), never "Unknown body".
+  // Barycentres show their members ("A + B Barycentre"), never "Unknown body".
   const designation = bodyDesignation(tree, node);
   const shortLabel = designation.short;
   const best = badges?.length ? primaryBadge(badges) : null;
@@ -224,16 +224,19 @@ const HierarchyRow = memo(function HierarchyRow({
     ? orbitResolutionText(resolution, name => shortName(name, tree.name)) ?? undefined : undefined;
   const inherited = resolution?.kind === 'inherited';
   const via = row.via ? ' · orbits unscanned ' + shortName(row.via.name, tree.name) : '';
+  // Known only from community data; never the player's scan.
+  const community = node.communityOnly ? ' · known only from Spansh' : '';
   // Single click inspects immediately (no double-click delay); the camera only
   // moves on double-click, F, or the focus button.
   return <div role="treeitem" data-body-id={node.id} aria-level={row.depth + 1}
     aria-expanded={row.hasChildren ? row.expanded : undefined} aria-selected={selected}
     aria-current={selected ? 'true' : undefined} tabIndex={tabStop ? 0 : -1}
-    aria-label={shortLabel + ', ' + classification + via + (best ? ', record ' + rankDescription(best.rank, best.tied) : '') + (unresolvedText ? ', ' + unresolvedText : '')}
+    aria-label={shortLabel + ', ' + classification + via + community + (best ? ', record ' + rankDescription(best.rank, best.tied) : '') + (unresolvedText ? ', ' + unresolvedText : '')}
     aria-keyshortcuts={hasMore ? 'R Shift+R' : best ? 'R' : undefined}
-    className={'body-list-row' + (selected ? ' selected' : '') + (row.context ? ' is-context' : '')}
+    className={'body-list-row' + (selected ? ' selected' : '') + (row.context ? ' is-context' : '') + (node.communityOnly ? ' is-community' : '')}
+    data-community-only={node.communityOnly ? 'true' : undefined}
     style={{ '--depth': row.depth } as CSSProperties}
-    data-tooltip={'Inspect ' + designation.full + via}
+    data-tooltip={'Inspect ' + designation.full + via + community}
     data-shortcut={hasMore ? 'F to fly · R for best record · Shift+R for all records'
       : best ? 'F to fly · R for best record' : 'Double-click or F to fly to'}
     onFocus={() => onActive(node.id)}
@@ -265,7 +268,8 @@ const HierarchyRow = memo(function HierarchyRow({
     </span>
     <span className="body-item-copy">
       <span className="body-item-name">{shortLabel}</span>
-      <small>{classification}{row.via && <span className="body-item-via">{via}</span>}</small>
+      <small>{classification}{row.via && <span className="body-item-via">{via}</span>}{node.communityOnly
+        && <span className="body-item-source"> · <span aria-hidden="true">◇</span> Spansh</span>}</small>
     </span>
     {best && <span className="record-badges" onDoubleClick={event => event.stopPropagation()}>
       {/* UI-05: badges open their record; they never inspect or fly. */}

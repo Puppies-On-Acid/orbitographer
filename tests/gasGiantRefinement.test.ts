@@ -145,7 +145,7 @@ test('journal-driven variety: rotation, temperature and identity change the map 
 });
 
 test('seed derivation and per-family maps are pinned (change only with GAS_ART_VERSION)', () => {
-  // Issue #102: the approved gas-families-4 maps are the `layers: null` path,
+  // The approved gas-families-4 maps are the `layers: null` path,
   // reproduced bit for bit; production recipes add gas-layers-4 (pinned in gasStyle.test.ts).
   assert.equal(GAS_ART_VERSION, 'gas-layers-4');
   assert.equal(gasIdentitySeed('9007199254741999', 4), 808696051);
@@ -188,7 +188,7 @@ function physicalShader() {
   const source = THREE.ShaderLib.physical;
   return { uniforms: {}, vertexShader: source.vertexShader, fragmentShader: source.fragmentShader } as unknown as THREE.WebGLProgramParametersWithUniforms;
 }
-test('Issue #102: the differential cloud-motion prototype is retired; gas maps render static', () => {
+test('The differential cloud-motion prototype is retired; gas maps render static', () => {
   // Owner decision (Package C): no animated cloud drift. One static program,
   // relief samples exactly the shown map, and no build flag can re-enable motion.
   const material = new THREE.MeshStandardMaterial();
@@ -203,7 +203,7 @@ test('Issue #102: the differential cloud-motion prototype is retired; gas maps r
     assert.doesNotMatch(source, /VITE_ISSUE102_GAS_MOTION|gasMotion|setGasMotionClock|GAS_MOTION/);
 });
 test('GLSL never calls smoothstep with descending literal edges (undefined in GLSL ES; CPU parity)', () => {
-  // Issue #102 Gemini review: write descending ramps as 1.0 - smoothstep(lo, hi, x).
+  // Write descending ramps as 1.0 - smoothstep(lo, hi, x).
   const files = (dir: URL): URL[] => readdirSync(dir, { withFileTypes: true }).flatMap(e =>
     e.isDirectory() ? files(new URL(e.name + '/', dir)) : /\.(ts|tsx|glsl)$/.test(e.name) ? [new URL(e.name, dir)] : []);
   let checked = 0;

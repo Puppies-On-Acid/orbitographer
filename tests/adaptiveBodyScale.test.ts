@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { adaptiveRadiusFactor, adaptiveCameraLimit, clearanceFactors, spaciousRadiusFactor, spaciousClearanceFactors, adaptiveScaleCalibration, normalizeAdaptiveStrength, DEFAULT_ADAPTIVE_STRENGTH, MAX_ADAPTIVE_FACTOR, MAX_ADAPTIVE_BODIES } from '../src/domain/adaptiveBodyScale.ts';
 import { focalLengthPx, projectedRadiusPx } from '../src/domain/projectedBodySize.ts';
 
@@ -256,4 +257,15 @@ test('E3: genuinely closer orbits limit enlargement, not projected conjunctions'
   assert.deepEqual(spaciousClearanceFactors([a,distant]),[8,8]);
   const [f,g] = spaciousClearanceFactors([a,close]);
   assert.ok(f < 8 && g < 8 && 2*f+2*g <= 4+0.9*6+1e-10);
+});
+
+test('eligibility: planets with a recorded radius, including illustrative (schematic) positions (owner decision 2026-12-16)', () => {
+  const scene = readFileSync(new URL('../src/rendering/OrreryScene.tsx', import.meta.url), 'utf8');
+  const rule = scene.match(/const eligible = ([^;]+);/)?.[1];
+  assert.ok(rule, 'the eligibility rule is found');
+  assert.match(rule, /kind === 'Planet'/);
+  assert.match(rule, /sourceRadiusMetres !== null/, 'missing radii stay locators');
+  assert.match(rule, /!item\.symbolic/);
+  assert.match(rule, /!item\.belts\.length/, 'belt hosts keep their baseline');
+  assert.doesNotMatch(rule, /schematic/i, 'illustrative positions are eligible; clearance uses the drawn neighbours');
 });

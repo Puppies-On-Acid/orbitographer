@@ -74,7 +74,7 @@ export interface RecordLeaderboard {
   generation: number;
   entries: RecordHolder[];
 }
-/** Issue #162 (UI-05): one holder's exact row position (not rank - 1). */
+/** One holder's exact row position (not rank - 1). */
 export interface RecordPosition {
   generation: number;
   total: number;

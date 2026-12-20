@@ -1,4 +1,4 @@
-// Issue #102: build the offline confirmed-Green-Gas-Giant catalogue from a
+// Build the offline confirmed-Green-Gas-Giant catalogue from a
 // LOCAL copy of the EDGGG repository files at a pinned commit. Data only:
 // no photographs, website artwork or source code are read or copied.
 //

@@ -74,7 +74,7 @@ test('preview click focuses; a drag over the preview does not; keyboard activati
 
 test('sidebar single click inspects; double-click, F and Focus fly to and follow', () => {
   const app = read('../src/ui/App.tsx');
-  // Issue #162: rows live in the collapsible hierarchy; App wires inspect/focus.
+  // Rows live in the collapsible hierarchy; App wires inspect/focus.
   const tree = read('../src/ui/BodyHierarchy.tsx');
   assert.match(app, /onInspect=\{inspectBody\} onFocus=\{selectBody\}/);
   assert.match(tree, /onClick=\{\(\) => inspectBody\(onInspect, node\.id\)\}/);
@@ -221,7 +221,7 @@ test('superseded scene commands never leak into another system', () => {
   assert.deepEqual(calls.at(-1), ['fit']);
 });
 
-test('#178: an automatic scan selection is delivered as observe (camera, follow and flight untouched)', () => {
+test('An automatic scan selection is delivered as observe (camera, follow and flight untouched)', () => {
   const initial = { address: '9007199254740993', id: 3, revision: 0, intent: 'focus' as const,
     fitRevision: 0, resetRevision: 0, seek: null };
   const queue = new SceneCommandQueue(initial);

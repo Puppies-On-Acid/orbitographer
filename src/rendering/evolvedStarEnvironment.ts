@@ -58,6 +58,8 @@ export function createEvolvedEnvironment(env: EvolvedStarEnvironment) {
   if (volume) group.add(volume.mesh);
   return {
     group,
+    /** The volume's uniforms (hot-wind transport is driven per frame by the effects). */
+    uniforms: volume ? volume.uniforms : null,
     meshes: volume ? [volume.mesh] : [],
     materials: volume ? [volume.material] : [],
     geometries: volume ? [volume.geometry] : [],

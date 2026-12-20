@@ -1,4 +1,4 @@
-// Issue #176: the unfiltered system picker must show imported systems after
+// The unfiltered system picker must show imported systems after
 // the first journal import, without typing, a filter, a retry or a restart.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -22,7 +22,7 @@ function journalCatalogue(events: number) {
   };
 }
 
-test('#176: an import that became stale still publishes its committed catalogue change (StrictMode replay)', async () => {
+test('An import that became stale still publishes its committed catalogue change (StrictMode replay)', async () => {
   // The native reproduction: the first refresh starts at connection revision 0
   // and imports every event; React StrictMode replays the app's mount effects,
   // whose cleanup advances the connection revision; the second refresh then
@@ -45,7 +45,7 @@ test('#176: an import that became stale still publishes its committed catalogue 
   assert.deepEqual(publications, [0], 'exactly one catalogue publication, from the import that committed the rows');
 });
 
-test('#176: unchanged polling never publishes (no unnecessary picker query)', async () => {
+test('Unchanged polling never publishes (no unnecessary picker query)', async () => {
   const publications: string[] = [];
   const catalogue = journalCatalogue(0);
   for (let i = 0; i < 3; i++) {
@@ -55,7 +55,7 @@ test('#176: unchanged polling never publishes (no unnecessary picker query)', as
   assert.deepEqual(publications, []);
 });
 
-test('#176: every committed change kind publishes; a missing report does not', () => {
+test('Every committed change kind publishes; a missing report does not', () => {
   assert.equal(importChangedCatalog(report(1)), true);
   assert.equal(importChangedCatalog(report(0, { restartedJournalFiles: 1 })), true);
   assert.equal(importChangedCatalog(report(0, { discoveryIndexRebuilt: true })), true);
@@ -68,7 +68,7 @@ test('#176: every committed change kind publishes; a missing report does not', (
   assert.equal(importChangedCatalog(null), false);
 });
 
-test('#176: a current refresh returns its report after publishing once', async () => {
+test('A current refresh returns its report after publishing once', async () => {
   const publications: number[] = [];
   const result = await importAndPublish(journalCatalogue(12), () => true, () => publications.push(1));
   assert.equal(result.current, true);
@@ -76,7 +76,7 @@ test('#176: a current refresh returns its report after publishing once', async (
   assert.deepEqual(publications, [1]);
 });
 
-test('#176 (R176 F1): a change committed during a data-connection change is published once, after it ends', async () => {
+test('A change committed during a data-connection change is published once, after it ends', async () => {
   // The importing refresh straddles Save: storage refuses catalogue queries
   // while the change is in progress, so the picker must not re-query then.
   let revision = 0;

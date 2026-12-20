@@ -4,7 +4,7 @@ import { numberField } from './types.ts';
 import type { RawScan } from './types.ts';
 
 /**
- * Issue #102: independent Green Gas Giant (GGG) appearance predictor.
+ * Independent Green Gas Giant (GGG) appearance predictor.
  *
  * Reverse-engineered GAME behaviour, not thermodynamics. The rule was
  * researched and published by the EDGGG project (https://ed-ggg.github.io/edggg/

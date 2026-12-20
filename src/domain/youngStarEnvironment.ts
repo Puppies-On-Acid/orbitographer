@@ -22,6 +22,16 @@ export interface YoungStarEnvironment {
   illustrative: true;
   /** Schematic radii in display stellar radii. 0 means no disk component. */
   innerRadius: number;
+  /** Item 11: magnetospheric truncation radius (stellar radii, schematic): the GAS inner edge. */
+  truncationRadius: number;
+  /** Item 11: display brightness of disk emission/scattering from the host's recorded R and T
+   * (display only; luminosity and irradiance untouched) and whether an inner-rim glow is allowed by
+   * the dust-sublimation estimate R_sub = 0.5 R_star (T_star / 1500 K)^2. */
+  hostLight: number;
+  /** Third pass E1: cap on the disk's display radiance, as the host's displayed surface brightness
+   * (a dim ultracool host gets a dim disk; the disk never outshines its star). */
+  hostSurface: number;
+  rimGlow: boolean;
   outerRadius: number;
   /** Surface height / radius at the inner rim; grows outward (flaring). */
   flare: number;
@@ -64,13 +74,25 @@ const LABELS: Record<YoungMorphology, string> = {
 };
 const DEFAULT_INNER_PERIOD = 3 * 86400;
 
+/** Third pass E1: disk colours from the host colour: rim = host light, surface and outer dust
+ * progressively reddened (forward-scattering silicate dust is red-ish); dark midplane. */
+export function hostTintedDiskColors(host: number, tts: boolean): { rim: number; surface: number; outer: number; midplane: number } {
+  const r = (host >> 16 & 255) / 255, g = (host >> 8 & 255) / 255, b = (host & 255) / 255;
+  const peak = Math.max(r, g, b, 1e-3);
+  const at = (k: readonly [number, number, number], level: number) => {
+    const c = [r, g, b].map((v, i) => Math.round(255 * Math.min(1, v / peak * k[i] * level)));
+    return (c[0] << 16) | (c[1] << 8) | c[2];
+  };
+  return { rim: at([1, 0.97, 0.92], 1), surface: at([1, 0.86, 0.72], tts ? 0.85 : 0.9), outer: at([0.9, 0.68, 0.55], 0.45), midplane: at([0.6, 0.4, 0.3], 0.08) };
+}
+
 const mix = (seed: number, salt: number) => {
   let h = Math.imul(seed ^ salt, 2654435761) >>> 0;
   h = Math.imul(h ^ (h >>> 15), 2246822519) >>> 0;
   return (h ^ (h >>> 13)) >>> 0;
 };
 
-export function youngStarEnvironment(recipe: Pick<StellarRecipe, 'family' | 'seed' | 'facts'>): YoungStarEnvironment | null {
+export function youngStarEnvironment(recipe: Pick<StellarRecipe, 'family' | 'seed' | 'facts'> & Partial<Pick<StellarRecipe, 'brownDwarf' | 'displayEmission' | 'color'>>): YoungStarEnvironment | null {
   if (recipe.family !== 'TTS' && recipe.family !== 'AeBe') return null;
   const tts = recipe.family === 'TTS';
   const pick = mix(recipe.seed, tts ? 0x7175 : 0xaebe);
@@ -86,14 +108,25 @@ export function youngStarEnvironment(recipe: Pick<StellarRecipe, 'family' | 'see
   const innerPeriodSec = known ? 2 * Math.PI * Math.sqrt(rimMetres ** 3 / (GM_SUN * mass!)) : DEFAULT_INNER_PERIOD;
   const rotation = recipe.facts.rotationPeriodSec;
   const recordedSpin = rotation !== null && Number.isFinite(rotation) && rotation !== 0;
+  // Item 11: host-scaled display brightness (L ~ R^2 T^4 from RECORDED values, else a class prior),
+  // AeBe -> TTS -> ultracool TTS; the inner-rim glow needs room for a sublimation front.
+  const T = recipe.facts.temperatureK, Rs = radius !== null ? radius / 6.957e8 : null;
+  const luminosity = T !== null && Rs !== null ? Rs * Rs * (T / 5772) ** 4 : tts ? 1 : 30;
+  const hostLight = Math.min(2.2, Math.max(0.2, Math.pow(luminosity / 0.8, 0.2)));
+  const sublimation = T !== null ? 0.5 * (T / 1500) ** 2 : tts ? 3.5 : 18;
   return {
     family: recipe.family, morphology, label: LABELS[morphology], illustrative: true,
     innerRadius, outerRadius,
+    truncationRadius: none ? 0 : Math.min(innerRadius * 0.75, tts ? 1.6 : 1.3),
+    hostLight, rimGlow: sublimation > 1.5,
+    // Brown-dwarf-like hosts (ultracool TTS) show a dim photosphere: the disk follows it.
+    hostSurface: recipe.brownDwarf ? Math.max(0.01, (recipe.displayEmission ?? 0.03) * 0.8) : 1.2,
     // Thicker than a literal H/r so the compressed schematic disk can still
     // shadow its star edge-on (real rims lie hundreds of stellar radii out).
-    flare: tts ? 0.11 : 0.13,
-    density: none ? 0 : weak ? 0.32 : 1,
-    rimBrightness: tts ? 0.8 : 1.15,
+    // Third pass E2: a cleared remnant is visibly thinner and fainter than ring-gap / spiral disks.
+    flare: morphology === 'cleared' ? 0.06 : tts ? 0.11 : 0.13,
+    density: none ? 0 : morphology === 'cleared' ? 0.12 : weak ? 0.32 : 1,
+    rimBrightness: morphology === 'cleared' ? 0.35 : tts ? 0.8 : 1.15,
     spiralArms: morphology === 'spiral-shadow' ? 2 : 0,
     gap: morphology === 'ring-gap' ? { center: 0.42 + (mix(pick, 3) % 1000) / 1000 * 0.16, width: 0.07, depth: 0.85 } : null,
     shadowLanes: morphology === 'spiral-shadow' ? 2 : morphology === 'flared-rim' ? (mix(pick, 5) % 2) : 0,
@@ -104,9 +137,9 @@ export function youngStarEnvironment(recipe: Pick<StellarRecipe, 'family' | 'see
     periodBasis: known ? 'kepler-at-schematic-rim' : 'illustrative-default',
     spinSense: recordedSpin && rotation! < 0 ? -1 : 1,
     spinSenseBasis: recordedSpin ? 'recorded-stellar-rotation' : 'default-prograde',
-    colors: tts
-      ? { rim: 0xffc27a, surface: 0xd9844a, outer: 0x6e3f2c, midplane: 0x1a0c06 }
-      : { rim: 0xfff3e0, surface: 0xe8c9a8, outer: 0x8a6a7a, midplane: 0x120c10 },
+    // Third pass E1: disk light is scattered / reprocessed HOST light: colours from the host's display
+    // colour, dust-reddened outward (illustrative dust colours).
+    colors: hostTintedDiskColors(recipe.color ?? (tts ? 0xffc27a : 0xfff3e0), tts),
     seed: recipe.seed
   };
 }
@@ -180,6 +213,8 @@ const FIT_MARGIN = 0.95;
 /** An attached atmosphere/wind (inner radius at the photosphere) must show at
  * least this many displayed stellar radii of material, or it is no-room. */
 export const ATTACHED_MIN_OUTER = 1.5;
+/** Item 13: the smallest attached layer kept (a soft limb, in displayed stellar radii). */
+export const ATTACHED_LIMB_OUTER = 1.12;
 export function fitYoungEnvironment(env: Pick<YoungStarEnvironment, 'innerRadius' | 'outerRadius'>,
   availableStellarRadii: number | null, limitedBy: string | null = null): EnvironmentFit {
   if (!(env.innerRadius > 0)) return { status: 'diskless', scale: 1, outerLimit: null, visibleOuter: 0, limitedBy: null };
@@ -191,7 +226,10 @@ export function fitYoungEnvironment(env: Pick<YoungStarEnvironment, 'innerRadius
     // Attached: compressing would push material inside the photosphere, so
     // keep its true scale and trim the outer edge (soft fade) to the room.
     if (room >= ATTACHED_MIN_OUTER) return { status: 'trimmed', scale: 1, outerLimit: room, visibleOuter: room, limitedBy, attached: true };
-    return { status: 'no-room', scale: 0, outerLimit: null, visibleOuter: 0, limitedBy, attached: true };
+    // Item 13: an attached atmosphere is part of the star; it is never withheld, only trimmed to a
+    // soft limb (at least ATTACHED_LIMB_OUTER) where the companion leaves little room.
+    const limb = Math.max(room, ATTACHED_LIMB_OUTER);
+    return { status: 'trimmed', scale: 1, outerLimit: limb, visibleOuter: limb, limitedBy, attached: true };
   }
   const scale = room / env.outerRadius;
   if (env.innerRadius * scale >= MIN_DISPLAY_RIM) return { status: 'compressed', scale, outerLimit: null, visibleOuter: room, limitedBy };

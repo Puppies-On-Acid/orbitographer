@@ -1,5 +1,5 @@
 /*
- * Orbitographer design tokens (Issue #162, Beta 0.7.0).
+ * Orbitographer design tokens (Beta 0.7.0).
  *
  * One source for every interface colour, type size, spacing step, radius,
  * control dimension, elevation and state. Components reference these custom
@@ -85,13 +85,22 @@
   --ob-font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --ob-font-display: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
   --ob-font-mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
-  --ob-text-2xs: 10px;
-  --ob-text-xs: 11px;
-  --ob-text-sm: 12px;
-  --ob-text-md: 13px;
-  --ob-text-lg: 15px;
-  --ob-text-xl: 18px;
-  --ob-text-2xl: 21px;
+  /* Every size is 2 px above the 0.7.0–0.8.x
+     set (10/11/12/13/15/18/21 px) and follows the Interface text size setting
+     through --ob-text-scale (1 Normal, 1.15 Large, 1.3 Extra large; set by the
+     data-text-size attribute on the root element, below). Sizes are never
+     hard-coded in components: use these tokens, or em for glyphs that follow
+     their surrounding text. */
+  --ob-text-scale: 1;
+  --ob-text-2xs: calc(12px * var(--ob-text-scale));
+  --ob-text-xs: calc(13px * var(--ob-text-scale));
+  --ob-text-sm: calc(14px * var(--ob-text-scale));
+  --ob-text-md: calc(15px * var(--ob-text-scale));
+  --ob-text-lg: calc(17px * var(--ob-text-scale));
+  --ob-text-xl: calc(20px * var(--ob-text-scale));
+  --ob-text-2xl: calc(23px * var(--ob-text-scale));
+  /* The masthead wordmark (display face). */
+  --ob-text-wordmark: calc(21px * var(--ob-text-scale));
   --ob-weight-regular: 400;
   --ob-weight-medium: 560;
   --ob-weight-strong: 650;
@@ -115,16 +124,20 @@
   --ob-radius-lg: 6px;
 
   /* Control dimensions. */
-  --ob-control-sm: 24px;
-  --ob-control: 30px;
-  --ob-control-lg: 34px;
+  /* Heights that hold text grow with it (+2 px for the larger
+     default text, then the text scale). Icons and spacing stay fixed. */
+  --ob-control-sm: calc(26px * var(--ob-text-scale));
+  --ob-control: calc(32px * var(--ob-text-scale));
+  --ob-control-lg: calc(36px * var(--ob-text-scale));
   --ob-icon-sm: 14px;
   --ob-icon: 16px;
   --ob-icon-lg: 18px;
-  --ob-masthead-height: 58px;
-  --ob-transport-height: 56px;
-  --ob-record-row-height: 46px;
-  --ob-tree-row-height: 38px;
+  --ob-masthead-height: calc(60px * var(--ob-text-scale));
+  --ob-transport-height: calc(58px * var(--ob-text-scale));
+  /* Whole pixels: the Records list is virtualised with the same height in
+     JavaScript (domain/recordPages.ts recordRowHeight; a test keeps them equal). */
+  --ob-record-row-height: 48px;
+  --ob-tree-row-height: calc(40px * var(--ob-text-scale));
 
   /* Elevation: only floating layers cast shadows. */
   --ob-shadow-popover: 0 10px 28px rgba(0, 0, 0, 0.5), 0 1px 0 rgba(255, 255, 255, 0.02) inset;
@@ -146,12 +159,26 @@
   /* Tooltips. */
   --ob-tooltip-bg: #2b2e32;
   --ob-tooltip-text: #f0ebe0;
-  --ob-tooltip-max: 300px;
+  --ob-tooltip-max: calc(300px * var(--ob-text-scale));
 
   /* Scrollbars. */
   --ob-scrollbar: #3c3f44;
   --ob-scrollbar-hover: #55585e;
 }
+
+/* Interface text size (Settings > View). The attribute is set by
+   ui/viewPreferenceStorage.ts (applyInterfaceTextSize) before the first render; no attribute is Normal.
+   Keep the scales and row heights equal to domain/viewPreferences.ts
+   INTERFACE_TEXT_SCALE and domain/recordPages.ts recordRowHeight (tested). */
+/* Small restores the 0.7.0–0.8.x sizes exactly and keeps Normal's layout widths (scale 1). */
+:root[data-text-size="small"] {
+  --ob-text-2xs: 10px; --ob-text-xs: 11px; --ob-text-sm: 12px; --ob-text-md: 13px; --ob-text-lg: 15px; --ob-text-xl: 18px; --ob-text-2xl: 21px;
+  --ob-text-wordmark: 19px;
+  --ob-control-sm: 24px; --ob-control: 30px; --ob-control-lg: 34px;
+  --ob-masthead-height: 58px; --ob-transport-height: 56px; --ob-record-row-height: 46px; --ob-tree-row-height: 38px;
+}
+:root[data-text-size="large"] { --ob-text-scale: 1.15; --ob-record-row-height: 56px; }
+:root[data-text-size="extra-large"] { --ob-text-scale: 1.3; --ob-record-row-height: 62px; }
 
 @media (prefers-reduced-motion: reduce) {
   :root { --ob-duration: 0ms; }

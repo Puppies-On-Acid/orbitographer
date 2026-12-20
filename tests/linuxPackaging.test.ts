@@ -1,4 +1,4 @@
-// Issue #166: experimental Linux Debian package configuration, tester versioning, notices and auditor.
+// Experimental Linux Debian package configuration, tester versioning, notices and auditor.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';

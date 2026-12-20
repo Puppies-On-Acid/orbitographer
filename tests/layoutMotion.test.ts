@@ -184,7 +184,7 @@ test('v0.5.6 selected-body flights move about 50% slower; scan overview unchange
   }
 });
 
-test('#199: projected overview fits asymmetric geometry and spheres across viewport ratios', () => {
+test('Projected overview fits asymmetric geometry and spheres across viewport ratios', () => {
   const right = { x: 1, y: 0, z: 0 }, up = { x: 0, y: 1, z: 0 }, back = { x: 0, y: 0, z: 1 };
   const points = [{ x: 40, y: -5, z: 2, extent: 3 }, { x: 110, y: 15, z: -9, extent: 7 }];
   for (const aspect of [3440/1440, 2293/1440, 1720/1440, 1920/1080, 1, 9/16, 0.25]) {
@@ -201,7 +201,7 @@ test('#199: projected overview fits asymmetric geometry and spheres across viewp
     assert.ok(fit.target.x > 40);
   }
 });
-test('#199: tiny body fit removes arbitrary 35-unit floor; invalid viewport rejected', () => {
+test('Tiny body fit removes arbitrary 35-unit floor; invalid viewport rejected', () => {
   const r = {x:1,y:0,z:0}, u = {x:0,y:1,z:0}, b = {x:0,y:0,z:1};
   const points = [{x:7,y:2,z:3,extent:0.001}];
   const fit = fitProjectedOverview(points,r,u,b,48,1.8);

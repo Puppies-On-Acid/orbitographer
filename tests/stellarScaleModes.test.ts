@@ -90,10 +90,15 @@ test('neutron corona and jets persist at REAL size with the same LOD and framing
   configureStellarMaterial(material, stellarRecipe(star('N'), ADDRESS)!);
   const shader = { uniforms: {}, vertexShader: THREE.ShaderLib.basic.vertexShader, fragmentShader: THREE.ShaderLib.basic.fragmentShader } as THREE.WebGLProgramParametersWithUniforms;
   material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
-  assert.ok(shader.fragmentShader.includes('vec3(0.9, 1.45, 4.0)'));
+  // The surface is the brightest element (brighter than its ~0.35 glow),
+  // blue-white just below the hue-preserving shoulder's saturation so a hotspot still brightens.
+  assert.ok(shader.fragmentShader.includes('vec3(2.2, 2.45, 3.0)'));
   assert.ok(!shader.fragmentShader.includes('vec3(4.5, 6.0, 8.0)'));
-  const core = [0.9, 1.45, 4.0].map(x => 1 - Math.exp(-x));
-  assert.ok(core[0] < 0.65 && core[2] > 0.95, 'red channel no longer saturates');
+  // Third pass G1 (review): bright near-white blue surface, clearly the brightest element.
+  const m = 3.0, k = (1 - Math.exp(-m)) / m;
+  assert.ok(2.2 * k < 0.75 && 1 - Math.exp(-m) > 0.9, 'blue-white and brighter than the glow');
+  // Trade-off (review: disc must be the brightest element): a 1.5x hotspot adds ~0.04 and turns whiter.
+  assert.ok(1 - Math.exp(-m * 1.5) > 1 - Math.exp(-m) + 0.03, 'a 1.5x hotspot still brightens');
 });
 
 test('young environments stay visible at REAL size, compress as one unit, and are omitted only with no room', () => {
@@ -103,7 +108,8 @@ test('young environments stay visible at REAL size, compress as one unit, and ar
     const camera = new THREE.PerspectiveCamera(42, 1, 0.01, 1000); camera.position.set(0, 10, 40); camera.lookAt(0, 0, 0);
     effect.update(1.7e12, 1000, camera, 900);
     effect.setDetail(60);
-    const disk = visibleMeshes(effect.group).filter(m => (m.material as THREE.Material).blending === THREE.NormalBlending);
+    // Third pass A1: disk sheets and slab are premultiplied emit + masked absorb (CustomBlending).
+    const disk = visibleMeshes(effect.group).filter(m => /young-environment-11:(lower|mid|upper|wall)/.test((m.material as THREE.Material).customProgramCacheKey()));
     assert.ok(disk.length >= 4, family + ' disk sheets and slab remain at REAL size');
     assert.ok(Math.abs(effect.extent - env.outerRadius * 1.05) < 1e-9);
     effect.setEnvironmentFit(fitYoungEnvironment(env, env.outerRadius * 0.6, 'Planet b orbit'));

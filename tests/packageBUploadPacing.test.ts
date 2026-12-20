@@ -363,7 +363,7 @@ test('both viewers retire every replaced scene through the shared lifecycle (no 
 });
 
 
-test('Issue #128: authored mip payload estimate accounts for every mip and minimum BC7 block', () => {
+test('Authored mip payload estimate accounts for every mip and minimum BC7 block', () => {
   assert.deepEqual(authoredMipPayload(2048, 1024), { rgba8: 11184812, bc7: 2796240 });
   assert.deepEqual(authoredMipPayload(4, 4), { rgba8: 84, bc7: 48 });
   assert.deepEqual(authoredMipPayload(1, 1), { rgba8: 4, bc7: 16 });
@@ -461,14 +461,14 @@ test('authored eviction fails closed on context loss, missing approval and inval
   }
 });
 
-test('Issue #150: authored GPU release is default-on, with an explicit DEV-only control override', () => {
+test('Authored GPU release is default-on, with an explicit DEV-only control override', () => {
   for (const flag of [undefined, '0', '1', 'invalid']) {
     assert.equal(authoredEvictionPolicy(false, flag), true, 'production cannot be disabled by a DEV flag');
     assert.equal(authoredEvictionPolicy(true, flag), flag !== '0');
   }
 });
 
-test('Issue #150: a throwing fence poll leaves authored texture intact and clears pending work', () => {
+test('A throwing fence poll leaves authored texture intact and clears pending work', () => {
   const texture = map(4, 4), gpu = fakeGl();
   let disposed = 0;
   texture.addEventListener('dispose', () => { disposed++; });
@@ -489,7 +489,7 @@ test('Issue #150: a throwing fence poll leaves authored texture intact and clear
   } finally { console.warn = warn; }
 });
 
-test('Issue #150: default release recognizes approved loaded composites without the DEV probe', () => {
+test('Default release recognizes approved loaded composites without the DEV probe', () => {
   const original = THREE.ImageLoader.prototype.load;
   const image = { width: 4, height: 4 } as HTMLImageElement;
   THREE.ImageLoader.prototype.load = function (_url: string, onLoad?: (image: HTMLImageElement) => void) {
@@ -520,7 +520,7 @@ test('Issue #150: default release recognizes approved loaded composites without 
   } finally { THREE.ImageLoader.prototype.load = original; }
 });
 
-test('Issue #150 phase 4: next-draw accounting separates referenced, superseded candidates and pending uploads without idle scans', () => {
+test('Next-draw accounting separates referenced, superseded candidates and pending uploads without idle scans', () => {
   const used = map(4, 4), superseded = map(4, 4), later = map(4, 4);
   const audit = createAuthoredUploadAudit(100);
   const scene = sceneWith([used]);
@@ -547,7 +547,7 @@ test('Issue #150 phase 4: next-draw accounting separates referenced, superseded 
   assert.equal(scans, 2);
 });
 
-test('Issue #150 phase 6: adaptive idle cache respects nominal capacity tiers and explicit DEV controls', () => {
+test('Adaptive idle cache respects nominal capacity tiers and explicit DEV controls', () => {
   const GiB = 2 ** 30, MiB = 2 ** 20;
   const capacity = (ram: number | null, dedicated: number | null) => ({
     ram: ram === null ? null : ram * GiB, dedicated: dedicated === null ? null : dedicated * GiB
@@ -572,7 +572,7 @@ test('Issue #150 phase 6: adaptive idle cache respects nominal capacity tiers an
   }
 });
 
-test('Issue #150 phase 6: late native capacity and exact renderer identity qualify independently', () => {
+test('Late native capacity and exact renderer identity qualify independently', () => {
   let queries = 0;
   const gl = (identity: string) => ({
     getExtension: () => ({ UNMASKED_RENDERER_WEBGL: 37446 }),
@@ -600,7 +600,7 @@ test('Issue #150 phase 6: late native capacity and exact renderer identity quali
   }
 });
 
-test('Issue #150 phase 5: idle cache transfers exclusive ownership and evicts only idle maps within budget', () => {
+test('Idle cache transfers exclusive ownership and evicts only idle maps within budget', () => {
   const a = map(4, 4), b = map(4, 4), c = map(4, 4);
   const owned = new Map([['a', a], ['b', b], ['c', c]]);
   const disposed = new Map<THREE.Texture, number>();
@@ -631,7 +631,7 @@ test('Issue #150 phase 5: idle cache transfers exclusive ownership and evicts on
   assert.equal(cache.sample().evictions, 1);
 });
 
-test('Issue #150 phase 5: invalid allocations, incompatible signatures, duplicate keys and oversize admissions fail closed', () => {
+test('Invalid allocations, incompatible signatures, duplicate keys and oversize admissions fail closed', () => {
   const a = map(4, 4), b = map(4, 4);
   let current = true, transfers = 0, disposed = 0;
   a.addEventListener('dispose', () => { disposed++; });
@@ -654,7 +654,7 @@ test('Issue #150 phase 5: invalid allocations, incompatible signatures, duplicat
   assert.equal(cache.sample().hits, 0);
 });
 
-test('Issue #150 phase 5: exclusive transfer is offered only after the replacement draw fence and reference veto', () => {
+test('Exclusive transfer is offered only after the replacement draw fence and reference veto', () => {
   const free = map(4, 4), fallback = map(4, 4), gpu = fakeGl();
   const renderer = { getContext: () => gpu.gl, properties: { has: () => true,
     get: (o: object) => ({ __version: (o as THREE.Texture).version, __webglTexture: {} }) } } as unknown as THREE.WebGLRenderer;
@@ -670,7 +670,7 @@ test('Issue #150 phase 5: exclusive transfer is offered only after the replaceme
   release.cancel();
 });
 
-test('Issue #150 phase 5: orrery idle ownership is cleared on Low and renderer loss/teardown, inspector does not borrow', () => {
+test('Orrery idle ownership is cleared on Low and renderer loss/teardown, inspector does not borrow', () => {
   const orrery = read('../src/rendering/OrreryScene.tsx'), preview = read('../src/rendering/BodyPreview3D.tsx');
   assert.match(orrery, /if \(plan\.minimal\) clearIdleAuthoredTextures\(renderer\);/);
   assert.match(orrery, /clearIdleAuthoredTextures\(renderer, true\);\s*releaseGalacticSkyKit/);

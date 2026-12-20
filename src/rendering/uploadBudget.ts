@@ -127,13 +127,13 @@ export function loadDecodedTexture(url: string, onLoad?: (texture: THREE.Texture
   return texture;
 }
 
-/** Issue #128: opt-in DEV-only active-scene residency sample. No extra GL
+/** Opt-in DEV-only active-scene residency sample. No extra GL
  * context, per-frame sampling, uploads, asset reads or scene traversal until
  * the owner explicitly requests a snapshot. Track only approved composites,
  * not generated maps, tiles, names or catalogue identities.
  */
 const residencyProbe = !!import.meta.env?.DEV && import.meta.env?.VITE_ISSUE128_RESIDENCY_PROBE === '1';
-/** #150 production policy: enabled independently of diagnostics. DEV can
+/** Enabled independently of diagnostics. DEV can
  * explicitly opt out for a matched control run; production ignores overrides. */
 export function authoredEvictionPolicy(dev: boolean, override: unknown): boolean {
   return !dev || override !== '0';
@@ -144,7 +144,7 @@ const authoredPaths = (authoredEvictionEnabled || residencyProbe)
   ? new Set(ALL_M3_PREVIEW_VARIANTS.flatMap(id => Object.values(reviewMaterialPaths(id)))) : null;
 const authoredTextures = new WeakSet<THREE.Texture>();
 
-// #150 Phase 4: opt-in diagnostics only. The measured authored-last
+// Opt-in diagnostics only. The measured authored-last
 // experiment did not save uploads; retain the existing upload order.
 const authoredUploadProbe = residencyProbe && import.meta.env?.VITE_ISSUE150_UPLOAD_PROBE === '1';
 // Phase 5 feasibility only: trace approved immutable asset keys, not body
@@ -430,7 +430,7 @@ export function authoredMipPayload(width: number, height: number): { rgba8: numb
 }
 
 /**
- * #150 read-only reference audit. Include direct texture-valued material
+ * Read-only reference audit. Include direct texture-valued material
  * properties, explicit and compiled uniforms (including potentially stale
  * built-in uniforms), arrays/plain uniform structs, and scene textures.
  * This deliberately overcounts rather than treating stale bindings as safe
@@ -474,7 +474,7 @@ export function collectResidencyReferences(scene: THREE.Object3D,
   return { slots, shader, compiled, sceneTextures };
 }
 
-// #150 counters and global snapshot remain opt-in DEV diagnostics only.
+// Counters and global snapshot remain opt-in DEV diagnostics only.
 const authoredEvictionStats = { enabled: authoredEvictionEnabled, candidates: 0, pending: 0,
   released: 0, estimatedRgba8Bytes: 0, retainedReferenced: 0, notUploaded: 0,
   fenceUnavailable: 0, failed: 0, cancelled: 0 };

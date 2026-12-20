@@ -39,6 +39,7 @@ import { LIGHTING_DISPLAY, displayLightSet, meanLightDirection, systemLightingEx
 import { eclipseBodies, eclipseBodiesFor, eclipseEvents } from '../domain/eclipses.ts';
 import { lightingGeometryAt } from '../domain/illuminationGeometry.ts';
 import { useAtmosphericDetail } from './atmosphericDetailView.ts';
+import { currentStellarDisplay, useStellarDetail } from './stellarDetailView.ts';
 import { usePlanetDisplayMode } from './planetDisplayView.ts';
 import { planetaryDisplay } from './planetVisibility.ts';
 import { ultracoolLighting, ultracoolSummary } from './ultracoolLighting.ts';
@@ -57,7 +58,7 @@ import { useBodyModelNotes, type BodyModelNote, type BodyModelNoteId } from './b
 type Props = {
   body: BodyNode;
   lightingTree?: BodyTree;
-  /** Issue #88: allow the labelled illustrative lighting estimate in Exploration
+  /** Allow the labelled illustrative lighting estimate in Exploration
    * (false under Recorded Data Only). Default true; Physical never uses it. */
   estimatedLighting?: boolean;
   reviewAngle?: number;
@@ -79,7 +80,7 @@ type Props = {
   reviewRings?: boolean;
   /** How the orrery currently fits this star's illustrative environment. */
   orreryEnvironmentFit?: EnvironmentFit;
-  /** Issue #162: the inspector panel is collapsed. Drawing pauses (the
+  /** The inspector panel is collapsed. Drawing pauses (the
    * persistent renderer, scene and caches are kept) and resumes on restore. */
   suspended?: boolean;
   systemAddress: string;
@@ -87,7 +88,7 @@ type Props = {
   simTime: number;
   warp: number;
   onFocusBody: () => void;
-  /** Issue #178 C: accessible label for the focus control (a barycentre frames its group). */
+  /** Accessible label for the focus control (a barycentre frames its group). */
   focusLabel?: string;
   /** DEV review pages only: show the former one-line notes above the model. */
   inlineModelNotes?: boolean;
@@ -151,7 +152,7 @@ export function BodyPreview3D({ body, lightingTree, estimatedLighting = true, re
   const compactEffects = useCompactStarEffects();
   // v0.5.6: the same render features as the orrery (rebuild on change).
   const { craters: featureCraters, atmospheres: featureAtmospheres, stellarPlasma: featurePlasma,
-    lensing: featureLensing } = useRenderFeatures();
+    lensing: featureLensing, stellarTransients: featureTransients } = useRenderFeatures();
   const host = useRef<HTMLButtonElement>(null);
   // A press that travels (a drag over the preview) must not fly the orrery camera.
   const pressRef = useRef<{ x: number; y: number } | null>(null);
@@ -171,6 +172,9 @@ export function BodyPreview3D({ body, lightingTree, estimatedLighting = true, re
     updateRef.current?.();
   }, [planetDisplayMode, estimatedLighting]);
   useEffect(() => { updateRef.current?.(); }, [atmosphericDetail]);
+  // Per-frame display inputs; repaint without rebuilding.
+  const stellarDetail = useStellarDetail();
+  useEffect(() => { updateRef.current?.(); }, [stellarDetail, featureTransients]);
   // Repaint once when the inspector is restored (nothing was drawn meanwhile).
   useEffect(() => { if (!suspended) updateRef.current?.(); }, [suspended]);
 
@@ -211,7 +215,7 @@ export function BodyPreview3D({ body, lightingTree, estimatedLighting = true, re
     const appearance = classifyAppearance(body);
     // v0.5.6: Low (`minimal`) is the lightweight SVG path; see renderFeatures.ts.
     const plan = renderPlan(surfaceMode, { craters: featureCraters, atmospheres: featureAtmospheres,
-      stellarPlasma: featurePlasma, lensing: featureLensing, belts: true, nebulae: true });
+      stellarPlasma: featurePlasma, lensing: featureLensing, belts: true, nebulae: true, stellarTransients: true });
     const atmosphereOn = reviewAtmosphere && plan.atmospheres;
     const surface = surfaceRecipe(body, appearance, systemAddress, surfaceMode, brownEnhanced, youngEnvironment, evolvedEnvironment, compactEffects, terrestrialLibrary,
       { craters: plan.craters, clouds: plan.clouds && atmosphereOn, tree: lightingTree });
@@ -235,7 +239,8 @@ export function BodyPreview3D({ body, lightingTree, estimatedLighting = true, re
 
     const axis = new THREE.Group();
     scene.add(axis);
-    const geometry = new THREE.SphereGeometry(1, reviewAngle === undefined ? 56 : 128, reviewAngle === undefined ? 36 : 96);
+    // Fourth pass B1: the inspector's body fills its view: the densest shared level (128 x 64).
+    const geometry = new THREE.SphereGeometry(1, 128, reviewAngle === undefined ? 64 : 96);
     const material = new THREE.MeshStandardMaterial({
       color: surface.low?.tint ?? appearance.color,
       roughness: surface.roughness, metalness: surface.metalness,
@@ -268,7 +273,7 @@ export function BodyPreview3D({ body, lightingTree, estimatedLighting = true, re
     const terrain = terrestrial ? createTerrestrialTextures(terrestrial, renderer.capabilities.getMaxAnisotropy(), bakePolicy) : null;
     const shells = createTerrestrialShells(surface.cloudDeck, optics, ringShadow, surface.aerosol,
       renderer.capabilities.getMaxAnisotropy(), () => { dirty = true; }, bakePolicy);
-    // Issue #102 limb haze: gas giants get the same limb shell, fed by their own column.
+    // Gas giants get the same limb shell, fed by their own column.
     const skyOptics = optics ?? (planet && surface.gas && atmosphereOn ? gasLimbOptics(surface.gas) : null);
     const sky = skyOptics ? createAtmosphereShell(skyOptics, optics ? surface.aerosol : null) : null;
     const updatePhysicalLight = !writeSurfaceLight ? null : shells || sky || ringView
@@ -285,7 +290,7 @@ export function BodyPreview3D({ body, lightingTree, estimatedLighting = true, re
     if (shells) model.add(shells.group);
     if (sky) model.add(sky.mesh);
     const stellarEffects = surface.stellar && (plan.stellarPlasma || surface.stellar.environment)
-      ? createStellarEffects(surface.stellar, { plasma: plan.stellarPlasma }) : null;
+      ? createStellarEffects(surface.stellar, { plasma: plan.stellarPlasma, activity: updateStellar?.activity ?? null }) : null;
     if (stellarEffects) scene.add(stellarEffects.group);
     // Black-hole studio preview: an ORIGINAL synthetic starfield (not the
     // observed sky) lensed by the same shader and deflection law as the orrery.
@@ -336,7 +341,7 @@ export function BodyPreview3D({ body, lightingTree, estimatedLighting = true, re
     const cameraDistance = Math.max(2.9, maxRadius * 2.5);
     /** Distance at which a sphere of `radius` fits the narrower field. */
     const fitDistance = (radius: number) => radius / Math.sin(Math.atan(Math.tan(21 * Math.PI / 180) * Math.min(1, camera.aspect)));
-    /** Issue #162 (UI-02): a preview taller than it is wide (the resizable
+    /** A preview taller than it is wide (the resizable
      * preview in a narrow inspector) pulls the default viewpoint back so the
      * body still fits the narrower horizontal field. Exactly 1 for aspect >= 1,
      * so every previously approved framing is unchanged. Viewpoint only. */
@@ -461,7 +466,7 @@ export function BodyPreview3D({ body, lightingTree, estimatedLighting = true, re
         if ((dirty || (time.warp > 0 && (pose.periodSec !== null || surface.stellar || planet))) &&
             now - latestRender >= 1000 / 24) {
           let lightSet: DisplayLightSet | null = null;
-          // Issue #88: the same exact relative frames and (Exploration only,
+          // The same exact relative frames and (Exploration only,
           // never Recorded Data Only) labelled estimates as the orrery, at
           // the same UTC. `geometry.physical` is the strict absolute solution.
           const estimates = planetDisplayRef.current === 'exploration' && estimatedLightingRef.current;
@@ -532,6 +537,9 @@ export function BodyPreview3D({ body, lightingTree, estimatedLighting = true, re
             camera.far = Math.max(60, camera.position.length() + Math.max(extent, ringOuter) * 2);
             camera.updateProjectionMatrix();
             camera.lookAt(0, 0, 0);
+            // Fourth pass A2: the glow fades out before the frame edge (95 % of the narrower half-field
+            // at the star's distance), never clipped by the preview's border.
+            stellarEffects?.limitGlow(0.95 * camera.position.length() * Math.tan(halfFov));
           } else if (import.meta.env.DEV && reviewRingView && ringView) {
             // Ring-plane review framing: n = equatorial normal (tilted +Y),
             // flipped toward the light: +elevation = SUNLIT face, - = unlit.
@@ -584,8 +592,9 @@ export function BodyPreview3D({ body, lightingTree, estimatedLighting = true, re
             camera.lookAt(0, 0, 0);
           }
           const submitStart = performance.now();
-          updateStellar?.(previewUtcMs, time.warp);
-          stellarEffects?.update(previewUtcMs, time.warp, camera, renderer.domElement.height / renderer.getPixelRatio(), (reviewAngle ?? 0) * Math.PI / 180);
+          const stellarDisplay = currentStellarDisplay();
+          updateStellar?.(previewUtcMs, time.warp, stellarDisplay);
+          stellarEffects?.update(previewUtcMs, time.warp, camera, renderer.domElement.height / renderer.getPixelRatio(), (reviewAngle ?? 0) * Math.PI / 180, stellarDisplay, updateStellar?.activity ?? null);
           // M5 Package C QA (DEV): same neutron state hook as the orrery canvas.
           if (import.meta.env.DEV && stellarEffects) { const n = stellarEffects.neutronState(); if (n) renderer.domElement.dataset.neutronEmission = JSON.stringify(n); }
           lens?.update(camera, lensOrigin, 1, renderer.domElement.height / renderer.getPixelRatio(), renderer.toneMappingExposure,
@@ -665,7 +674,7 @@ export function BodyPreview3D({ body, lightingTree, estimatedLighting = true, re
       needsPrepare = true;
     }) : Promise.resolve();
     Promise.all([prepareSceneAsync(renderer, scene, camera, cancelled), lensReady]).then(() => markReady(), () => markReady());
-    // Issue #102: the body's programs are submitted; the gas bake program may follow.
+    // The body's programs are submitted; the gas bake program may follow.
     gasGpuView.allowPreparation();
     raf = requestAnimationFrame(paint);
     return () => {

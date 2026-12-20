@@ -177,7 +177,7 @@ function exposureFrom(tree: BodyTree, estimates: boolean): SystemExposure {
 }
 
 /**
- * Display exposure of a system. `estimates` (Issue #88, Exploration only)
+ * Display exposure of a system. `estimates` (Exploration only)
  * lets bodies lit ONLY by labelled estimates take part, but never alters a
  * system that already has recorded lighting: the recorded-geometry exposure
  * is computed first and used whenever any body has it, so estimates cannot
@@ -219,7 +219,7 @@ export interface DisplayLightSet {
   /** Optional display assistance; not a star, physical flux or atmosphere source. */
   visibility?: { strength: number; weights: readonly number[] };
   status: IlluminationStatus;
-  /** Issue #88: what the lights are made of. `estimated` and `mixed` sets
+  /** What the lights are made of. `estimated` and `mixed` sets
    * carry labelled illustrative geometry (Exploration only); the physical
    * `status` above ignores it. */
   basis?: IlluminationBasis;

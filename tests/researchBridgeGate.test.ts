@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 
-// Issue #130: the storage research bridge is development-only. Vite replaces
+// The storage research bridge is development-only. Vite replaces
 // import.meta.env.DEV with false in production, so these gates fold to false and
 // the bridge cannot be bundled or selected there, even if VITE_ISSUE130_TERRAIN
 // is set while building.

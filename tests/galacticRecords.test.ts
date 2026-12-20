@@ -66,7 +66,7 @@ test('approved Highlights & Records button stays between system summary and body
   const panel=readFileSync(new URL('../src/ui/HighlightsRecordsPanel.tsx',import.meta.url),'utf8');
   const stylesheet=readFileSync(new URL('../src/ui/style.css',import.meta.url),'utf8');
   const overview=readFileSync(new URL('../src/ui/SystemOverview.tsx',import.meta.url),'utf8');
-  // Issue #162: the compact overview (with the opener) precedes the hierarchy filters.
+  // The compact overview (with the opener) precedes the hierarchy filters.
   assert.ok(app.indexOf('<SystemOverview')<app.indexOf('<BodyHierarchy'));
   assert.ok(overview.indexOf('className="overview-dates"')<overview.indexOf('className="records-opener"'));
   assert.match(overview,/First recorded scan/);
@@ -135,7 +135,7 @@ test('journal-observed system-level records have honest units and no made-up bod
 });
 
 
-test('Issue #162: leaderboard ranks come from the full population and are labelled without colour alone',()=>{
+test('Leaderboard ranks come from the full population and are labelled without colour alone',()=>{
   assert.equal(rankLabel(1,true),'#1=');
   assert.equal(rankLabel(3,false),'#3');
   assert.equal(rankDescription(1,true),'Tied rank 1');
@@ -149,7 +149,7 @@ test('Issue #162: leaderboard ranks come from the full population and are labell
   assert.equal(primaryBadge([]),null);
 });
 
-test('Issue #162: virtual window renders only visible rows and keeps every row reachable',()=>{
+test('Virtual window renders only visible rows and keeps every row reachable',()=>{
   const small=virtualWindow(0,460,1000,46,6);
   assert.equal(small.start,0);
   assert.equal(small.end,17,'10 visible + 1 partial + 6 overscan');
@@ -176,7 +176,7 @@ test('system metrics and scan-only discovery categories remain SQLite indexed',(
 
   assert.match(records,/CREATE TABLE IF NOT EXISTS record_system_metrics/);
   assert.match(records,/CREATE INDEX IF NOT EXISTS record_system_metrics_rank_idx/);
-  // Issue #162: one covering page index (built in the import transaction) and top-ten badges.
+  // One covering page index (built in the import transaction) and top-ten badges.
   assert.match(records,/CREATE INDEX IF NOT EXISTS record_metrics_page_idx/);
   assert.match(records,/DROP INDEX IF EXISTS record_metrics_global_rank_idx/);
   assert.match(catalog,/crate::records::ensure_rank_indexes\(&tx, &mut/);
@@ -329,7 +329,7 @@ test('discovery record registry preserves independent eligibility, provenance, u
   for(const metric of ids) assert.ok(describeRecordMetric(metric),metric);
 });
 
-test('Issue #221: record metadata reads are deferred to the Galactic Records tab and leave the native UI thread', () => {
+test('Record metadata reads are deferred to the Galactic Records tab and leave the native UI thread', () => {
   const panel = readFileSync(new URL('../src/ui/HighlightsRecordsPanel.tsx', import.meta.url), 'utf8');
   const native = readFileSync(new URL('../src-tauri/src/main.rs', import.meta.url), 'utf8');
   assert.match(panel, /if \(!open \|\| !desktop \|\| tab !== 'galaxy'\) return;/);

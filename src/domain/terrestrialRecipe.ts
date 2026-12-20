@@ -782,7 +782,7 @@ export function terrestrialSummary(recipe: TerrestrialRecipe): string {
   return parts.join(' · ');
 }
 
-/** Issue #149 explicit DEV experiment: unrecognized values use zero bytes. */
+/** Unrecognized values use zero bytes. */
 export function decodedBaseBudget(value: unknown): number {
   return (value === '24' ? 24 : value === '48' ? 48 : 0) * 1024 * 1024;
 }

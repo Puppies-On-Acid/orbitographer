@@ -1,6 +1,6 @@
 [package]
 name = "orbitographer"
-version = "0.8.1"
+version = "0.9.0"
 description = "An unofficial Elite Dangerous exploration orrery"
 authors = ["Orbitographer contributors"]
 edition = "2021"
@@ -25,6 +25,12 @@ hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = { version = "0.1" }
 tokio = { version = "1", features = ["net", "time", "sync"] }
 getrandom = { version = "0.4" }
+# The only outbound HTTP client (Spansh, opt-in). reqwest is
+# already locked through tauri; TLS is rustls with the ring provider (Apache-2.0
+# AND ISC; builds with the MSVC toolchain) and the operating system's own trust
+# store via rustls-platform-verifier. No gzip, HTTP/2, cookies or system proxy.
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 
 [target.'cfg(windows)'.dependencies]
 rfd = { version = "0.16", default-features = false }

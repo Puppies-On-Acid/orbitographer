@@ -545,7 +545,7 @@ function growingSystem(planets: number) {
   ] }));
 }
 
-test('Issue #199 hotfix: a managed System Map fit follows a grown layout, a moved one is kept', () => {
+test('A managed System Map fit follows a grown layout, a moved one is kept', () => {
   const before = growingSystem(2), after = growingSystem(7);
   const frame = new Quaternion();
   const first = createSystemMapView(before, frame, () => true);
@@ -566,7 +566,7 @@ test('Issue #199 hotfix: a managed System Map fit follows a grown layout, a move
   for (const view of [first, managed, moved]) view.dispose();
 });
 
-test('Issue #199 hotfix: System Map discovery framing and manual-input wiring', () => {
+test('System Map discovery framing and manual-input wiring', () => {
   const app = readFileSync(new URL('../src/ui/App.tsx', import.meta.url), 'utf8');
   const fit = app.match(/const fitDiscovery = [\s\S]*?\n        \};/)?.[0] ?? '';
   assert.match(fit, /liveDiscoveryFit\(/);
@@ -578,7 +578,7 @@ test('Issue #199 hotfix: System Map discovery framing and manual-input wiring', 
   assert.match(scene, /fitSystem: \(\) => \{\s*if \(showingMap\) \{ mapView!\.fit\(\)/);
 });
 
-test('Issue #199 hotfix: System Map fit is tight, centred, deterministic and never looser than before', () => {
+test('System Map fit is tight, centred, deterministic and never looser than before', () => {
   const layouts = [growingSystem(1), growingSystem(2), growingSystem(9), buildSystemMap(buildHierarchy(historicalSystem()))];
   for (const layout of layouts) {
     const b = layout.bounds!;

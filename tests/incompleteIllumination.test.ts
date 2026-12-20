@@ -16,7 +16,7 @@ import { companionLightNotice, planetLightingNotice } from '../src/rendering/bod
 import type { BodyRecord, RawScan, Vector3 } from '../src/domain/types.ts';
 
 /**
- * Issue #88: planetary illumination for systems whose journal geometry is
+ * Planetary illumination for systems whose journal geometry is
  * incomplete (unscanned barycentres, missing ascending node or phase).
  * The hierarchies, object identifiers and numerical inputs are synthetic.
  */
@@ -280,17 +280,21 @@ test('fully resolved controls match the pre-change Windows baseline with estimat
   assert.equal(baselineRows.length, 16);
   // Per-demo digests (first 16 hex of SHA-256 per row), so a change in one demo shows alone.
   // 15 of 16 equal the rows behind the previous combined pin; only the gas demo
-  // 9007199254755999 changed (Issue #102 Package C, Water giant with life removed).
-  const perDemo: Record<string, string> = {"9007199254741999": "5d3fb8ed1cc2037a", "9007199254742999": "6833cea3631ec338", "9007199254743999": "7109ad5eb06661e4", "9007199254744999": "6cbe5353592e1958", "9007199254745999": "ae59d132f83fa3d3", "9007199254746999": "e45596c5e05354d7", "9007199254747999": "e4f36efaf8560caf", "9007199254748999": "c25d4947112ae800", "9007199254749999": "35effd9080f86e95", "9007199254750999": "2c51df751f4eecf5", "9007199254751999": "c25d522fd341de9f", "9007199254752999": "a0bc8ad4aca01d35", "9007199254753999": "c3a7bdac2ac6b40e", "9007199254754999": "74c3febf5d1d5e02", "9007199254755999": "395cf0ec4319f65a", "9007199254756999": "379855a0c3467a11"};
+  // 9007199254755999 changed (Water giant with life removed).
+  // Radiant Maelstrom 9007199254745999 and Umbral Harbor 9007199254752999 re-pinned (the W sample's
+  // radius and the M sample's class were corrected to agree with 4 pi R^2 sigma T^4 and class).
+  const perDemo: Record<string, string> = {"9007199254741999": "5d3fb8ed1cc2037a", "9007199254742999": "6833cea3631ec338", "9007199254743999": "7109ad5eb06661e4", "9007199254744999": "6cbe5353592e1958", "9007199254745999": "262bf7e9ff05df5c", "9007199254746999": "e45596c5e05354d7", "9007199254747999": "e4f36efaf8560caf", "9007199254748999": "c25d4947112ae800", "9007199254749999": "35effd9080f86e95", "9007199254750999": "2c51df751f4eecf5", "9007199254751999": "c25d522fd341de9f", "9007199254752999": "549d5d56f1ad0a73", "9007199254753999": "c3a7bdac2ac6b40e", "9007199254754999": "74c3febf5d1d5e02", "9007199254755999": "395cf0ec4319f65a", "9007199254756999": "379855a0c3467a11"};
   for (const row of baselineRows) assert.equal(createHash('sha256').update(JSON.stringify(row)).digest('hex').slice(0, 16), perDemo[row[0] as string], 'demo ' + row[0]);
   // Measured independently with the actual pre-change code and the same synthetic demos.
-  // Re-pinned 2026-12-05 (Issue #102 Package C): the Banded Choir gas demo lost its
+  // Re-pinned 2026-12-05: the Banded Choir gas demo lost its
   // "Water giant with life" body (not an Elite class), shifting that one demo's
   // review-case axes; a row-by-row diff against the previous pin
   // (d17116c9c88c70b1b9d28c08427b832239d7463f7e07d353dfeeb45e584f2a40) shows only
   // demo 9007199254755999 changed (18 -> 17 targets); all other demos identical.
+  // Re-pinned 2026-12-13: only demos 9007199254745999 and
+  // 9007199254752999 changed (corrected W radius / M class); the per-demo rows above show it.
   assert.equal(createHash('sha256').update(JSON.stringify(baselineRows)).digest('hex'),
-    'a586010d1f97c37775968e6be04463bdddcd2a276d474868d1dae083e9b78ab7');
+    'a166ba619fa3117c06f26c0561b9b5c5ea5536c96e115a5e642ba88d867b550e');
 });
 
 // ---- 5. Eclipses and occultation ---------------------------------------------

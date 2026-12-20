@@ -1,4 +1,4 @@
-//! Issue #168: conservative, system-relative discovery screening.
+//! Conservative, system-relative discovery screening.
 //! Journal metres and seconds only. No visual orbit, inferred ring plane,
 //! synthetic data or instantaneous encounter is used by the index.
 mod evidence;
@@ -1176,7 +1176,7 @@ pub fn ensure(
     }
     report(StartupProgress::stage("Checking pending system discoveries", false));
     refresh_dirty(conn, &mut |done, total| report(StartupProgress::systems(done, total)))?;
-    // Issue #102: GGG facets have their own marker so adding them does not
+    // GGG facets have their own marker so adding them does not
     // force a full relationship rebuild; the backfill reads giants only.
     green_gas_giant::backfill(conn, report)
 }
@@ -1397,7 +1397,7 @@ fn refresh(conn: &Connection, address: &str) -> rusqlite::Result<()> {
     analysis.matches.extend(ggg_catalogue::facets(conn, address)?);
     conn.prepare_cached("DELETE FROM body_facets WHERE system_address=?1 AND facet GLOB 'discovery:rel_*'")?
         .execute([address])?;
-    // Issue #102: GGG facets live outside the relationship glob, so builds
+    // GGG facets live outside the relationship glob, so builds
     // that predate them never delete them; this build refreshes both.
     conn.prepare_cached("DELETE FROM body_facets WHERE system_address=?1 AND facet GLOB 'discovery:ggg_*'")?
         .execute([address])?;

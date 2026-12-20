@@ -1,7 +1,7 @@
 import type { ImportReport } from './types.ts';
 
 /**
- * Issue #176: did a journal import COMMIT changes that the system picker and
+ * Did a journal import COMMIT changes that the system picker and
  * other catalogue views must re-read? New events, a re-read journal file, a
  * discovery-index rebuild, or any committed versioned import migration
  * (which can change records while reading no new events). Unchanged polling returns
@@ -13,7 +13,7 @@ export function importChangedCatalog(report: ImportReport | null): boolean {
 }
 
 /**
- * Issue #176 (review R176 F1): publish catalogue changes, but never while a
+ * Publish catalogue changes, but never while a
  * data-connection change is in progress. The native storage then refuses
  * every catalogue query, so a revision published in that window would leave
  * the picker in its error state, and the post-change import may report
@@ -44,7 +44,7 @@ export function createCatalogPublisher(bump: () => void) {
  * exist, and the NEXT import reports zero new events for them. So the
  * change is published BEFORE the staleness check; otherwise views that query
  * on a catalogue revision (the unfiltered system picker) keep their
- * pre-import result until an unrelated query change (#176).
+ * pre-import result until an unrelated query change.
  *
  * Returns the report only when the caller is still current; `null` when it
  * became stale (the change has still been published).

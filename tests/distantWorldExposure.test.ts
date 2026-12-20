@@ -184,7 +184,7 @@ test('mixed systems keep approved daylight: an Earth-lit world pins A = 1 and ou
   }
 });
 
-test('Y and T brown dwarfs never produce daylight; the PR #15 red-daylight failure cannot recur', () => {
+test('Y and T brown dwarfs never produce daylight; the red-daylight failure cannot recur', () => {
   const Y: RawScan = { StarType: 'Y', Radius: 0.09 * RSUN, SurfaceTemperature: 632 };
   for (const d of [1.1 * (Y.Radius as number), 0.01 * AU, AU, 100 * AU]) {
     const t = single(Y, d), set = setFor(t);
@@ -260,7 +260,7 @@ test('exposure is scale-mode, camera and selection independent; shared by orrery
   assert.deepEqual(a, b);
   assert.equal(observerAdaptation.length, 1, 'a function of the adaptation level only');
   const orrery = readFileSync(new URL('../src/rendering/OrreryScene.tsx', import.meta.url), 'utf8');
-  // Issue #88: one metre-based geometry per frame; the exposure takes the same Exploration-only estimate flag.
+  // One metre-based geometry per frame; the exposure takes the same Exploration-only estimate flag.
   assert.match(orrery, /const geometry = lightingGeometryAt\(tree, clock, \{ estimates \}\);\s*const physical = geometry\.physical;/);
   assert.match(orrery, /const lightingExposure = systemLightingExposure\(tree, estimates\);/);
   const inspector = readFileSync(new URL('../src/rendering/BodyPreview3D.tsx', import.meta.url), 'utf8');

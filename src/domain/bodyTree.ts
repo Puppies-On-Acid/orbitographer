@@ -2,7 +2,7 @@ import { bodyCategory, type BodyListFilter } from './bodyList.ts';
 import type { BodyNode, BodyTree } from './types.ts';
 
 /**
- * Issue #162: the explorer's collapsible orbital hierarchy (pure).
+ * The explorer's collapsible orbital hierarchy (pure).
  *
  * Structure comes ONLY from the modelled hierarchy (`buildHierarchy`, i.e.
  * recorded journal `Parents`). Listed rows are the same bodies as the former

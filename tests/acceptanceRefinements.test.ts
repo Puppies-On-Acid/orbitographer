@@ -6,15 +6,15 @@ import {
   resetWorkspaceLayout, resizePreview, setPanelOpen, toggleFocusMode
 } from '../src/domain/workspaceLayout.ts';
 import { coordinateSummary, SAGITTARIUS_A_STAR_POSITION } from '../src/domain/galacticCoordinates.ts';
-import { decodeGroupState } from '../src/ui/viewSettingsGroups.ts';
+import { decodeSettingsCategory } from '../src/domain/settingsModel.ts';
 
-/** Issue #162 final acceptance refinements UI-01..UI-07. */
+/** Final acceptance refinements UI-01..UI-07. */
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
 const css = read('../src/ui/style.css');
 const app = read('../src/ui/App.tsx');
 
 test('UI-01: wide inspectors place every preview caption beside the body; narrow ones stack', () => {
-  const wide = css.slice(css.indexOf('@container inspector (min-width: 600px) {\n  .body-hero {'));
+  const wide = css.slice(css.indexOf('@container inspector (min-width: 37.5rem) {\n  .body-hero {'));
   assert.match(wide, /\.body-hero > \.body-preview-frame \{ display: contents; \}/);
   assert.match(wide, /\.body-hero \.body-preview-host \{ grid-column: 1; grid-row: 1 \/ span 4;/);
   assert.match(wide, /\.body-hero-summary \{ grid-column: 2; grid-row: 1; \}/);
@@ -57,30 +57,35 @@ test('UI-02: preview height is validated, persisted, keyboard-resizable and part
 });
 
 test('UI-03: overview dates use compact content-sized columns', () => {
-  assert.match(css, /\.overview-dates \{\s*display: grid; grid-template-columns: max-content minmax\(0, max-content\); justify-content: start;/);
+  assert.match(css, /\.overview-dates \{\s*display: grid; grid-template-columns: minmax\(0, max-content\) minmax\(0, max-content\); justify-content: start;/);
+  // Values keep whole words in a narrow explorer (no single-letter column).
+  assert.match(css, /\.overview-dates dd \{[^}]*overflow-wrap: break-word;/);
   assert.match(css, /\.overview-dates > div \{ display: contents; \}/);
   assert.doesNotMatch(css, /\.overview-dates > div \{ display: flex; justify-content: space-between/);
   const overview = read('../src/ui/SystemOverview.tsx');
   assert.match(overview, /<dt data-tooltip="Earliest valid body Scan event/);
 });
 
-test('UI-04: View Settings expansion state is validated with sensible defaults', () => {
-  assert.deepEqual(decodeGroupState(null), { 'view-scale': true, navigation: true });
-  assert.deepEqual(decodeGroupState('not json'), { 'view-scale': true, navigation: true });
-  assert.deepEqual(decodeGroupState(JSON.stringify({ planetary: true, navigation: false, bogus: 'x' })),
-    { 'view-scale': true, navigation: false, planetary: true });
-  const settings = read('../src/ui/ViewSettings.tsx');
-  // Every former stable hook is still present.
-  for (const hook of ['distance', 'size', 'planet-illumination', 'recorded-data-only', 'orbits', 'labels', 'camera-rotation', 'preset',
+test('UI-04: the Settings panel keeps every stable hook, groups its controls by category and validates the saved category', () => {
+  // The collapsible-group state of the old dialog is gone; only the last-open category is saved, fail-safe to View.
+  assert.equal(decodeSettingsCategory(null), 'view');
+  assert.equal(decodeSettingsCategory('bogus'), 'view');
+  assert.equal(decodeSettingsCategory('graphics'), 'graphics');
+  const settings = read('../src/ui/SettingsPanel.tsx');
+  // Every former stable hook is still present ('preset' became 'overall-quality').
+  for (const hook of ['distance', 'size', 'planet-illumination', 'recorded-data-only', 'orbits', 'labels', 'camera-rotation', 'overall-quality',
     'texture-quality', 'atmospheric-detail', 'brown-dwarfs', 'young-stars', 'evolved-stars', 'hot-compact-stars', 'interactions',
     'sky-mode', 'sky-quality', 'nebulae', 'nebula-visibility', 'nebula-previews', 'orientation']) {
     assert.match(settings, new RegExp('setting="' + hook + '"|data-view-setting="' + hook + '"'), hook);
   }
-  // Dependents directly beneath their controllers; fixed heading with a close control.
-  assert.match(settings, /\{feature\('atmospheres', 'atmospheres'\)\}\s*<div className="view-dependent">\s*<Segmented setting="atmospheric-detail"/);
-  assert.match(settings, /<Segmented setting="sky-mode"[\s\S]*?<div className="view-dependent">\s*<Segmented setting="sky-quality"/);
-  assert.match(settings, /aria-label="Close view settings"/);
-  assert.match(css, /\.view-settings-head \{\s*position: sticky; top: 0;/);
+  // Dependents stay governed by their controllers (the old indented-beneath layout became explicit disabled rules).
+  assert.match(settings, /<Segmented setting="atmospheric-detail"[\s\S]*?disabled=\{!featureApplies\('atmospheres', texture\) \|\| !features\.atmospheres\}/);
+  assert.match(settings, /<Segmented setting="sky-quality"[\s\S]*?disabled=\{sky\.mode !== 'galactic'\}/);
+  assert.match(settings, /<Segmented setting="nebula-visibility"[\s\S]*?disabled=\{sky\.mode !== 'galactic' \|\| !features\.nebulae\}/);
+  // A fixed heading with a close control; the content scrolls on its own.
+  assert.match(settings, /aria-label="Close settings"/);
+  assert.match(css, /\.settings-head \{ display: flex;/);
+  assert.match(css, /\.settings-content \{[^}]*overflow-y: auto/);
   // Descriptive scale labels keep the LOG/EXAG/REAL meaning in their tooltips.
   assert.match(settings, /label: 'Compressed', title: 'Logarithmically compressed \(LOG\)/);
   assert.match(settings, /label: 'Enlarged', title: 'Exaggerated \(EXAG\)/);

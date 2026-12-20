@@ -77,7 +77,7 @@ impl Research {
         let Some(root) = std::env::var_os("ORBITOGRAPHER_ISSUE130_ROOT").map(PathBuf::from) else {
             return Ok(None);
         };
-        let invalid = || io::Error::other("Issue #130 requires a fresh, isolated QA directory");
+        let invalid = || io::Error::other("Research mode requires a fresh, isolated QA directory");
         if !root.is_absolute()
             || !root.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.starts_with("issue130-run-"))
         {

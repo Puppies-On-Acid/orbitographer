@@ -165,7 +165,7 @@ export interface GasColumnOptics {
   extinctionTau: Rgb;
   hazeG: number;
   airmassCap: number;
-  /** Issue #102 limb haze (gas-column-5): cap of the VIEW-path airmass only, the
+  /** Cap of the VIEW-path airmass only, the
    * display geometry shared with the limb shell (gasLimbHaze.ts). Absent = airmassCap.
    * The incidence (sun) path keeps `airmassCap`, so the accepted terminator is unchanged. */
   limbAirmassCap?: number;
@@ -219,7 +219,7 @@ export function gasCirculation(facts: Pick<GasGiantFacts, 'kind' | 'radiusM' | '
 }
 
 /** Vertical column optics above the class reflecting level (see module doc). */
-/** `deckBar` defaults to the class analogue; Issue #102 passes the deck
+/** `deckBar` defaults to the class analogue; the multilayer cloud renderer passes the deck
  * model's (bounded, illustrative) reflecting level and cold-trapped water /
  * methane fractions (0-1) above it. */
 export function gasColumnOptics(facts: GasGiantFacts, deckBar = GAS_CLASS_PHYSICS[facts.kind].deckBar,
@@ -262,7 +262,7 @@ export function gasColumnOptics(facts: GasGiantFacts, deckBar = GAS_CLASS_PHYSIC
 }
 
 /** Facts, circulation, optics and provenance notes for one gas giant (null: not a gas class). */
-/** `reflecting` (Issue #102): the deck model's reflecting level and cold-trapped
+/** `reflecting`: the deck model's reflecting level and cold-trapped
  * absorbers; omitted, the class analogue level is used as in gas-physics-1. */
 export function gasGiantModel(scan: RawScan,
   reflecting: { deckBar: number; source: 'deck' | 'class analogue'; absorbers: { water?: number; methane?: number } } | null = null): GasGiantModel | null {

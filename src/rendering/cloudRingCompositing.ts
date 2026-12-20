@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 
 export const CLOUD_RING_LIMIT = 3;
+/** Default order of the relayed deck front: after the near ring and its correction draws. */
+export const CLOUD_RING_OVERLAY_ORDER = 3.25;
 
 export interface CloudRingSheet {
   center: THREE.Vector3;
@@ -84,11 +86,14 @@ export function splitCloudAroundRings(mesh: CloudDeckMesh) {
   const overlay = new THREE.Mesh(mesh.geometry, late);
   // Parent it to the original deck so the two positions cannot diverge.
   overlay.visible = false;
-  overlay.renderOrder = 3.25;
+  overlay.renderOrder = CLOUD_RING_OVERLAY_ORDER;
   overlay.raycast = () => {};
   mesh.add(overlay);
   return {
-    use(sheets: readonly CloudRingSheet[]) {
+    /** `order` places the relayed front directly after a ring correction
+     * drawn between depth-ranked atmospheres. */
+    use(sheets: readonly CloudRingSheet[], order = CLOUD_RING_OVERLAY_ORDER) {
+      overlay.renderOrder = order;
       common.cloudRingCount.value = sheets.length;
       overlay.visible = sheets.length > 0;
       for (const [i, sheet] of sheets.entries()) {

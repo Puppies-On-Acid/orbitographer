@@ -35,14 +35,14 @@ import type { GasColumnOptics } from './gasGiantPhysics.ts';
  * Scattering of the layer fades in over mu0 in [0, TWILIGHT_MU0] so the
  * self-shadowed night side receives none.
  */
-// gas-column-5 (Issue #102 limb haze): the VIEW-path airmass cap is the display
+// gas-column-5 (limb haze): the VIEW-path airmass cap is the display
 // geometry shared with the limb shell (gasLimbHaze.ts, `limbAirmassCap`); the
 // incidence path keeps the physical cap (accepted terminator); formula unchanged.
 export const GAS_COLUMN_SHADING_VERSION = 'gas-column-5';
 export const TWILIGHT_MU0 = 0.02;
 
 /**
- * gas-column-3 (Issue #102): illustrative localized emission (fictional game
+ * gas-column-3: illustrative localized emission (fictional game
  * lore: rare bioluminescent upper-cloud radioplankton; exact radiance and
  * spectrum UNMEASURED). The map's alpha packs a mask (1 - alpha); emission is
  * added AFTER reflected light, so it is independent of stellar irradiance,

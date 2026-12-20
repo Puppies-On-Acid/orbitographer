@@ -29,6 +29,11 @@ import type { SkyQuality } from './galacticSky.ts';
  *                   geometry fact) is unchanged.
  * - `belts`         asteroid-belt particle fields: no belt model, particle
  *                   buffers, lighting or per-frame Keplerian updates.
+ * - `stellarTransients` Transient stellar phenomena: flares, prominence
+ *                   eruptions, CMEs, superflares, magnetar bursts and surface mass
+ *                   ejections are not DRAWN (their deterministic modeled schedule is
+ *                   unchanged and still reconstructs exactly when switched back on).
+ *                   Subordinate to the existing toggles and eligibility.
  * - `nebulae`       catalogued nebula volumes/interiors in the Galactic sky:
  *                   no nebula layers are built or baked, and the catalogue
  *                   worker only runs if the Nebulae panel asks for it (the
@@ -44,12 +49,13 @@ export interface RenderFeatures {
   readonly lensing: boolean;
   readonly belts: boolean;
   readonly nebulae: boolean;
+  readonly stellarTransients: boolean;
 }
 export type RenderFeature = keyof RenderFeatures;
 
 /** Every feature defaults ON: the default visuals are unchanged. */
 export const DEFAULT_RENDER_FEATURES: RenderFeatures = Object.freeze({
-  craters: true, atmospheres: true, stellarPlasma: true, lensing: true, belts: true, nebulae: true
+  craters: true, atmospheres: true, stellarPlasma: true, lensing: true, belts: true, nebulae: true, stellarTransients: true
 });
 
 /**
@@ -80,6 +86,8 @@ export interface RenderPlan {
   readonly interactions: boolean;
   readonly belts: boolean;
   readonly nebulae: boolean;
+  /** Draw transient stellar events (never changes their modeled schedule). */
+  readonly stellarTransients: boolean;
 }
 
 export function renderPlan(source: MaterialSource, features: RenderFeatures = DEFAULT_RENDER_FEATURES): RenderPlan {
@@ -98,7 +106,8 @@ export function renderPlan(source: MaterialSource, features: RenderFeatures = DE
     ringShadows: !minimal,
     interactions: !minimal,
     belts: features.belts,
-    nebulae: features.nebulae
+    nebulae: features.nebulae,
+    stellarTransients: !minimal && features.stellarTransients
   });
 }
 
@@ -139,6 +148,10 @@ export const RENDER_FEATURE_TEXT: Readonly<Record<RenderFeature, { label: string
     label: 'Asteroid belts', on: 'Particle fields', off: 'Hidden (not generated)',
     title: 'Illustrative particle fields inside recorded belt radii. Off creates no particles and no per-frame motion; recorded belt data stays in the inspector.'
   },
+  stellarTransients: {
+    label: 'Transient stellar phenomena', on: 'Flares, eruptions and bursts', off: 'Off (not drawn)',
+    title: 'Illustrative flares, prominence eruptions, coronal mass ejections and other short-lived stellar events on eligible stars. Events follow a deterministic illustrative schedule from simulation time; they are not observed, forecast or measured, and they never change luminosity, lighting, temperatures or habitability. Off hides them without changing anything else.'
+  },
   nebulae: {
     label: 'Nebulae', on: 'Catalogued nebulae in the sky', off: 'Off (not generated)',
     title: 'Catalogued nebula volumes and planetary-nebula interiors in the Galactic sky. Off builds and bakes no nebula layers; the Nebulae panel can still evaluate the catalogue on request.'
@@ -161,7 +174,7 @@ export const VIEW_PRESETS: Readonly<Record<'default' | 'lightweight', ViewPreset
   default: Object.freeze({ textureQuality: 'standard', features: DEFAULT_RENDER_FEATURES, skyQuality: 'enhanced', illustrativeStellar: false }),
   lightweight: Object.freeze({
     textureQuality: 'low',
-    features: Object.freeze({ craters: false, atmospheres: false, stellarPlasma: false, lensing: false, belts: false, nebulae: false }),
+    features: Object.freeze({ craters: false, atmospheres: false, stellarPlasma: false, lensing: false, belts: false, nebulae: false, stellarTransients: false }),
     skyQuality: 'basic', illustrativeStellar: false
   })
 });

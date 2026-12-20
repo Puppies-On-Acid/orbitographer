@@ -160,9 +160,13 @@ function reflectionBalance(incident: number, reflectance: UltracoolReflectance, 
  * on average. Illustrative structure, not a measured cloud map.
  */
 export const ULTRACOOL_CLOUD_ALBEDO: Readonly<Record<UltracoolFamily, readonly [number, number, number, number]>> = {
-  L: [0, 1, 0, 0.35],
-  T: [0, -1, 1, 0.3],
-  Y: [2.9, 0, -0.89, 0.2]
+  // Third pass D2: stronger cloud-led reflectance so the bands read on the lit side (0.35/0.3/0.2).
+  // Sixth pass A2: the deck reads 1 - G since the fifth pass (G became cloud THINNESS from the multilayer cloud map), so the
+  // former [0, 1, 0] made gaps the most reflective: thick cloud reflects most, as for T.
+  L: [0, -1, 1, 0.5],
+  T: [0, -1, 1, 0.45],
+  // Fifth pass C3: the Y deck now reads the cloud map (it read the old baked cells): +/-15 % keeps it subtle.
+  Y: [2.9, 0, -0.89, 0.15]
 };
 
 /**

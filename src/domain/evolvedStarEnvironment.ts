@@ -49,11 +49,15 @@ const POOLS: Record<string, readonly EvolvedMorphology[]> = {
   S: ['none', 'none', 'none', 'thin-dust', 'thin-dust'],
   // Wolf–Rayet: wind only, or an ejecta nebula; WC may show illustrative
   // colliding-wind-style dust arcs (no companion inferred).
-  W: ['none', 'none', 'ejecta-nebula', 'ejecta-nebula', 'none'],
-  WN: ['none', 'ejecta-nebula', 'ejecta-nebula', 'none', 'none'],
-  WNC: ['none', 'ejecta-nebula', 'none', 'none', 'none'],
-  WC: ['none', 'ejecta-nebula', 'dust-arcs', 'dust-arcs', 'none'],
-  WO: ['none', 'none', 'ejecta-nebula', 'none', 'none']
+  // The M3 ejecta-nebula and dust-arcs presets are
+  // removed from every Wolf-Rayet code. Large circumstellar nebulae -> separate work; binary-shaped WC
+  // dust comes only from actual eligible companions (windInteractions.ts). The WR wind itself is the
+  // star's own wind volume (wolfRayetWind.ts), not an environment.
+  W: ['none', 'none', 'none', 'none', 'none'],
+  WN: ['none', 'none', 'none', 'none', 'none'],
+  WNC: ['none', 'none', 'none', 'none', 'none'],
+  WC: ['none', 'none', 'none', 'none', 'none'],
+  WO: ['none', 'none', 'none', 'none', 'none']
 };
 
 const SHAPES: Record<EvolvedMorphology, { inner: number; outer: number; density: number; label: string }> = {
@@ -95,7 +99,8 @@ const COOL_GIANT_POOLS: Record<'K_OrangeGiant' | 'M_RedGiant' | 'M_RedSuperGiant
 /** Outer tint of each cool-giant layer: warm chromospheric/outflow glow,
  * molecular red-brown, oxygen-rich (silicate-like) dust dusky tan. */
 const COOL_GIANT_OUTER: Record<string, number> = {
-  'sparse-outflow': 0xffb27a, 'molecular-atmosphere': 0x9a4a32, 'molecular-dust': 0x7a5a48,
+  // Third pass B3: a saturated warm orange (the pale peach washed the K giant to beige).
+  'sparse-outflow': 0xe07c38, 'molecular-atmosphere': 0x9a4a32, 'molecular-dust': 0x7a5a48,
   'supergiant-plumes': 0xb0452c, 'plumes-dust': 0x7c5444
 };
 
@@ -118,7 +123,19 @@ const pickHash = (seed: number, salt: number) => {
   return (h ^ (h >>> 13)) >>> 0;
 };
 
-export function evolvedStarEnvironment(recipe: Pick<StellarRecipe, 'family' | 'seed'> & Partial<Pick<StellarRecipe, 'color'>>): EvolvedStarEnvironment | null {
+/**
+ * Item 4 (owner review): the dust inner radius follows the radiative-equilibrium condensation radius
+ * r_c = 0.5 R* (T* / T_c)^2.5 (T_c 1300 K carbon, 1400 K oxide; the wind model's reference) from the
+ * RECORDED temperature, bounded to the preset's shape (at most +1.2 R*) so the accepted carbon dust
+ * cocoon keeps its character. Without a recorded temperature the preset inner radius stays.
+ */
+function dustInnerRadius(preset: number, outer: number, temperatureK: number | null | undefined, carbon: boolean): number {
+  if (!temperatureK || !(temperatureK > 0)) return preset;
+  const rc = 0.5 * Math.pow(temperatureK / (carbon ? 1300 : 1400), 2.5);
+  return Math.min(Math.max(rc, preset), preset + 1.2, outer * 0.6);
+}
+
+export function evolvedStarEnvironment(recipe: Pick<StellarRecipe, 'family' | 'seed'> & Partial<Pick<StellarRecipe, 'color' | 'facts'>> & { windStrength?: number }): EvolvedStarEnvironment | null {
   const supergiant = hotSupergiantClass(recipe.family);
   if (supergiant) {
     const choice = SUPERGIANT_ENVIRONMENTS[supergiant.spectral], shape = SHAPES[choice.morphology];
@@ -130,11 +147,15 @@ export function evolvedStarEnvironment(recipe: Pick<StellarRecipe, 'family' | 's
       colors: { inner: recipe.color ?? 0xffffff, outer: choice.outer }, seed: recipe.seed
     };
   }
-  if (recipe.family === 'O') {
+  if (recipe.family === 'O' || recipe.family === 'B') {
     // Every O star gets the same restrained morphology when enabled; strength
     // and clump placement are seeded per identity (0.75-1.25x), never a rate.
     const shape = SHAPES['o-wind'];
-    const strength = 0.75 + 0.5 * (pickHash(recipe.seed, 0xb4a7) % 1000) / 1000;
+    // B dwarfs share the hot-wind architecture at their own (fainter) strength;
+    // late-B winds are absent or extremely faint (temperature-led, wind model).
+    const bScale = recipe.family === 'B' ? (recipe.windStrength ?? 0) : 1;
+    const strength = (0.75 + 0.5 * (pickHash(recipe.seed, 0xb4a7) % 1000) / 1000) * bScale;
+    if (strength <= 0) return null;
     return {
       morphology: 'o-wind', label: shape.label, illustrative: true,
       innerRadius: shape.inner, outerRadius: shape.outer, density: shape.density * strength, emission: true,
@@ -160,9 +181,11 @@ export function evolvedStarEnvironment(recipe: Pick<StellarRecipe, 'family' | 's
   const morphology = pool[pickHash(recipe.seed, 0xe701) % pool.length];
   const shape = SHAPES[morphology];
   const wolfRayet = unusual.group === 'Wolf-Rayet', carbon = unusual.group === 'Carbon';
+  const dust = morphology === 'thin-dust' || morphology === 'dusty-envelope' || morphology === 'dust-puffs' || morphology === 'detached-shell';
   return {
     morphology, label: shape.label, illustrative: true,
-    innerRadius: shape.inner, outerRadius: shape.outer, density: shape.density,
+    innerRadius: dust ? dustInnerRadius(shape.inner, shape.outer, recipe.facts?.temperatureK, carbon) : shape.inner,
+    outerRadius: shape.outer, density: shape.density,
     emission: morphology === 'ejecta-nebula',
     // Original palettes: soot is brown-black with warm scattered rims; S-star
     // oxide dust paler; WR ejecta faint rose/pale emission; WC arcs warm dust.

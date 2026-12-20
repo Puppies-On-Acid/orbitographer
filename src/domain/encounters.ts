@@ -301,7 +301,8 @@ export async function forecastPotentialOverlaps(
     throw new RangeError('Forecast exceeds the supported Elite calendar range (0000–99999)');
   }
   const all = [...tree.nodes.values()].filter(
-    node => !node.inferred && (node.kind === 'Star' || node.kind === 'Planet')
+    // Forecasts are journal-only, whichever tree is passed.
+    node => !node.inferred && !node.communityOnly && (node.kind === 'Star' || node.kind === 'Planet')
   );
   const atStart = positionsAt(tree, startUtcMs, 'linear', 1);
   const eligible: CandidateBody[] = all.flatMap(node => {
@@ -581,7 +582,7 @@ export async function forecastPairRecurrences(
     throw new RangeError('Recurrence forecast exceeds the supported Elite calendar range (0000–99999)');
   }
   const a = tree.nodes.get(bodyAId), b = tree.nodes.get(bodyBId);
-  if (!a || !b || a.inferred || b.inferred ||
+  if (!a || !b || a.inferred || b.inferred || a.communityOnly || b.communityOnly ||
       (a.kind !== 'Star' && a.kind !== 'Planet') ||
       (b.kind !== 'Star' && b.kind !== 'Planet')) {
     throw new RangeError('Both physical bodies must be known');

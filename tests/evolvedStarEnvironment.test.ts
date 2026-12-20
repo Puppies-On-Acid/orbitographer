@@ -40,9 +40,10 @@ test('morphologies are deterministic, chemistry-appropriate, and often empty (no
     assert.ok(seen[code].has('none'), code + ' has a star-only variant');
   }
   for (const code of ['MS', 'S']) assert.deepEqual([...seen[code]].sort(), ['none', 'thin-dust'], 'S stars: sparse dust at most');
-  for (const code of ['W', 'WN', 'WNC', 'WO']) assert.ok([...seen[code]].every(m => m === 'none' || m === 'ejecta-nebula'), code);
-  assert.ok(seen.WC.has('dust-arcs'));
-  for (const code of CODES.filter(c => c !== 'WC')) assert.ok(!seen[code].has('dust-arcs'), 'arcs only for WC');
+  // Wolf-Rayet codes carry no environment preset at all
+  // (ejecta nebulae -> separate work; binary dust only from actual companions, windInteractions.ts).
+  for (const code of ['W', 'WN', 'WNC', 'WC', 'WO']) assert.deepEqual([...seen[code]], ['none'], code);
+  for (const code of CODES) assert.ok(!seen[code].has('dust-arcs') && !seen[code].has('ejecta-nebula'), 'no WR presets');
   for (const code of ['W', 'WN', 'WNC', 'WC', 'WO', 'MS', 'S', 'CH']) assert.ok(!seen[code].has('dusty-envelope'));
   assert.equal(evolvedStarEnvironment(recipe('G')), null);
 });
@@ -52,13 +53,12 @@ test('environment layers: depth-safe, absorbing dust vs emitting ejecta, REAL-si
     for (let id = 0; id < 200; id++) if (evolvedStarEnvironment(recipe(code, id))!.morphology === morphology) return recipe(code, id);
     throw new Error(code + ' ' + morphology);
   };
-  for (const [code, morphology] of [['CN', 'dusty-envelope'], ['C', 'detached-shell'], ['MS', 'thin-dust'], ['CHd', 'dust-puffs'],
-    ['W', 'ejecta-nebula'], ['WC', 'dust-arcs']] as const) {
+  for (const [code, morphology] of [['CN', 'dusty-envelope'], ['C', 'detached-shell'], ['MS', 'thin-dust'], ['CHd', 'dust-puffs']] as const) {
     const r = find(code, morphology), env = evolvedStarEnvironment(r)!;
     const effects = createStellarEffects(r);
     // Exactly one continuous environment volume (no nested shells); a
-    // Wolf–Rayet star additionally carries its own wind volume.
-    const volumes = meshesOf(effects.group).filter(m => (m.material as THREE.Material).customProgramCacheKey() === 'stellar-volume-8');
+    // Wolfï¿½Rayet star additionally carries its own wind volume.
+    const volumes = meshesOf(effects.group).filter(m => (m.material as THREE.Material).customProgramCacheKey().startsWith('stellar-volume-17:'));
     const layers = volumes.filter(m => (m.geometry as THREE.SphereGeometry).parameters.radius === env.outerRadius);
     assert.equal(layers.length, 1, code + ' single environment volume');
     assert.equal(volumes.length, code.startsWith('W') ? 2 : 1);
@@ -82,12 +82,12 @@ test('environment layers: depth-safe, absorbing dust vs emitting ejecta, REAL-si
   }
   // Star-only variants and toggle OFF add no layers.
   const off = createStellarEffects(recipe('CN', 1, false, false));
-  assert.equal(meshesOf(off.group).filter(m => (m.material as THREE.Material).customProgramCacheKey() === 'stellar-volume-8').length, 0);
+  assert.equal(meshesOf(off.group).filter(m => (m.material as THREE.Material).customProgramCacheKey().startsWith('stellar-volume-12:')).length, 0);
   off.dispose();
 });
 
 test('environment volumes: fit limit/veil reach the shader, drift is repeatable, no nested shells', () => {
-  for (const morphology of ['thin-dust', 'detached-shell', 'dusty-envelope', 'dust-puffs', 'ejecta-nebula', 'dust-arcs'] as const) {
+  for (const morphology of ['thin-dust', 'detached-shell', 'dusty-envelope', 'dust-puffs'] as const) {
     let r = null;
     for (let id = 0; id < 200 && !r; id++) for (const code of ['MS', 'C', 'CN', 'CHd', 'W', 'WC']) {
       const c = recipe(code, id); if (evolvedStarEnvironment(c)!.morphology === morphology) { r = c; break; }

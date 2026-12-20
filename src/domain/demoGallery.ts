@@ -69,13 +69,15 @@ const STARS: Readonly<Record<string, StellarSpec>> = {
   AeBe: { temperature: 9600, solarRadii: 2.5, solarMass: 2.4, luminosity: 'V' },
   H: { temperature: 0, solarRadii: 2953 * 9.3 / SOLAR_RADIUS, solarMass: 9.3, luminosity: 'VII' },
   SupermassiveBlackHole: { temperature: 0, solarRadii: 2953 * 4.1e6 / SOLAR_RADIUS, solarMass: 4.1e6, luminosity: 'VII' },
-  W: { temperature: 55000, solarRadii: 2.2, solarMass: 14, luminosity: 'VII' },
+  // W radius 2.2 -> 3.2 Rsun so 4 pi R^2 sigma T^4 (~8.4e4 Lsun) is a Wolf-Rayet luminosity.
+  W: { temperature: 55000, solarRadii: 3.2, solarMass: 14, luminosity: 'VII' },
   WN: { temperature: 60000, solarRadii: 2.6, solarMass: 18, luminosity: 'VII' },
   WNC: { temperature: 70000, solarRadii: 1.9, solarMass: 16, luminosity: 'VII' },
   WC: { temperature: 85000, solarRadii: 1.3, solarMass: 12, luminosity: 'VII' },
   WO: { temperature: 150000, solarRadii: 0.8, solarMass: 15, luminosity: 'VII' },
   B: { temperature: 22000, solarRadii: 5.7, solarMass: 14, subclass: 1, luminosity: 'V' },
-  M: { temperature: 2900, solarRadii: 0.35, solarMass: 0.30, subclass: 6, luminosity: 'V' },
+  // An M6 dwarf is ~0.15 Rsun; the 0.35 Rsun / 0.30 Msun sample is an M4 (3150 K).
+  M: { temperature: 3150, solarRadii: 0.35, solarMass: 0.30, subclass: 4, luminosity: 'V' },
   // M5 Package D (Umbral Harbor): G and K dwarfs, previously only in Asterion.
   G: { temperature: 5772, solarRadii: 1.0, solarMass: 1.0, subclass: 2, luminosity: 'V' },
   K: { temperature: 4400, solarRadii: 0.7, solarMass: 0.7, subclass: 5, luminosity: 'V' },

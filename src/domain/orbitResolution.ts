@@ -23,7 +23,7 @@ import { systemAnchorId } from './hierarchy.ts';
 import type { BodyNode, BodyTree, OrbitalQuality } from './types.ts';
 import { bodyDesignation } from './barycentreName.ts';
 
-/** Issue #178 C: a barycentre ancestor is named after its members, not "Unknown body". */
+/** A barycentre ancestor is named after its members, not "Unknown body". */
 function ancestorLabel(tree: BodyTree, parent: BodyNode): string {
   return parent.kind === 'Barycentre' ? bodyDesignation(tree, parent).short : parent.name;
 }

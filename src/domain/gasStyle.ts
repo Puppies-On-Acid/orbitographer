@@ -4,7 +4,7 @@ import { gggCracks } from './greenGasGiant.ts';
 import type { GggPrediction } from './greenGasGiant.ts';
 
 /**
- * Issue #102 Package C (gas-layers-3): per-body appearance STYLE of a gas
+ * Per-body appearance STYLE of a gas
  * giant: colour groups, storm/polar/haze colours and the hidden structure
  * variables of the original procedural generator.
  *

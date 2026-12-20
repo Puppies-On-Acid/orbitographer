@@ -23,7 +23,8 @@ test('demo environment morphologies are curated, deterministic and keep legitima
     'Pelagic Spectrum': { MS: 'thin-dust', B: null, A: null, F: null, N: null, L: null, T: null, Y: null },
     'Ember Atlas': { CS: 'detached-shell', S: 'none', C: 'detached-shell', CN: 'dusty-envelope', CJ: 'thin-dust', CH: 'none', CHd: 'dust-puffs' },
     'Quiet Horizon': { TTS: 'classical-disk', AeBe: 'spiral-shadow' },
-    'Radiant Maelstrom': { W: 'ejecta-nebula', WN: 'none', WNC: 'none', WC: 'dust-arcs', WO: 'none', M: null, H: null, SupermassiveBlackHole: null },
+    // No ejecta-nebula / dust-arcs presets on Wolf-Rayet codes.
+    'Radiant Maelstrom': { W: 'none', WN: 'none', WNC: 'none', WC: 'none', WO: 'none', M: null, H: null, SupermassiveBlackHole: null },
     'Lucent Crown': { B_BlueWhiteSuperGiant: 'radiative-wind', A_BlueWhiteSuperGiant: 'extended-atmosphere', F_WhiteSuperGiant: 'atmospheric-haze' },
     'Vermilion Reach': { M_RedSuperGiant: 'plumes-dust', M_RedGiant: 'molecular-dust', K_OrangeGiant: 'sparse-outflow' },
     'Cobalt Throne': { O: 'o-wind', B: null },

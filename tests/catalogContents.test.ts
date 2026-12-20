@@ -95,7 +95,7 @@ test('native discovery facets are selectable with exact labels', () => {
   assert.equal(new Set(criteria.map(c => c.id)).size, 37);
   const relationshipIds = criteria.filter(c => c.id.startsWith('discovery:rel_')).map(c => c.id).sort();
   assert.deepEqual(relationshipIds, ["discovery:rel_close_belt","discovery:rel_close_binary","discovery:rel_close_parent","discovery:rel_close_ring","discovery:rel_contact_binary","discovery:rel_equal_binary","discovery:rel_full_fsd_materials","discovery:rel_guardian_site","discovery:rel_hot_jupiter","discovery:rel_inclined_landable","discovery:rel_landable_parent","discovery:rel_multistar_eclipse","discovery:rel_nested_moon","discovery:rel_shepherd","discovery:rel_temperature_variation","discovery:rel_trojan","discovery:rel_uncommon_secondary"]);
-  // Issue #102: GGG evidence facets live outside the relationship glob.
+  // GGG evidence facets live outside the relationship glob.
   assert.deepEqual(criteria.filter(c => c.id.startsWith('discovery:ggg_')).map(c => c.id).sort(),
     ['discovery:ggg_candidate', 'discovery:ggg_catalogued', 'discovery:ggg_observed', 'discovery:ggg_predicted']);
   for (const criterion of criteria) {

@@ -41,7 +41,7 @@ const browserClock: ControllerClock = {
 };
 
 /**
- * Issue #162 (F04): owns one leaderboard's request lifecycle outside React.
+ * Owns one leaderboard's request lifecycle outside React.
  *
  * Every request is built from the CURRENT immutable `RequestContext`, read at
  * the moment the request starts: its population key and its metric, scope,

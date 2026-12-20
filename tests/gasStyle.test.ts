@@ -422,7 +422,7 @@ test('inspector model notes disclose illustrative per-giant art and display-exag
   assert.match(note.detail, /Illustrative: per-giant colours and cloud patterns are original procedural art/);
   assert.match(note.detail, /display-exaggerated and generated from the procedural map’s cloud brightness/);
   assert.match(note.detail, /temperature bands published by the EDGGG community research/, 'Class I with complete inputs uses the ladder');
-  // Issue #102 limb haze: the display-thickened shell is disclosed like a terrestrial limb.
+  // The display-thickened shell is disclosed like a terrestrial limb.
   assert.match(note.detail, /limb haze above the cloud tops is drawn by the same atmosphere shell as terrestrial worlds/);
   assert.match(note.detail, /the hydrostatic scale height\) so the limb is resolvable; vertical optical depth unchanged, limb optical depth lower than physical/);
 });

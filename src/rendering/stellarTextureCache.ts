@@ -47,13 +47,13 @@ export function requestStellarBake(recipe: StellarRecipe, options: BakeRequestOp
   const epoch = terrainCacheEpoch();
   const generate = () => scheduleBake<Bake>({
     kind: 'stellar', key: 'stellar:' + key, priority: options.priority ?? BAKE_PRIORITY.scene, rank: options.rank, spawn,
-    run: worker => postAndAwait<Bake>(worker, { family: recipe.family, variant: recipe.variant }, 'Stellar texture', 60000, data => {
+    run: worker => postAndAwait<Bake>(worker, { family: recipe.bakeFamily ?? recipe.family, variant: recipe.variant }, 'Stellar texture', 60000, data => {
       const bake = data as Bake;
       noteMaterialWorkerCompletion('stellar', bake.milliseconds);
       return bake;
     })
   }, options.signal, options.demote);
-  const lookup = lookupPersistentMaterial(key, { family: 'stellar', stellarFamily: recipe.family, variant: recipe.variant },
+  const lookup = lookupPersistentMaterial(key, { family: 'stellar', stellarFamily: recipe.bakeFamily ?? recipe.family, variant: recipe.variant },
     options, firstDraw);
   const result = lookup ? lookup.then(async candidate => {
     options.signal?.throwIfAborted();

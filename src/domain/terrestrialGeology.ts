@@ -3,7 +3,7 @@
  *
  * Two independent parts:
  *
- * 1. COMPOSITION VARIATION (owner decision Option A, Issue #40). The approved
+ * 1. COMPOSITION VARIATION (owner decision Option A). The approved
  *    composite stays chosen by seed. Recorded `Composition` only shifts a
  *    body's albedo and roughness by a small, bounded factor, from where its
  *    defining fraction (metal for Rocky/HMC/Metal-Rich, ice for Icy/Rocky-Ice)

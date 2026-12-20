@@ -5,7 +5,7 @@ import {
 } from '../domain/workspaceLayout.ts';
 
 /**
- * Issue #162: workspace layout persistence (WebView localStorage, like View
+ * Workspace layout persistence (WebView localStorage, like View
  * Settings; never the journal/catalog database). Writes are debounced so a
  * drag or repeated keyboard resize produces one write after it settles, and a
  * pending write is flushed when the window closes.

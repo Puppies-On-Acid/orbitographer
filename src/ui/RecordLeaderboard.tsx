@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { formatRecordValue, type MetricPresentation, type RecordHolder } from '../domain/galacticRecords.ts';
 import {
-  MAX_SCROLL_HEIGHT, RECORD_PAGE_SIZE, RECORD_ROW_HEIGHT, badgeTier, leaderboardKey, pagesFor, rankDescription, rankLabel, virtualWindow
+  MAX_SCROLL_HEIGHT, RECORD_PAGE_SIZE, badgeTier, leaderboardKey, pagesFor, rankDescription, rankLabel, recordRowHeight, virtualWindow
 } from '../domain/recordPages.ts';
 import { getRecordLeaderboardPage, getRecordPosition } from '../services/catalog.ts';
 import { LeaderboardController, type PageFetch, type RecordTarget } from './leaderboardController.ts';
+import { useInterfaceTextSize } from './viewPreferenceStorage.ts';
 
 export type RecordSelection = { metric: string; systemAddress: string; bodyId: number | null };
 export type { RecordTarget } from './leaderboardController.ts';
@@ -25,7 +26,7 @@ type Props = {
 };
 
 /**
- * Issue #162: the complete, scrollable leaderboard for one category.
+ * The complete, scrollable leaderboard for one category.
  *
  * The scrollbar spans every qualifying holder; only visible rows are in the
  * DOM and only visible pages (100 rows) are requested. All request state
@@ -51,6 +52,8 @@ export function RecordLeaderboard({
   const scrollFrame = useRef({ frame: 0, value: 0 });
   const seenRevision = useRef(revision);
   const lastScroll = useRef<string | null>(null);
+  // Rows grow with the Interface text size (same whole-pixel height as tokens.css).
+  const rowHeight = recordRowHeight(useInterfaceTextSize());
 
   useLayoutEffect(() => {
     if (!enabled) return;
@@ -81,7 +84,7 @@ export function RecordLeaderboard({
   const current = enabled && board.population === population;
   const total = current ? board.store.total() : null;
   // Without a known total yet, ask for the first page to learn it.
-  const view = virtualWindow(total === null ? 0 : scrollTop, viewport, total ?? RECORD_PAGE_SIZE, RECORD_ROW_HEIGHT);
+  const view = virtualWindow(total === null ? 0 : scrollTop, viewport, total ?? RECORD_PAGE_SIZE, rowHeight);
   const pages = pagesFor(view.start, Math.max(view.end, view.start + 1), RECORD_PAGE_SIZE);
   const pageSignature = pages.join(',');
   useLayoutEffect(() => {
@@ -108,13 +111,13 @@ export function RecordLeaderboard({
     const element = scroller.current;
     if (!element || total === null) return;
     const height = element.clientHeight;
-    const natural = total * RECORD_ROW_HEIGHT;
+    const natural = total * rowHeight;
     const maxScroll = Math.max(0, Math.min(natural, MAX_SCROLL_HEIGHT) - height);
     const scale = natural > height ? maxScroll / (natural - height) : 1;
-    const top = index * RECORD_ROW_HEIGHT;
+    const top = index * rowHeight;
     const virtualTop = scale > 0 ? element.scrollTop / scale : 0;
-    if (top < virtualTop || top + RECORD_ROW_HEIGHT > virtualTop + height) {
-      element.scrollTop = (top - Math.max(0, height - RECORD_ROW_HEIGHT) / 2) * scale;
+    if (top < virtualTop || top + rowHeight > virtualTop + height) {
+      element.scrollTop = (top - Math.max(0, height - rowHeight) / 2) * scale;
       setScrollTop(element.scrollTop);
     }
   };
@@ -141,7 +144,7 @@ export function RecordLeaderboard({
   const rows = [];
   for (let index = view.start; index < view.end && total !== null; index++) {
     const entry = rowAt(index);
-    const top = view.firstTop + (index - view.start) * RECORD_ROW_HEIGHT;
+    const top = view.firstTop + (index - view.start) * rowHeight;
     if (!entry) {
       rows.push(<div key={'p' + index} className="record-row is-pending" role="option" aria-selected={false}
         aria-posinset={index + 1} aria-setsize={total} aria-busy="true" id={'record-row-' + index}
@@ -195,7 +198,7 @@ export function RecordLeaderboard({
       }}
       onKeyDown={event => {
         if (!total) return;
-        const step = Math.max(1, Math.floor(viewport / RECORD_ROW_HEIGHT) - 1);
+        const step = Math.max(1, Math.floor(viewport / rowHeight) - 1);
         const next = event.key === 'ArrowDown' ? active + 1 : event.key === 'ArrowUp' ? active - 1
           : event.key === 'PageDown' ? active + step : event.key === 'PageUp' ? active - step
           : event.key === 'Home' ? 0 : event.key === 'End' ? total - 1 : null;

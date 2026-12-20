@@ -111,7 +111,7 @@ export function beltLightInputs(tree: BodyTree, illumination: TargetIllumination
     host = { rgb: whiteBalanced([v.linearRgbPerWatt[0] * flux, v.linearRgbPerWatt[1] * flux, v.linearRgbPerWatt[2] * flux]),
       y: v.xyzPerWatt[1] * flux, referenceRadiusM };
   }
-  // Display Y: includes labelled Exploration estimates when the caller built them (Issue #88).
+  // Display Y: includes labelled Exploration estimates when the caller built them.
   const othersY = Math.max(0, displayVisibleY(illumination));
   // The host star itself is a resolved source; other stars keep their status.
   const status: IlluminationStatus = !host ? illumination.status

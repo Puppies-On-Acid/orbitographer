@@ -91,7 +91,7 @@ if (experimental) (globalThis as { __issue149BaseStats?: typeof decodedBaseStats
 // bakes) instead of four entries. Live textures reference the SAME arrays, so
 // a cached bake that is also on screen costs no extra memory. Workers are
 // reused (each keeps the bounded tile library); the adaptive concurrency
-// policy is owned by bakeScheduler.ts (#148).
+// policy is owned by bakeScheduler.ts.
 export const CLOUD_CACHE_BUDGET_BYTES = 32 * 1024 * 1024;
 export const TERRESTRIAL_CACHE_BUDGET_BYTES = 256 * 1024 * 1024 - CLOUD_CACHE_BUDGET_BYTES;
 /** Bytes a completed bake keeps alive (its pixel arrays). */

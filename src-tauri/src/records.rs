@@ -46,8 +46,8 @@ pub struct RecordLeaderboard {
     pub entries: Vec<RecordHolder>,
 }
 
-/// Where one holder sits in an ordered leaderboard population (Issue #162
-/// UI-05). `index` is its exact row position (rows ranked ahead of it plus
+/// Where one holder sits in an ordered leaderboard population
+/// (UI-05). `index` is its exact row position (rows ranked ahead of it plus
 /// earlier holders of the same value in the deterministic secondary order),
 /// not rank minus one; None when the holder no longer qualifies.
 #[derive(Serialize)]
@@ -1610,7 +1610,7 @@ mod tests {
         drop(conn);
         let _ = std::fs::remove_file(file);
     }
-    /// Issue #162 fixture: `values[i]` becomes the SurfaceTemperature of body
+    /// `values[i]` becomes the SurfaceTemperature of body
     /// 1 in system "9007199254741000+i" (exact decimal TEXT beyond 2^53).
     fn temperature_population(values: &[f64]) -> (std::path::PathBuf, Connection) {
         let (file, mut conn) = fixture();
@@ -1961,7 +1961,7 @@ mod tests {
         println!("Badge queries for the system with the most indexed values:");
         benchmark_badge_modes(&path, &address);
     }
-    /// Issue #162 F03: a journal commit between the statements of one response
+    /// A journal commit between the statements of one response
     /// (count, page rows, rank counts) must not leak into that response.
     #[test]
     fn one_response_reads_one_snapshot_despite_a_concurrent_commit() {
@@ -2034,7 +2034,7 @@ mod tests {
         drop(conn);
         let _ = std::fs::remove_file(file);
     }
-    /// Issue #162 UI-05: badge navigation finds the holder's exact row, not
+    /// Badge navigation finds the holder's exact row, not
     /// rank minus one, matching the page order (ties, filters, moon hosts).
     #[test]
     fn record_position_matches_page_order_for_ties_and_filters() {

@@ -974,7 +974,7 @@ pub(crate) enum FsQualification {
 /// - **Verified on WSL2 loopback (native qualification pending):** `btrfs`
 ///   (`0x9123683E`; reports `nlink == 1` for every directory) and `xfs`
 ///   (`0x58465342`): the full material-cache suite passed on sparse-image
-///   loop mounts (Issue #166 Checkpoint 3).
+///   loop mounts.
 /// - **Unqualified (fail closed until exercised):** `f2fs` (`0xF2F52010`),
 ///   `zfs` (`0x2FC12FC1`).
 /// - **Rejected:** network/remote (`NFS`, `CIFS`, `SMB2`, `9P`, `Ceph`, `AFS`),

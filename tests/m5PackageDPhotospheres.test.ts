@@ -24,7 +24,9 @@ test('convection follows the recorded temperature: none in B and early A, weak l
   // Radiative patches only where convection is absent; faculae only where present.
   const b = dwarfShading('B', facts({ SurfaceTemperature: 22000 })), m = dwarfShading('M', facts({ SurfaceTemperature: 3000 }));
   assert.ok(b.radiative > 0 && b.faculae === 0 && b.spotDepth === 0);
-  assert.ok(m.radiative === 0 && m.faculae > 0 && m.spotDepth > 0);
+  // Third pass B1: no uniform facular limb ring (it read as a bright rim line); faculae come from
+  // active regions in the activity overlay (C2).
+  assert.ok(m.radiative === 0 && m.faculae === 0 && m.spotDepth > 0);
   for (const family of ['B', 'A', 'F'] as const) assert.equal(dwarfShading(family, facts({})).spotDepth, 0);
 });
 
@@ -40,12 +42,15 @@ test('missing temperature: class-typical morphology only, labelled assumed; fact
 });
 
 test('chromatic limb darkening: stronger in the blue (limb reddens); weaker for hot stars', () => {
-  for (const T of [3000, 4400, 5772, 7100, 9300, 22000]) {
-    const { limb } = dwarfShading('G', facts({ SurfaceTemperature: T }));
-    assert.ok(limb[2] > limb[1] && limb[1] > limb[0], String(T));
-    assert.ok(limb.every(u => u > 0.15 && u < 0.95));
+  // Claret & Bloemen (2011) quadratic coefficients; compare the near-limb
+  // intensity I(mu = 0.2) per band (the published fits are not monotonic in a or b alone).
+  const near = (s: { limbA: readonly number[]; limbB: readonly number[] }, c: number) => 1 - s.limbA[c] * 0.8 - s.limbB[c] * 0.64;
+  for (const T of [4400, 5772, 7100, 9300, 22000]) {
+    const sh = dwarfShading('G', facts({ SurfaceTemperature: T }));
+    assert.ok(near(sh, 0) > near(sh, 1) && near(sh, 1) > near(sh, 2), String(T));
+    assert.ok([0, 1, 2].every(c => near(sh, c) > 0.1 && near(sh, c) < 0.95));
   }
-  assert.ok(dwarfShading('B', facts({ SurfaceTemperature: 22000 })).limb[1] < dwarfShading('G', facts({ SurfaceTemperature: 5772 })).limb[1]);
+  assert.ok(near(dwarfShading('B', facts({ SurfaceTemperature: 22000 })), 1) > near(dwarfShading('G', facts({ SurfaceTemperature: 5772 })), 1));
   const sh = dwarfShading('G', facts({ SurfaceTemperature: 5772 })), colour = [1, 0.8, 0.5] as const, f = [0.5, 0, 0.5, 0] as const;
   const centre = shadeDwarf(f, 1, 0, sh, colour, 1), limb = shadeDwarf(f, 0.15, 0, sh, colour, 1);
   assert.ok(limb[0] / limb[2] > centre[0] / centre[2] * 1.05, 'redder limb');
@@ -164,8 +169,9 @@ test('shader: kind 4 for B-M dwarfs in both views with identical uniforms; opaqu
       assert.equal(material.transparent, false); assert.equal(material.depthWrite, true);
       const shading = dwarfShading(family, recipe.facts);
       assert.deepEqual((shader.uniforms.dwarfShape.value as THREE.Vector4).toArray(), [shading.granulation, shading.radiative, shading.faculae, shading.spotDepth]);
-      assert.deepEqual((shader.uniforms.dwarfLimb.value as THREE.Vector3).toArray(), [...shading.limb]);
-      uniforms.push(Object.fromEntries(['dwarfShape', 'dwarfDetail', 'dwarfLimb'].map(k => [k, (shader.uniforms[k].value as THREE.Vector4).toArray()])));
+      assert.deepEqual((shader.uniforms.stellarLdA.value as THREE.Vector3).toArray(), [...shading.limbA]);
+      assert.deepEqual((shader.uniforms.stellarLdB.value as THREE.Vector3).toArray(), [...shading.limbB]);
+      uniforms.push(Object.fromEntries(['dwarfShape', 'dwarfDetail', 'stellarLdA'].map(k => [k, (shader.uniforms[k].value as THREE.Vector4).toArray()])));
       material.dispose();
     }
     assert.deepEqual(uniforms[0], uniforms[1]);

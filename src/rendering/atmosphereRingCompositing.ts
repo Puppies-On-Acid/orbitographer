@@ -1,36 +1,111 @@
 import * as THREE from 'three';
 import { RING_DISPLAY_EXPONENT } from '../domain/displayScale.ts';
 import type { AtmosphereShell } from './atmosphereMaterial.ts';
+import { spectralCore } from './atmosphereOverlap.ts';
 import { ATMOSPHERE_FRAGMENT_LIBRARY, ATMOSPHERE_LIGHT_DECLARATIONS } from './atmosphereShader.ts';
 import { HIGHLIGHT_FULL, HIGHLIGHT_START } from './atmosphereToneMap.ts';
 import type { RingSystemView } from './ringMaterial.ts';
 import { CLOUD_RING_LIMIT, splitCloudAroundRings } from './cloudRingCompositing.ts';
 import type { CloudDeckMesh, CloudRingSheet } from './cloudRingCompositing.ts';
 
-/** At most three independently projected atmospheres per annulus. When their
- * projections coincide, the frontmost shell owns that ray. */
+/** At most three independently projected atmospheres per annulus. */
 export const RING_ATMOSPHERE_LIMIT = 3;
 
 export function createRingAtmosphereMask() {
   return {
     ringAtmosphereCount: { value: 0 },
-    ringAtmosphereBounds: { value: Array.from({ length: RING_ATMOSPHERE_LIMIT }, () => new THREE.Vector4()) }
+    ringAtmosphereBounds: { value: Array.from({ length: RING_ATMOSPHERE_LIMIT }, () => new THREE.Vector4()) },
+    ringAtmosphereShapes: { value: Array.from({ length: RING_ATMOSPHERE_LIMIT }, () => new THREE.Vector2(1, 0)) }
   };
 }
 
+/**
+ * Which covered shell composites a ring fragment. A ray may pass
+ * through several foreground atmospheres before it reaches the ring. Each
+ * correction draw integrates one shell, so the ring fragment is drawn directly
+ * after the DEEPEST shell that the ray enters before reaching the ring, with
+ * that shell's prefix up to the ring. Shells nearer the camera lie wholly in
+ * front of it and draw later, applying their own RGB transmission and
+ * in-scattering over the ring (the depth-ranked overlap path). With no such
+ * shell, the frontmost covering shell (drawn last) owns the fragment and
+ * integrates only its own gas, as before.
+ *
+ * A shell can own a fragment only inside its spectral core: in the grazing
+ * outer band a nearer layer's overlap transmission fades to its mean, while
+ * the ring prefix is always spectral. Handing over inside the core keeps the
+ * two paths matched where they meet, and the band's gas is negligible.
+ *
+ * A ring fragment behind any covered solid is hidden (-2), even where the
+ * tessellated planet does not cover the analytic disk that bounds its gas.
+ * Bounds are sorted frontmost first; -1 means the ray misses every shell.
+ * Shapes: x = squared impact limit of the spectral core, y = solid radius,
+ * both in shell radii.
+ */
 export const RING_ATMOSPHERE_MASK = `
 uniform int ringAtmosphereCount;
 uniform vec4 ringAtmosphereBounds[${RING_ATMOSPHERE_LIMIT}];
+uniform vec2 ringAtmosphereShapes[${RING_ATMOSPHERE_LIMIT}];
 int ringAtmosphereIndex( vec3 P ) {
   vec3 rd = isOrthographic ? vec3( 0.0, 0.0, -1.0 ) : normalize( P );
+  float ringDistance = isOrthographic ? -P.z : length( P );
+  int front = -1, owner = -1;
+  float deepest = 0.0;
   for ( int i = 0; i < ringAtmosphereCount; i++ ) {
     vec4 shell = ringAtmosphereBounds[i];
     vec3 relative = isOrthographic ? shell.xyz - vec3( P.xy, 0.0 ) : shell.xyz;
     vec3 impact = cross( rd, relative / shell.w );
-    if ( dot( impact, impact ) < 1.0 ) return i;
+    float impact2 = dot( impact, impact );
+    if ( impact2 >= 1.0 ) continue;
+    if ( front < 0 ) front = i;
+    vec2 shape = ringAtmosphereShapes[i];
+    float mid = dot( relative, rd ), solid2 = shape.y * shape.y - impact2;
+    if ( solid2 > 0.0 && mid - shell.w * sqrt( solid2 ) < ringDistance ) return -2;
+    if ( impact2 >= shape.x ) continue;
+    float entry = mid - shell.w * sqrt( 1.0 - impact2 );
+    if ( entry < ringDistance && ( owner < 0 || entry > deepest ) ) {
+      owner = i;
+      deepest = entry;
+    }
   }
-  return -1;
+  return owner >= 0 ? owner : front;
 }`;
+
+/** CPU mirror of `ringAtmosphereIndex` (view space; bounds frontmost first;
+ * shapes as in the shader, default: the whole shell, no solid). */
+export function ringAtmosphereOwner(point: THREE.Vector3, bounds: readonly THREE.Vector4[], orthographic = false,
+  shapes: readonly THREE.Vector2[] = []): number {
+  const rd = orthographic ? new THREE.Vector3(0, 0, -1) : point.clone().normalize();
+  const ringDistance = orthographic ? -point.z : point.length();
+  const relative = new THREE.Vector3(), impact = new THREE.Vector3();
+  let front = -1, owner = -1, deepest = 0;
+  for (const [i, shell] of bounds.entries()) {
+    relative.set(shell.x, shell.y, shell.z);
+    if (orthographic) relative.sub(new THREE.Vector3(point.x, point.y, 0));
+    impact.crossVectors(rd, relative).divideScalar(shell.w);
+    const impact2 = impact.lengthSq();
+    if (impact2 >= 1) continue;
+    if (front < 0) front = i;
+    const core = shapes[i]?.x ?? 1, solid = shapes[i]?.y ?? 0;
+    const mid = relative.dot(rd), solid2 = solid * solid - impact2;
+    if (solid2 > 0 && mid - shell.w * Math.sqrt(solid2) < ringDistance) return -2;
+    if (impact2 >= core) continue;
+    const entry = mid - shell.w * Math.sqrt(1 - impact2);
+    if (entry < ringDistance && (owner < 0 || entry > deepest)) {
+      owner = i;
+      deepest = entry;
+    }
+  }
+  return owner >= 0 ? owner : front;
+}
+
+/** Position of a ring correction draw (and its relayed cloud-deck front)
+ * directly after a depth-ranked shell and its deck, before the next nearer
+ * shell's transmission draw. Null keeps the established order. */
+export function ringAfterShell(layer: { order: number; gap: number } | null, deckOrder: number | null): { ring: number; deck: number } | null {
+  if (!layer) return null;
+  const after = Math.max(layer.order, deckOrder ?? -Infinity) + layer.gap / 4;
+  return { ring: after, deck: after + layer.gap / 4 };
+}
 
 // Share atmospheric transport and the actual receiver-specific eclipse and
 // source uniforms with the shell. Prefix only the identifiers also present in
@@ -155,6 +230,10 @@ export interface ProjectedAtmosphere {
   shell: AtmosphereShell;
   sphere: THREE.Vector4;
   bounds: Bounds | null;
+  /** Render order of this shell's ring correction draw; null keeps the near-ring order. */
+  order: number | null;
+  /** Spectral core (squared impact limit) and solid radius, in shell radii. */
+  shape: THREE.Vector2;
 }
 
 export function createAtmosphereRingCompositor(rings: readonly RingSystemView[], shells: readonly AtmosphereShell[],
@@ -180,8 +259,8 @@ export function createAtmosphereRingCompositor(rings: readonly RingSystemView[],
   const projected = shells.map(shell => {
     const mesh = decks.get(shell);
     const deck = mesh && pairs.some(pair => pair.eligible.has(shell)) ? splitCloudAroundRings(mesh) : null;
-    const entry: ProjectedAtmosphere = { shell, sphere: new THREE.Vector4(), bounds: null };
-    return { ...entry, deck, sheets: [] as CloudRingSheet[] };
+    const entry: ProjectedAtmosphere = { shell, sphere: new THREE.Vector4(), bounds: null, order: null, shape: new THREE.Vector2(1, 0) };
+    return { ...entry, deckMesh: mesh, deck, deckOrder: null as number | null, sheets: [] as CloudRingSheet[] };
   });
   const active: Array<typeof projected[number]> = [];
   const matrix = new THREE.Matrix4(), center = new THREE.Vector3();
@@ -195,6 +274,7 @@ export function createAtmosphereRingCompositor(rings: readonly RingSystemView[],
     active.length = 0;
     for (const entry of projected) {
       entry.sheets.length = 0;
+      entry.order = entry.deckOrder = null;
       if (!show) continue;
       const mesh = entry.shell.mesh;
       if (!visible(mesh)) continue;
@@ -205,6 +285,12 @@ export function createAtmosphereRingCompositor(rings: readonly RingSystemView[],
       center.setFromMatrixPosition(matrix);
       entry.sphere.set(center.x, center.y, center.z, radius);
       entry.bounds = projectBounds(center, radius, radius, radius, orthographic);
+      const solid = 1 / (1 + entry.shell.transport.atmosphere.atmoTop.value);
+      entry.shape.set(spectralCore(solid), solid);
+      // The depth-ranked overlap pass has already ordered this frame's shells.
+      const after = ringAfterShell(entry.shell.layer(), entry.deckMesh && visible(entry.deckMesh) ? entry.deckMesh.renderOrder : null);
+      entry.order = after?.ring ?? null;
+      entry.deckOrder = after?.deck ?? null;
       active.push(entry);
     }
     active.sort((a, b) => (b.sphere.z + b.sphere.w) - (a.sphere.z + a.sphere.w));
@@ -230,7 +316,7 @@ export function createAtmosphereRingCompositor(rings: readonly RingSystemView[],
       }
       update(candidates, view);
     }
-    for (const entry of projected) entry.deck?.use(entry.sheets);
+    for (const entry of projected) entry.deck?.use(entry.sheets, entry.deckOrder ?? undefined);
   }
   return { update, dispose() { for (const entry of projected) entry.deck?.dispose(); } };
 }

@@ -43,7 +43,7 @@ test('opening and closing during indexing cannot suppress the committed refresh'
   assert.doesNotMatch(refreshEffect[1], /\bopen(?:Ref)?\b|preserveBrowsing/);
   assert.match(refreshEffect[1], /readSystemCatalogPrefix\(loadedCount,/);
   assert.match(picker, /scrollRef\.current\.scrollTop = savedScrollTopRef\.current;\s*\}\s*\}, \[open, page\]\);/);
-  // Issue #176: this used to match `await refreshCatalog() ... processedEvents > 0
+  // This used to match `await refreshCatalog() ... processedEvents > 0
   // ... setCatalogRevision`, which still matched after a staleness `return false`
   // was inserted between the import and the publication (the recurrence). The
   // behaviour is now tested in tests/catalogRefresh.test.ts and natively

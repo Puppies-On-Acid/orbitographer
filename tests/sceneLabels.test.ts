@@ -48,3 +48,16 @@ test('scene labels reject missing names and non-finite projection coordinates', 
     label(3, Infinity, 100)
   ], 400, 300), []);
 });
+
+test('The label box estimate grows with the label font; the 10 px default is unchanged', () => {
+  const crowd = [label(1, 100, 100, { name: 'Long body name A 1' }), label(2, 100 + 150, 100, { name: 'Long body name A 2' })];
+  assert.equal(layoutSceneLabels(crowd, 800, 600).length, 2, 'apart at the original 10 px size');
+  assert.deepEqual(layoutSceneLabels(crowd, 800, 600, undefined, [], 10), layoutSceneLabels(crowd, 800, 600));
+  assert.equal(layoutSceneLabels(crowd, 800, 600, undefined, [], 15.6).length, 1, 'Extra large labels (15.6 px) would overlap: one is dropped');
+  // Taller labels also collide vertically sooner.
+  const stacked = [label(1, 100, 100), label(2, 100, 126)];
+  assert.equal(layoutSceneLabels(stacked, 800, 600).length, 2);
+  assert.equal(layoutSceneLabels(stacked, 800, 600, undefined, [], 13.8).length, 1);
+  // Invalid sizes fall back to the reference size.
+  assert.deepEqual(layoutSceneLabels(crowd, 800, 600, undefined, [], Number.NaN), layoutSceneLabels(crowd, 800, 600));
+});

@@ -222,10 +222,21 @@ export function prepareSceneAsync(renderer: THREE.WebGLRenderer, scene: THREE.Ob
   cancelled: () => boolean): Promise<void> {
   let pending: Set<THREE.Material>;
   const programsBefore = programCount(renderer);
+  // Three compiles only VISIBLE objects, so effects
+  // hidden by projected-size LOD (chromosphere/corona shells, plasma ribbons, wind/disk volumes,
+  // interaction overlays, lens passes) would compile on first zoom, a main-thread stall. Subtrees
+  // flagged `userData.prepareHidden` are made visible for the compile submission only.
+  const forced: THREE.Object3D[] = [];
+  scene.traverse(object => {
+    if (!object.userData.prepareHidden) return;
+    object.traverse(child => { if (!child.visible) { child.visible = true; forced.push(child); } });
+  });
   try {
     pending = renderer.compile(scene, camera) as Set<THREE.Material>;
   } catch (error) {
     return Promise.reject(error);
+  } finally {
+    for (const object of forced) object.visible = false;
   }
   // Only NEW programs run Three's synchronous first-use queries (existing ones
   // answer from cached uniforms/attributes), so only a compile that created

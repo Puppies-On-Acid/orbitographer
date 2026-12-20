@@ -58,3 +58,18 @@ export function whiteDwarfClass(starType: string | null | undefined): WhiteDwarf
 /** One restrained classifier swatch for every white dwarf (neutral white):
  * visible colour is led by the recorded temperature, not by the suffix. */
 export const WHITE_DWARF_APPEARANCE_COLOR = 0xe8eefa;
+
+/**
+ * Fifth pass E1 (owner decision 2026-12-15): light bending at a white dwarf's limb is real but tiny.
+ * Deflection of a ray grazing a mass M of radius R, weak-field general relativity: 4GM / (R c^2)
+ * radians = 2 r_s / R (the Sun: 1.75 arcsec, Eddington 1919; the prompt's "2GM/(Rc^2)" is the
+ * Newtonian half), from the RECORDED StellarMass (solar masses) and Radius (metres); null when either
+ * is missing. ~0.01 degrees for a typical white dwarf, far below anything a display can show, so no
+ * lens is ever drawn for them.
+ */
+export const SOLAR_GM_M3_S2 = 1.32712440018e20;
+export const LIGHT_SPEED_M_S = 299792458;
+export function limbLightBendingDeg(massSolar: number | null, radiusMetres: number | null): number | null {
+  if (massSolar === null || radiusMetres === null || !(massSolar > 0) || !(radiusMetres > 0)) return null;
+  return (4 * SOLAR_GM_M3_S2 * massSolar / (radiusMetres * LIGHT_SPEED_M_S * LIGHT_SPEED_M_S)) * 180 / Math.PI;
+}

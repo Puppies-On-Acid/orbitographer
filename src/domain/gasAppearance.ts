@@ -25,7 +25,7 @@ import type { GasStyleSpec } from './gasStyle.ts';
  * (`legacyGasSpec`) reproduces the gas-families-3 maps bit for bit for the
  * unchanged families, so the approved art is the centre of the new space.
  */
-/** gas-layers-3 (Issue #102 Package C): per-body style (EDGGG band colour
+/** gas-layers-3: per-body style (EDGGG band colour
  * groups, class appearance regions, hidden structure variables) and the
  * morphology-specific GGG emission correction. gas-layers-2 (Package B) maps
  * remain reproducible for specs whose layers carry no `style`. */
@@ -64,12 +64,19 @@ export interface GasBakeSpec {
   /** Illustrative life-class bloom strength (0 = none) and colour. */
   bloom: number;
   bloomColor: readonly [number, number, number] | null;
-  /** Issue #102 multilayer composition (null/absent = gas-families-4 map). */
+  /** Multilayer composition (null/absent = gas-families-4 map). */
   layers?: GasLayerSpec | null;
+  /** 'flow' = polar weather from ONE continuous flow field (ultracool
+   * atmospheres only): the zonal pattern is evaluated through a sum of smooth vortex warps (a central
+   * polar vortex, a ring of circumpolar cyclones and a few eddies, each a rotation whose angle falls
+   * off as a Gaussian), and the bands narrow toward the pole. Absent = the approved gas-giant polar
+   * hood, unchanged. (The fifth pass's 'vortices' style is retired: its sign-switched cores drew
+   * hard-edged patches.) */
+  polarStyle?: 'flow';
 }
 
 /**
- * Issue #102 (gas-layers-1): seven logical Elite-style appearance layers and
+ * Seven logical Elite-style appearance layers and
  * the scientific deck model's visible consequences, composed in LINEAR light
  * into ONE bounded RGBA map. Alpha packs an illustrative emission mask
  * (alpha = 255 - 255 * emission; 255 = no emission, so every legacy map is
@@ -121,7 +128,7 @@ const GGG_MODES_BY_LAYER: readonly (readonly number[])[] = [[5, 3], [5, 3, 4], [
 
 export interface GasRecipe {
   study: GasStudy;
-  /** Issue #102: Green Gas Giant evidence and candidate condensate decks. */
+  /** Green Gas Giant evidence and candidate condensate decks. */
   ggg: GggEvidence | null;
   decks: GasDeckModel | null;
   /** Per-body identity seed (fnv1a32 of version + address + BodyID). */
@@ -174,7 +181,7 @@ export function gasRecipe(body: BodyRecord, appearance: Appearance, address: str
   if (selection.reference && !GAS_REFERENCE_STUDIES.get(selection.reference)) return null;
   const base = gasGiantModel(body.scan);
   if (!base) return null;
-  // Issue #102: the candidate deck model sets the reflecting level and cold
+  // The candidate deck model sets the reflecting level and cold
   // trap; rebuilding the model keeps its optics and notes consistent with it.
   const decks = gasDeckModel(base.facts, GAS_CLASS_PHYSICS[base.facts.kind].deckBar);
   const model = decks ? gasGiantModel(body.scan, { deckBar: decks.reflectingLevelBar, source: decks.reflectingSource, absorbers: coldTrappedAbsorbers(decks, base.facts) }) ?? base : base;
@@ -197,13 +204,13 @@ export function gasRecipe(body: BodyRecord, appearance: Appearance, address: str
     saturation: q(1 + circulation.tone * tone.saturation), lightness: q(1 + circulation.tone * tone.lightness),
     bloom: bloomColor ? q(0.7 + 0.3 * bloomDraw) : 0, bloomColor
   };
-  // Issue #102: new draws strictly AFTER the three gas-families-4 draws.
+  // New draws strictly AFTER the three gas-families-4 draws.
   const layerSeed = Math.floor(random() * 4294967296) >>> 0;
   const tones = Array.from({ length: 7 }, () => q((random() - 0.5) * 0.16));
   const modeDraw = random(), layerDraw = random(), coverageDraw = random(), hueDraw = random(), emissionDraw = random();
   const companionDraw = random(), companionPick = random();
   const physics = GAS_CLASS_PHYSICS[model.facts.kind];
-  // Issue #102 limb haze: the disc's limb airmass uses the display geometry of
+  // The disc's limb airmass uses the display geometry of
   // the shared limb shell (gasLimbHaze.ts), fitted with it.
   const opticsInput = model.optics ? withGasLimbGeometry(model.optics, model.facts) : null;
   const observation = observations?.find(item => item.bodyId === body.id) ?? null;
@@ -253,10 +260,11 @@ export function gasSpecKey(spec: GasBakeSpec): string {
   const base = [spec.study, spec.noiseSeed, spec.storms, spec.jets, spec.filaments, spec.stormSize, spec.polarOnsetDeg ?? 'none',
     spec.contrast, spec.saturation, spec.lightness, spec.bloom, spec.bloomColor?.join('/') ?? 'none'].join(',');
   const l = spec.layers;
-  if (!l) return base;
+  const polar = spec.polarStyle ? ';polar=' + spec.polarStyle : '';
+  if (!l) return base + polar;
   return base + ';' + [l.seed, l.tones.join('/'), l.haze, l.hazeColor.join('/'), l.deep, l.deepColor.join('/'), l.green, l.greenMode,
     l.greenLayer, l.greenCoverage, l.greenColor.join('/'), l.emission, l.companion, l.companionColor.join('/')].join(',')
-    + (l.style ? ';' + gasStyleKey(l.style) : '');
+    + (l.style ? ';' + gasStyleKey(l.style) : '') + polar;
 }
 
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
@@ -381,6 +389,53 @@ export function gasStormGeometry(spec: GasBakeSpec) {
   return { lon, lat, width, height, tint, weight };
 }
 
+/** The polar vortex table of the 'flow' style, per hemisphere: one central
+ * polar vortex (Saturn-like), a ring of 4-7 circumpolar cyclones of uneven size and spacing (Jupiter-like), each winding the bands
+ * into a spiral, and four smaller eddies
+ * of either sense between them (five). Each entry: unit centre (x, y, z), Gaussian width (radians), twist
+ * (radians at the centre; cyclonic sense by hemisphere). Seeded from the spec seed (own hash salts, so
+ * no existing draw moves). Illustrative weather, not a measured flow. */
+function polarVortexField(seed: number, onset: number): Float64Array {
+  const cap = Math.PI / 2 - onset, rows: number[] = [];
+  const push = (colat: number, azimuth: number, hemisphere: number, sigma: number, twist: number) => {
+    const lat = hemisphere * (Math.PI / 2 - colat);
+    rows.push(Math.cos(lat) * Math.cos(azimuth), Math.sin(lat), Math.cos(lat) * Math.sin(azimuth), sigma, twist);
+  };
+  for (const hemisphere of [1, -1]) {
+    const salt = hemisphere > 0 ? 401 : 503, h = (i: number, k: number) => hash(i, salt + k, 7, seed);
+    push((0.1 + 0.15 * h(0, 0)) * cap, Math.PI * 2 * h(0, 1), hemisphere, 0.38 * cap, hemisphere * (1.1 + 0.5 * h(0, 2)));
+    const ring = 4 + Math.floor(4 * h(1, 0)), ringColat = (0.52 + 0.1 * h(1, 1)) * cap, phase = Math.PI * 2 * h(1, 2);
+    for (let i = 0; i < ring; i++) {
+      push(ringColat * (0.8 + 0.4 * h(10 + i, 0)), phase + (i + 0.4 * (h(10 + i, 1) - 0.5)) * Math.PI * 2 / ring, hemisphere,
+        (0.15 + 0.09 * h(10 + i, 2)) * cap, hemisphere * (2.0 + 1.2 * h(10 + i, 3)));
+    }
+    for (let i = 0; i < 5; i++) {
+      push((0.3 + 0.8 * h(30 + i, 0)) * cap, Math.PI * 2 * h(30 + i, 1), hemisphere, 0.14 * cap,
+        (h(30 + i, 2) < 0.5 ? -1 : 1) * (1.0 + 0.8 * h(30 + i, 3)));
+    }
+  }
+  return Float64Array.from(rows);
+}
+
+/** Apply every vortex of the table in turn: a rotation of the point about the vortex centre whose
+ * angle is twist x exp(-(d / sigma)^2) (d: chord distance), so the warp is smooth everywhere and
+ * exactly the identity far from every vortex. Returns the warped [longitude, latitude]. */
+function warpPolar(table: Float64Array, lon: number, lat: number): [number, number] {
+  const cl = Math.cos(lat);
+  let px = cl * Math.cos(lon), py = Math.sin(lat), pz = cl * Math.sin(lon), moved = false;
+  for (let i = 0; i < table.length; i += 5) {
+    const cx = table[i], cy = table[i + 1], cz = table[i + 2], sigma = table[i + 3];
+    const dot = cx * px + cy * py + cz * pz, d2 = 2 * (1 - dot) / (sigma * sigma);
+    if (d2 > 16) continue;
+    const angle = table[i + 4] * Math.exp(-d2), cs = Math.cos(angle), sn = Math.sin(angle);
+    const qx = cy * pz - cz * py, qy = cz * px - cx * pz, qz = cx * py - cy * px, k = dot * (1 - cs);
+    px = px * cs + qx * sn + cx * k; py = py * cs + qy * sn + cy * k; pz = pz * cs + qz * sn + cz * k;
+    moved = true;
+  }
+  if (!moved) return [lon, lat];
+  return [Math.atan2(pz, px), Math.asin(Math.max(-1, Math.min(1, py)))];
+}
+
 /** Precompute immutable storm centres once per map, not two million times. */
 function gasSampler(spec: GasBakeSpec, width = GAS_MAP_WIDTH): Sampler {
   if (!validSpec(spec)) throw new RangeError('Invalid gas recipe');
@@ -401,6 +456,8 @@ function gasSampler(spec: GasBakeSpec, width = GAS_MAP_WIDTH): Sampler {
   const twist = profile.twist, displacement = profile.warp, mode = profile.mode, colors = profile.palette;
   const polarOnset = spec.polarOnsetDeg === null ? null : spec.polarOnsetDeg * Math.PI / 180;
   const hood = profile.hood, hoodStrength = profile.hoodStrength;
+  const polarFlow = spec.polarStyle === 'flow';
+  const vortices = polarFlow && polarOnset !== null ? polarVortexField(seed, polarOnset) : null;
   const contrast = spec.contrast, saturation = spec.saturation, lightness = spec.lightness;
   const bloom = spec.bloom, bloomColor = spec.bloomColor;
   const layers = spec.layers ?? null;
@@ -410,6 +467,16 @@ function gasSampler(spec: GasBakeSpec, width = GAS_MAP_WIDTH): Sampler {
   return (u, v, out, offset) => {
     const lat0 = (v - 0.5) * Math.PI;
     let lon = u * Math.PI * 2, lat = lat0;
+    if (vortices !== null) {
+      // Sixth pass A1: one continuous polar flow field. Every warp is a smooth rotation that fades to
+      // the identity away from its vortex, so the zonal pattern below bends into spirals with every
+      // streak connected to its neighbours (no tiles, cut-offs or sign switches).
+      const warped = warpPolar(vortices, lon, lat);
+      lon = warped[0]; lat = warped[1];
+      // Bands narrow toward the pole (C1-smooth latitude stretch inside the cap, identity outside).
+      const s = Math.max(0, Math.abs(lat) - (polarOnset! - 0.12)), cap = Math.PI / 2 - polarOnset! + 0.12;
+      lat += Math.sign(lat) * 0.5 * s * s / cap;
+    }
     const polar = Math.cos(lat);
     let eye = 0, rim = 0;
     // Rotate local coordinates inside elliptical vortices. Their spiralling
@@ -435,7 +502,10 @@ function gasSampler(spec: GasBakeSpec, width = GAS_MAP_WIDTH): Sampler {
     const medium = noise(x * 11, y * 11 * 1.5, z * 11, seed + 19) - 0.5;
     const small = noise(x * 33, y * 33 * 2, z * 33, seed + 31) - 0.5;
     // Domain-warp the jet latitude at multiple independent scales.
-    const flow = lat + polar * (broad * displacement + medium * 0.046 + small * 0.012);
+    // Sixth pass A1 ('flow' style): inside the polar cap the bands also meander (smooth 3-D noise, so
+    // seamless at the pole) instead of closing into perfect concentric rings.
+    const capMeander = vortices !== null ? smoothstep(polarOnset! - 0.25, polarOnset! + 0.1, Math.abs(lat0)) * (broad * 0.16 + medium * 0.05) : 0;
+    const flow = lat + polar * (broad * displacement + medium * 0.046 + small * 0.012) + capMeander;
     const wy = Math.sin(flow);
     const wisps = (noise(x * 22, wy * 22 * 5, z * 22, seed + 79) - 0.5) * 0.17
       + (noise(x * 55, wy * 55 * 3, z * 55, seed + 83) - 0.5) * 0.095
@@ -457,6 +527,14 @@ function gasSampler(spec: GasBakeSpec, width = GAS_MAP_WIDTH): Sampler {
     } else if (mode === 'billows') {
       const deck = smooth(clamp((jets + medium * 0.22 - 0.25) * 2.6));
       value = 0.55 + deck * 0.23 + (noise(x * 13, wy * 13 * 2.5, z * 13, seed + 157) - 0.5) * 0.25 + wisps * 0.8 + filaments + eye + rim;
+    } else if (mode === 'veils' && polarFlow) {
+      // Subtle zonal organisation. Cloud features are
+      // streaked along latitude (the broad term stretched 4x in latitude) and the jets, whose count
+      // is the recorded-rotation band number, carry the contrast; no isotropic blotches over them. The
+      // field sits a little higher in the palette (~0.5-0.7): the shader reads deck thickness from luminance
+      // above ~0.12 linear, and the former 0.48 mean left a Y deck uniformly "clear" (bands invisible).
+      const broadZ = noise(x * 3.2, wy * 3.2 * 4, z * 3.2, seed + 0) - 0.5;
+      value = 0.58 + (jets - 0.5) * 0.8 + broadZ * 0.12 + wisps * 0.7 + filaments * 0.9 + eye + rim * 0.6;
     } else if (mode === 'veils') {
       value = 0.48 + (jets - 0.5) * 0.25 + broad * 0.13 + wisps * 0.65 + filaments * 0.55 + eye + rim * 0.6;
     } else if (mode === 'cells') {
@@ -482,6 +560,22 @@ function gasSampler(spec: GasBakeSpec, width = GAS_MAP_WIDTH): Sampler {
       const feathers = Math.abs(noise(x * 38, wy * 38 * 4, z * 38, seed + 151) - 0.5) * 0.28;
       value = 0.77 - belts * 0.44 + wisps * 1.3 + filaments - feathers + eye + rim;
     }
+    if (vortices !== null) {
+      // Sixth pass A1: turbulent structure inside the cap, sampled at the WARPED position, so the vortices
+      // wind it into spirals (the narrowed zonal bands alone leave a uniform band at the pole that a
+      // rotation cannot structure: it read as a flat, rounded blob).
+      const capW = smoothstep(polarOnset! - 0.2, polarOnset! + 0.15, Math.abs(lat0));
+      if (capW > 0) value += capW * ((noise(x * 5, y * 5, z * 5, seed + 245) - 0.5) * 0.3 + (noise(x * 11, y * 11, z * 11, seed + 241) - 0.5) * 0.3
+        + (noise(x * 27, y * 27, z * 27, seed + 243) - 0.5) * 0.08);
+      // Sixth pass A1: polar-cap contrast matched to the class (very low for Y, whose deck reading in the
+      // shader is steep; damped about the Y deck's own centre so the cap keeps the surrounding mean); L and T
+      // keep their full contrast (damping T toward a fixed mid-value drew a darker polar disc).
+      const damp = spec.study === 'ultracoolY' ? 0.65 : 1;
+      if (damp !== 1) {
+        const centre = mode === 'veils' ? 0.58 : 0.5, w = smoothstep(polarOnset! - 0.15, polarOnset! + 0.15, Math.abs(lat0));
+        value = centre + (value - centre) * (1 - w * (1 - damp));
+      }
+    }
     if (contrast !== 1) value = 0.5 + (value - 0.5) * contrast;
     // Polar regions: zonal banding gives way to isotropic turbulence and
     // packed small cyclones above the body's onset latitude (Jupiter's
@@ -489,7 +583,11 @@ function gasSampler(spec: GasBakeSpec, width = GAS_MAP_WIDTH): Sampler {
     let hoodWeight = 0;
     if (polarOnset !== null) {
       hoodWeight = smoothstep(polarOnset - 0.1, polarOnset + 0.1, Math.abs(lat0));
-      if (hoodWeight > 0) {
+      if (polarFlow) {
+        // Sixth pass A1: the polar pattern IS the warped zonal field above (no separate texture and no
+        // hood tint: a tinted cap drew a pale disc with an edge once the shader mapped it to cloud cover).
+        hoodWeight = 0;
+      } else if (hoodWeight > 0) {
         const eddies = noise(x * 8, y * 8, z * 8, seed + 211) - 0.5;
         const cyclones = Math.pow(clamp(1 - Math.abs(noise(x * 21, y * 21, z * 21, seed + 223) - 0.5) * 4.5), 3);
         const fine = noise(x * 47, y * 47, z * 47, seed + 227) - 0.5;
@@ -577,7 +675,7 @@ function gasSampler(spec: GasBakeSpec, width = GAS_MAP_WIDTH): Sampler {
 }
 
 /**
- * gas-layers-3/4 sampler (Issue #102 Package C). One continuous generator for
+ * gas-layers-3/4 sampler. One continuous generator for
  * every family, driven by the style: seven logical layers coloured by their
  * colour groups, band field with grouping, sharpness, hemispheric asymmetry,
  * equatorial zone and shear waves, multiscale wisps, filaments, diffuse
@@ -822,5 +920,5 @@ export function bakeGas(spec: GasBakeSpec, width = GAS_MAP_WIDTH, height = GAS_M
   return pixels;
 }
 
-// Issue #129: share the exact CPU validation and storm seed hash with the experimental GPU baker.
+// Share the exact CPU validation and storm seed hash with the experimental GPU baker.
 export { validSpec as validGasBakeSpec, hash as gasNoiseHash };

@@ -1,4 +1,4 @@
-//! Issue #102: offline confirmed Green Gas Giant catalogue (EDGGG data, used
+//! Offline confirmed Green Gas Giant catalogue (EDGGG data, used
 //! with the maintainer's permission; attribution to https://ed-ggg.github.io/edggg/).
 //!
 //! The catalogue publishes system and body DESIGNATIONS, galactic coordinates
