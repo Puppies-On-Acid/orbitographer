@@ -4,370 +4,206 @@
 
 Orbitographer aims to bring the science, beauty and extraordinary diversity of the Elite Dangerous galaxy to life through interactive astronomical visualization, scientifically grounded simulation and personal exploration tools.
 
-The public Beta establishes the foundation for a much larger vision: an exploration companion that not only shows you what you have discovered, but helps you understand the worlds, stars and systems you encounter.
+The public Beta is the foundation for a larger vision: an exploration companion that not only shows you what you have discovered, but helps you understand the worlds, stars and systems you encounter.
 
-This roadmap outlines the direction of future development. It is a living document, not a fixed release schedule. Features, priorities and implementation approaches may evolve through scientific research, technical evaluation and community feedback.
+This roadmap describes where development is heading. It is a living document, not a release schedule. Features, priorities and approaches may change through scientific research, technical evaluation and community feedback.
 
 ---
 
 ## Development at a Glance
 
-| Development Area | Status |
+| Area | Status |
 |---|---|
-| Interactive 3D Orrery | Available |
-| System Map | Available |
-| Personal Exploration Catalog | Available |
-| Galactic Records | Available |
-| Exploration discovery tools | Available in Beta 0.7.0 |
-| Scientific Celestial Rendering | Available · Ongoing improvements |
-| Layered gas giants and Green Gas Giant discovery | Available in Beta 0.7.0 |
-| Optional generated-material cache | Available in Beta 0.7.0 |
-| GPU-accelerated gas giant generation | Available on eligible GPUs · CPU fallback |
-| Beta Stability and Performance | Ongoing |
-| Orbital Accuracy and Scientific Analysis | Available · Ongoing validation and expansion |
-| Comprehensive In-App Help | Planned |
-| Advanced Astrophysics | Future development |
-| Galactic Scientific Atlas | Future development |
-| Planetary Surface Observation | Future development |
-| Next-Generation Celestial Rendering | Future development |
-| Advanced Rendering Technologies | Research |
-| Experimental N-Body Physics | Research |
+| Interactive 3D orrery and System Map | Available |
+| Personal exploration catalog, discovery tools and Galactic Records | Available |
+| Living stars and scientific celestial rendering | Available · Ongoing |
+| Derived properties and science overlays | Available · Expanding |
+| Optional Spansh community data | Available · Off by default |
+| Unified Settings, quality levels and adjustable text | Available |
+| Live journal updates | Available |
+| Linux | Experimental · Source builds |
+| Performance on a wider range of hardware | **Next** |
+| Stability and compatibility | **Next** · Ongoing |
+| Stellar environments follow-up | **Next** |
+| Orbital accuracy and validation | Ongoing |
+| Comprehensive in-app Help and tooltips | Planned |
+| Exploration tools and Galactic Scientific Atlas | Future development |
+| Advanced astrophysics | Future development |
+| Next-generation celestial rendering | Future development |
+| Planetary surface observation | Future development |
+| Rendering and compute technologies | Research |
+| Experimental N-body physics | Research |
 
 ---
 
 ## Available Now — Public Beta
 
-Orbitographer Beta introduces an interactive, journal-driven representation of the star systems you have explored in Elite Dangerous.
+Orbitographer turns your Elite Dangerous journals into a living, explorable record of the star systems you have visited. Everything runs locally on your PC.
 
-Current capabilities include:
+**Your systems, in motion**
 
-- Interactive 3D orbital simulation.
-- Flat, hierarchical System Maps.
-- Animated celestial orbits and adjustable simulation time.
-- Detailed planetary and stellar inspection.
-- Compressed and physically scaled visualization modes.
-- Exploration and Physical lighting modes.
-- Multi-star illumination, eclipses and planetary ring shadows.
-- Procedurally generated planetary surfaces, atmospheres and stellar environments.
-- Location-dependent galactic backgrounds and catalogued nebulae.
-- Searchable personal exploration catalogs.
-- System Highlights, personal Galactic Records and 33 exploration discovery categories with configurable thresholds.
-- Layered gas giant atmospheres, Green Gas Giant predictions, offline catalogue matches and local observations.
-- Resizable panels, Focus mode, remembered inspector sections, Back/Forward navigation and automatic inspection of live scans and mappings without moving the camera.
-- Optional persistent generated-material cache, GPU gas giant generation on eligible hardware and safe catalog startup recovery.
-- Historical and live journal ingestion.
-- Local, offline-capable operation.
+- An interactive 3D orrery with animated orbits, barycentres and adjustable simulation time, plus flat, hierarchical System Maps.
+- Compressed and physically scaled distance and size modes, and optional adaptive body scaling that keeps distant planets and moons readable without moving them.
+- Exploration and Physical lighting, multi-star illumination, eclipses and planetary ring shadows.
+- Automatic framing and inspection of new scans as you explore, and new journal entries that appear almost immediately.
 
-Explore the [Screenshot Showcase](docs/SHOWCASE.md) to see Orbitographer in action, or visit [What's New](WHATS_NEW.md) for the latest released features.
+**Stars and worlds**
 
-**[Download Orbitographer Beta 0.7.0](https://github.com/Puppies-On-Acid/orbitographer/releases/tag/v0.7.0)**
+- **Living stars:** illustrative granulation, starspots, prominences, flares and eruptions, with class-specific looks for giants and supergiants, hot-star winds, colliding-wind shells, banded brown dwarfs, white dwarfs and neutron stars with light-bent discs.
+- Procedurally generated planetary surfaces and atmospheres, layered gas giant atmospheres and Green Gas Giant predictions using EDGGG's research.
+- Location-dependent galactic skies and catalogued nebulae.
 
-Beta 0.7.0, The Exploration Update, adds exploration discovery tools, a redesigned workspace and layered gas giant atmospheres. See the [Exploration Update highlights](WHATS_NEW.md#070---2026-12-10).
+**Science you can inspect**
+
+- A Body Inspector that separates recorded, derived and illustrative values, and calculates more from your journal data: escape velocity, orbital speeds, equilibrium temperature, atmosphere scale height, gas retention, tides, day length, and how large other bodies look from the one you select.
+- Optional science overlays: Hill spheres, Roche limits and lobes, Lagrange points and habitable-zone bands that follow the stars, each with the values and assumptions behind it.
+
+**Exploration tools**
+
+- A searchable personal catalog, System Highlights, personal Galactic Records and 33 kinds of exploration discovery with your own thresholds.
+- **Optional community data from Spansh.** It is off by default, and while it is off Orbitographer makes no network connection. When on, it fills in what your journals leave out, clearly marked as community data, and lets you open systems you have never visited. Journal values always win.
+
+**A workspace that fits you**
+
+- One Settings panel with an Overall Quality setting (Low, Medium, High, Max) and adjustable interface text size.
+- Resizable panels, Focus mode, Back and Forward navigation, a Body Inspector you can rearrange, and a window that reopens where you left it.
+- An optional generated-material cache, GPU gas giant generation on eligible hardware and safe catalog startup recovery.
+
+**[Download the latest Orbitographer Beta](https://github.com/Puppies-On-Acid/orbitographer/releases)** · [What's New](WHATS_NEW.md) · [Screenshot Showcase](docs/SHOWCASE.md)
+
+The installer is for Windows x64 and is tested on Windows 11. Experimental Linux builds can be made from source; see the [Linux source build guide](docs/development/linux-source-builds.md).
+
+### Releases so far
+
+| Release | Highlights |
+|---|---|
+| [0.9.0 — The Living Stars Update](https://github.com/Puppies-On-Acid/orbitographer/releases/tag/v0.9.0) | Living stars, optional Spansh community data, science overlays, derived properties, unified Settings, larger adjustable text, live journal updates |
+| [0.8.1](WHATS_NEW.md#081---2026-12-12) | System Map framing during live discoveries |
+| [0.8.0 — The Clarity Update](WHATS_NEW.md#080---2026-12-12) | Adaptive body scaling, smoother startup and records, live discovery framing, experimental Linux source builds |
+| [0.7.0 — The Exploration Update](WHATS_NEW.md#070---2026-12-10) | Discovery engine, layered gas giants and Green Gas Giants, redesigned workspace, optional material cache |
+| [0.6.0](WHATS_NEW.md#060---2026-11-29) | First public Beta |
 
 ---
 
-## Near-Term Development Priorities
+## Next
 
-The public Beta period focuses on strengthening the foundations of Orbitographer while incorporating feedback from the exploration community.
+These are the areas we expect to work on first. Order and scope can change with your feedback.
 
-### Stability, Compatibility and Performance
+### Performance on a Wider Range of Hardware
 
-- Address reported bugs and visual inconsistencies.
-- Improve application startup and responsiveness.
-- Evaluate performance across a wider range of hardware.
-- Improve compatibility with lower-end systems.
-- Maintain responsive operation alongside Elite Dangerous.
-- Improve reliability when importing large historical journal collections.
+So far, performance has been checked on high-end hardware only. The Overall Quality levels are currently presets over existing switches; the next step is to make each level genuinely cheaper where it matters.
+
+- Make demanding features scale down inside each level: stellar surfaces and volumes, mesh detail, lensing and render resolution.
+- Measure frame time and memory budgets for each level.
+- Suggest a sensible starting level from your hardware.
+- Keep Orbitographer responsive while Elite Dangerous is running.
+
+Reports through the [hardware and performance form](https://github.com/Puppies-On-Acid/orbitographer/issues/new?template=hardware_performance.yml) directly shape this work, including reports that everything runs well.
+
+### Stability and Compatibility
+
+- Fix reported bugs and visual inconsistencies.
+- Improve startup reliability and responsiveness with very large journal collections.
+- Mature the Linux build toward a supported release. Windows and Linux come first; macOS will be considered after that.
+
+### Stellar Environments Follow-Up
+
+Beta 0.9.0 brought stars to life. The follow-up completes the picture around them:
+
+- Young-star disks rebuilt as true 3D dust volumes, so edge-on disks show their dark dust lane and flared lobes, and cast realistic shadows.
+- More detail around accreting compact objects, eccentric-binary screening and young-star winds.
+- Black-hole jets and the flow around Sagittarius A*.
 
 ### Orbital Accuracy and Validation
 
-Continue improving the agreement between Orbitographer's orbital simulations and observations within Elite Dangerous.
-
-Areas of investigation include:
+Continue improving the agreement between Orbitographer's orbits and what Elite Dangerous shows in game:
 
 - Orbital coordinate conventions and reference frames.
-- Complex stellar and planetary hierarchies.
-- Barycentric relationships.
-- Retrograde orbits and planetary rotation.
-- Axial tilt and tidal locking.
-- In-game ephemeris validation.
+- Complex stellar and planetary hierarchies and barycentric relationships.
+- Retrograde orbits, axial tilt, rotation and tidal locking.
+- Validation against in-game ephemerides.
 
-Scientific accuracy remains a central development priority, particularly where future features depend on reliable celestial positions and physical relationships.
+Many features depend on reliable positions, so accuracy stays a central priority.
 
-### Comprehensive In-App Help
+---
 
-Develop a fully integrated, searchable, offline Help center featuring:
+## Planned
 
-- Application guides and tutorials.
-- Context-sensitive assistance.
-- An astronomical glossary.
-- Explanations of scientific calculations and visualization modes.
-- Searchable documentation.
-- Troubleshooting and configuration guidance.
+### Comprehensive In-App Help and Tooltips
 
-The goal is to make Orbitographer approachable for new explorers while providing meaningful technical information for experienced users.
+An integrated, searchable and offline Help center:
 
-### Interface and Accessibility Improvements
+- Guides and tutorials, with context-sensitive help from panels and settings.
+- An astronomical glossary and explanations of every calculation and visualization mode.
+- Troubleshooting and setup guidance.
+- Consistent tooltips for every control, with full keyboard and screen-reader support.
 
-- Comprehensive tooltip and terminology improvements.
-- Clearer explanations of controls and settings.
-- Improved keyboard navigation and accessibility.
-- More intuitive presentation of complex astronomical information.
-- Clear distinctions between recorded, calculated, approximate and illustrative information.
+The goal is an app that new explorers can pick up easily, while experienced users can see exactly how every value is worked out.
 
-### Advanced Scientific Properties
+### Clearer Interaction
 
-Expand the range and presentation of scientifically derived properties available when inspecting celestial bodies, building on existing derived luminosity, irradiation and physical measurements.
-
-Potential additions and refinements include:
-
-- Mean density.
-- Escape velocity.
-- Orbital velocity.
-- Stellar luminosity.
-- Incident stellar radiation.
-- Estimated equilibrium temperature.
-- Atmospheric scale height.
-- Atmospheric column mass.
-- Apparent angular diameter.
-- Rotational and gravitational characteristics.
-
-Derived measurements will identify their assumptions, limitations and underlying data wherever applicable.
+- An easier-to-read Encounter Forecast.
+- Right-click menus for systems and bodies.
+- Continued keyboard navigation and accessibility work.
 
 ---
 
 ## Future Development
 
-### Galactic Scientific Atlas
+### Exploration Tools and the Galactic Scientific Atlas
 
 *Explore the galaxy through your own discoveries.*
 
-One of Orbitographer's major long-term ambitions is to expand beyond individual star systems into a lightweight, interactive scientific atlas of the Milky Way.
+A lightweight, interactive 3D atlas of your own exploration history, built for speed rather than rendering every star in the galaxy:
 
-The Galactic Scientific Atlas would visualize your personal exploration history in three dimensions, providing new ways to examine the distribution of your discoveries throughout the galaxy.
-
-Planned areas of exploration include:
-
-- Interactive 3D maps of discovered star systems.
-- Spatial distributions of stellar and planetary classes.
-- Regional exploration statistics.
-- Exploration history and recorded travel routes.
-- Galactic density visualizations.
+- Interactive maps of the systems you have visited, with spatial filtering and selection.
+- Distributions of stellar and planetary classes, regional statistics and density views.
+- Exploration history and recorded routes.
 - Catalogued nebulae and galactic structures.
-- Advanced filtering and spatial selection.
-- Direct navigation from the atlas into individual system orreries.
+- Direct navigation from the atlas into each system's orrery.
 
-The atlas will prioritize fast, responsive visualization of personal discoveries rather than attempting to render every star in the galaxy.
+Smaller exploration tools under consideration:
 
-Additional exploration tools being considered include:
-
-- Saved catalog searches.
-- Favorite systems and personal bookmarks.
-- Side-by-side scientific comparisons of celestial bodies and systems.
-- Tools for understanding the completeness of recorded exploration data.
-
-These additional tools remain subject to evaluation and community feedback.
-
----
+- Saved catalog searches, favorite systems and bookmarks.
+- Side-by-side scientific comparison of bodies and systems.
+- A clear view of which measurements your journals actually recorded, and which remain unknown.
+- More Galactic Records categories.
 
 ### Advanced Astrophysics
 
 *Understand the science behind distant worlds.*
 
-Future scientific tools will help explorers investigate the physical processes that shape celestial environments.
+Building on the derived properties and science overlays now available:
 
-#### Dynamic Habitable Zones
+- **Seasons and climate:** seasonal illumination, polar days and nights, substellar regions, and irradiation changes along eccentric orbits and under several stars.
+- **Tidal forces and internal heating:** tidal heating estimates and their possible links to volcanism, cryovolcanism and atmospheres.
+- **Shapes of stars and worlds:** rotational flattening, tidal deformation and gravity darkening on fast-spinning stars and close binaries.
 
-Visualize theoretical habitable-zone boundaries and changing stellar irradiation throughout a system.
-
-Potential capabilities include:
-
-- Circumstellar habitable zones.
-- Circumbinary habitable zones.
-- Combined irradiation from multiple stars.
-- Conservative and optimistic habitable-zone models.
-- Changing irradiation throughout eccentric orbits.
-- Orbital exposure analysis.
-
-These models will distinguish theoretical habitability from the terraformability and other characteristics recorded by Elite Dangerous.
-
-#### Gravitational Influence and Orbital Stability
-
-Explore the gravitational relationships that govern celestial systems through optional scientific overlays.
-
-Potential visualizations include:
-
-- Hill spheres.
-- Roche limits.
-- Roche lobes.
-- Lagrange points.
-- Gravitational influence regions.
-- Effective gravitational potential.
-- Approximate orbital stability indicators.
-
-These visualizations will identify the assumptions and limitations of their underlying physical models.
-
-#### Planetary Seasons and Climate
-
-Investigate how planetary rotation, axial tilt and orbital motion influence illumination and environmental conditions.
-
-Potential areas include:
-
-- Seasonal illumination.
-- Solar and sidereal days.
-- Day and night duration.
-- Polar days and nights.
-- Substellar regions.
-- Eccentric-orbit temperature and irradiation variations.
-- Multi-star illumination cycles.
-- Illustrative seasonal climate patterns.
-
-Where scientifically appropriate, this information may also influence planetary surface, atmospheric and cloud rendering.
-
-#### Tidal Forces and Internal Heating
-
-Investigate the effects of gravitational interactions on planetary and lunar environments.
-
-Potential applications include:
-
-- Tidal acceleration.
-- Internal heating estimates.
-- Gravitational interactions between nearby bodies.
-- Potential relationships between tidal heating and geological activity.
-- Cryovolcanism and ice tectonics.
-- Atmosphere and surface environment interactions.
-
-Results will distinguish calculated tidal effects from uncertain interior properties and illustrative environmental interpretations.
-
-#### Rotational Oblateness and Tidal Deformation
-
-Investigate more physically accurate celestial body shapes, including:
-
-- Rotational flattening.
-- Equatorial bulging.
-- Tidal deformation.
-- Gravity darkening.
-- Rapidly rotating stars.
-- Strongly interacting binary systems.
-
-These effects could improve both scientific visualization and the realism of celestial rendering.
-
----
+Calculated results will always be kept distinct from uncertain interior properties and illustrative interpretations.
 
 ### Next-Generation Celestial Rendering
 
 *Bring the diversity of distant worlds to life.*
 
-Orbitographer will continue developing scientifically grounded rendering techniques that reflect the immense variety of celestial environments found throughout Elite Dangerous.
-
-#### Multi-Layer Gas Giant Atmospheres
-
-Build on Beta 0.7.0's layered gas giant atmospheres, candidate condensate decks, illustrative cloud-depth shading, storms and polar structures. Current gas giant cloud patterns are static; future work may deepen the atmospheric model and investigate motion.
-
-Areas of investigation include:
-
-- Multiple cloud and condensate layers.
-- Pressure- and temperature-dependent atmospheric structures.
-- Differential atmospheric circulation.
-- Complex storm systems and vortices.
-- Polar atmospheric structures.
-- Atmospheric scattering and optical depth.
-- Chemistry-dependent cloud appearances.
-- More distinctive visual characteristics across gas giant classes.
-
-#### Advanced Planetary Ring Physics
-
-Expand the scientific and visual representation of planetary ring systems.
-
-Potential improvements include:
-
-- More complex ring structures and density variations.
-- Gravitationally influenced gaps and divisions.
-- Ring particle populations.
-- Illumination and scattering.
-- Ring interactions with nearby moons.
-- Scientifically motivated ring dynamics.
-
-#### Aurorae and Magnetospheres
-
-Investigate the interaction between stellar winds, planetary magnetic fields and atmospheric particles.
-
-Potential visualizations include:
-
-- Polar aurorae.
-- Magnetospheric structures.
-- Stellar-wind interaction.
-- Magnetic field geometry.
-- Environmental variations driven by stellar activity.
-
-Where magnetic properties are not recorded, visualizations will remain explicitly model-dependent or illustrative.
-
-#### Active Planetary Geology
-
-Explore dynamic representations of geological processes across rocky and icy worlds.
-
-Potential features include:
-
-- Animated volcanic activity.
-- Lava flows and thermal regions.
-- Cryovolcanic activity.
-- Geysers and eruptive phenomena.
-- Tectonic and fracture structures.
-- Geologically influenced atmospheric effects.
-
-These effects will be guided by recorded planetary characteristics and scientifically plausible interpretations, rather than presented as directly observed activity.
-
-#### Enhanced Stellar Rendering
-
-Continue improving the appearance and behavior of stars across the stellar classification spectrum.
-
-Potential enhancements include:
-
-- Dynamic stellar plasma.
-- Animated photospheric structures.
-- Stellar convection.
-- Prominences and coronal activity.
-- Class-dependent stellar phenomena.
-- More sophisticated stellar winds.
-- Improved accretion environments and interacting binaries.
-
-#### Secondary Illumination
-
-Investigate additional sources of reflected illumination within celestial systems.
-
-Potential effects include:
-
-- Planetshine.
-- Moonshine.
-- Light reflected from planetary rings.
-- Secondary illumination of neighboring celestial bodies.
-
-Development will depend on scientific applicability, rendering accuracy and acceptable performance.
-
----
+- **Active geology:** volcanic and cryovolcanic activity, geysers and thermal regions, guided by recorded volcanism rather than presented as observed events.
+- **Planetary rings:** richer structure, moon-carved gaps, particle populations and scattering.
+- **Aurorae and magnetospheres:** stellar-wind interaction and magnetic field structures, explicitly illustrative where magnetic properties are not recorded.
+- **Secondary illumination:** planetshine, moonshine and light reflected from rings.
+- **Celestial body geometry:** adaptive meshes, irregular small bodies and dynamic level of detail.
+- **Gas giants in motion:** deeper atmospheric models and moving cloud patterns.
+- **Circumstellar nebulae:** illustrative Wolf–Rayet ejecta, luminous blue variable nebulae, wind-blown bubbles and red-supergiant shells.
 
 ### Planetary Surface Observation
 
 *See the universe from another world.*
 
-A future planetary observation mode would allow explorers to experience star systems from selected locations on planetary and lunar surfaces.
+An astronomical observation mode that shows the sky from a chosen spot on a planet or moon. It is a viewing tool, not a replacement for surface gameplay:
 
-Rather than functioning as a replacement for Elite Dangerous surface gameplay, this mode would serve as an astronomical observation and visualization tool.
-
-Potential capabilities include:
-
-- Surface-relative celestial positions.
-- Observation of local sunrises and sunsets.
-- Multi-star skies.
-- Planetary and lunar transits.
-- Solar and lunar eclipses.
-- Nearby planetary rings as viewed from the surface.
-- Apparent celestial body sizes and angular separations.
-- Local daylight and seasonal illumination.
+- Local sunrises, sunsets, transits and eclipses.
+- Multi-star skies and nearby rings seen from the surface.
+- Apparent sizes and separations of other bodies.
 - Location-dependent galactic skies and visible nebulae.
-- Accelerated astronomical observation through simulation time.
-
-The long-term ambition is to let explorers observe the astronomical relationships that make each world unique.
+- Accelerated observation through simulation time.
 
 ---
 
@@ -375,139 +211,91 @@ The long-term ambition is to let explorers observe the astronomical relationship
 
 *Greater detail without sacrificing accessibility.*
 
-Orbitographer is designed to remain responsive while running alongside Elite Dangerous. Increasing scientific and visual complexity must not come at the expense of usability.
+Orbitographer is designed to run alongside Elite Dangerous. New detail must never come at the cost of responsiveness.
 
-Future performance development and research includes:
-
-| Technology | Development Objective |
+| Technology | Objective |
 |---|---|
-| Optional 30/60 FPS modes | Provide smoother animation and camera movement where hardware permits |
-| Persistent procedural material caching (available) | Refine the optional cache for generated terrestrial, full-resolution gas and stellar materials |
-| GPU-accelerated gas giant generation (available on eligible GPUs) | Optimize the existing path and CPU fallback; measure end-to-end gains and hardware coverage |
-| GPU-accelerated terrestrial generation | Evaluate offloading suitable planetary material workloads |
-| KTX2 / Basis Universal compression | Investigate reduced texture memory usage |
-| Adaptive rendering and texture generation | Balance visual quality, processing time and resource consumption |
-| Rendering pipeline improvements | Improve startup times, frame pacing and overall responsiveness |
+| Quality levels that scale real cost | Make Low and Medium genuinely lighter, with measured budgets per level |
+| Optional 60 fps camera movement | Smoother interaction where hardware allows; the current cap is 30 fps |
+| GPU-accelerated terrestrial generation | Move suitable planetary material work to the GPU (gas giants already use it on eligible GPUs) |
+| Texture compression (KTX2 / Basis Universal) | Reduce texture memory |
+| Material memory and channel packing | Lower memory use and unify budgets across generated materials |
+| Journal ingestion and database efficiency | Faster imports and lower overhead across the whole application |
 
-New rendering technologies will be evaluated against measurable performance benefits, visual quality and hardware compatibility.
+New technologies are adopted only where they bring measurable benefits in performance, visual quality and hardware compatibility.
 
 ---
 
 ## Research and Experimental Concepts
 
-The following concepts represent longer-term investigations. They are not committed features and may change significantly as research progresses.
+These are longer-term investigations, not committed features.
 
 ### Experimental N-Body Physics Laboratory
 
 *What if the Elite Dangerous galaxy could evolve?*
 
-Investigate an optional numerical simulation environment that allows explorers to examine how celestial systems might evolve under gravitational interaction.
+An optional, separate simulation mode for exploring how systems might evolve under gravitational interaction: perturbations, resonances, multiple-star dynamics, instability, migration and ejection. It would never replace the journal-derived orbits or suggest that hypothetical outcomes happen in game.
 
-Potential research areas include:
+### Next-Generation Graphics and Compute
 
-- Multi-body gravitational simulation.
-- Long-term orbital evolution.
-- Gravitational perturbations.
-- Orbital resonances.
-- Binary and multiple-star dynamics.
-- Orbital instability.
-- Planetary migration and possible ejection scenarios.
-
-This would be a separate experimental mode. It would not replace the journal-derived orbital simulation or imply that hypothetical outcomes occur within Elite Dangerous itself.
-
-### Optional External Catalog Enrichment
-
-Investigate whether supplementary astronomical catalogs could improve the completeness or scientific usefulness of recorded systems.
-
-Any integration would be subject to:
-
-- Explicit user choice.
-- Clear data provenance.
-- Appropriate licensing and attribution.
-- Local journal privacy.
-- Continued offline functionality.
-- Transparent distinctions between recorded and externally sourced information.
-
-### Next-Generation Graphics Technologies
-
-Evaluate emerging graphics and compute technologies, including WebGPU, where they offer meaningful improvements to:
-
-- Rendering efficiency.
-- Procedural texture generation.
-- Scientific visualization.
-- Atmospheric and volumetric rendering.
-- GPU-based computation.
-
-Adoption will depend on stability, compatibility, measurable benefits and the continued ability to run alongside Elite Dangerous.
+Evaluate WebGPU and GPU-based computation for rendering, procedural generation and volumetric effects, adopted only where stability, compatibility and measurable gains allow.
 
 ### Accreting White Dwarf Environments
 
-Investigate scientifically plausible accretion-driven outflows and associated phenomena in appropriate white dwarf binary systems.
-
-Such effects would only be considered where available system information and supported physical models provide a reasonable basis for their inclusion.
+Investigate scientifically plausible accretion-driven phenomena in white dwarf binaries, only where the recorded system information and established models give a reasonable basis.
 
 ---
 
 ## Development Principles
 
-Every major Orbitographer feature is guided by the following principles.
-
 ### Scientific Credibility
 
-Use established astrophysical models and astronomical research wherever practical. Clearly distinguish recorded measurements from calculated properties, approximations and illustrative visualizations.
+Use established astrophysical models and research. Clearly distinguish recorded measurements from calculated properties, approximations and illustrative visualization.
 
 ### Visual Realism
 
-Represent celestial bodies and environments through scientifically motivated rendering, rather than relying solely on decorative or artistic effects.
+Render celestial bodies and environments from scientific motivation, not decoration alone.
 
 ### Performance
 
-Maintain responsive operation across a reasonable range of hardware, particularly while Elite Dangerous is running.
+Stay responsive across a reasonable range of hardware, especially while Elite Dangerous is running.
 
 ### Privacy
 
-Keep personal exploration history and journal data local. Orbitographer does not require an online account or automatic transmission of personal exploration information.
+Keep your exploration history and journal data on your PC. Orbitographer needs no account. Optional features that go online, such as Spansh community data, are off by default, and Orbitographer makes no network connection while they are off.
 
 ### Accessibility
 
-Make complex astronomical information understandable without requiring an advanced background in astrophysics.
+Make complex astronomy understandable without an advanced background in astrophysics.
 
 ### Preservation of Recorded Discoveries
 
-Treat Elite Dangerous journal information as the primary source of recorded system data. Unknown information must remain identifiable as unknown.
+Your journals are the primary source of system data. Community data is labelled and never overrides what you recorded, and unknown information stays identifiable as unknown.
 
 ### Open Development
 
-Welcome constructive community feedback, scientific discussion, bug reports and open-source contributions.
+Welcome constructive feedback, scientific discussion, bug reports and open-source contributions.
 
 ---
 
 ## Community Feedback and Contributions
 
-Orbitographer's development will continue to evolve alongside the exploration community.
-
-You can help shape its future by:
+Orbitographer evolves alongside the exploration community. You can help shape it by:
 
 - Reporting bugs and unexpected behavior.
 - Sharing hardware and performance results.
-- Suggesting new scientific and exploration features.
-- Providing constructive feedback on visual realism and usability.
-- Identifying astronomical inaccuracies.
-- Contributing documentation, research or source code.
+- Suggesting scientific and exploration features.
+- Giving feedback on visual realism and usability.
+- Pointing out astronomical inaccuracies.
+- Contributing documentation, research or code.
 
-Join the [official Orbitographer Discord community](https://discord.gg/S6X4GTDMJr) to discuss ideas, share discoveries and participate in testing. GitHub remains the formal development tracker.
-
-Visit the [GitHub Issues](https://github.com/Puppies-On-Acid/orbitographer/issues) page to report problems or propose improvements.
-
-If you are interested in contributing directly, read the [Contribution Guide](CONTRIBUTING.md).
+Join the [official Orbitographer Discord community](https://discord.gg/S6X4GTDMJr) to discuss ideas, share discoveries and take part in testing. GitHub remains the formal development tracker: visit [GitHub Issues](https://github.com/Puppies-On-Acid/orbitographer/issues) to report problems or propose improvements, and read the [Contribution Guide](CONTRIBUTING.md) if you would like to contribute directly.
 
 ---
 
 ## A Living Roadmap
 
-Orbitographer is an ongoing exploration of what an astronomical companion application can become.
-
-This roadmap represents the project's current ambitions and research directions. It does not guarantee specific features, release versions, implementation approaches or delivery dates. Priorities may change in response to scientific findings, technical constraints and community feedback.
+This roadmap reflects current ambitions and research directions. It does not guarantee specific features, versions, approaches or dates; priorities may change with scientific findings, technical constraints and community feedback.
 
 The long-term goal remains the same:
 
