@@ -1,6 +1,6 @@
 # Install Orbitographer Beta on Windows
 
-Download the setup file from the [official Beta 0.8.1 release](https://github.com/Puppies-On-Acid/orbitographer/releases/tag/v0.8.1). Check the filename, version and SHA-256 against the release notes. Orbitographer Beta 0.8.1 is an unsigned Windows x64 build with a per-user installer. It has been tested on Windows 11 x64. Windows 10, ARM64 devices and lower-end hardware have not been tested yet, and hardware minimums have yet to be established. Reports from other Windows configurations are welcome.
+Download the setup file from the [official Beta 0.9.0 release](https://github.com/Puppies-On-Acid/orbitographer/releases/tag/v0.9.0). Check the filename, version and SHA-256 against the release notes. Orbitographer Beta 0.9.0 is an unsigned Windows x64 build with a per-user installer. It has been tested on Windows 11 x64. Windows 10, ARM64 devices and lower-end hardware have not been tested yet, and hardware minimums have yet to be established. Reports from other Windows configurations are welcome.
 
 On Linux, Orbitographer is experimental and available as a source build only; see the [Linux source build guide](development/linux-source-builds.md).
 
@@ -9,13 +9,13 @@ On Linux, Orbitographer is experimental and available as a source build only; se
 Use PowerShell to calculate the checksum for the exact installer you downloaded. Replace the filename below with the release's filename.
 
 ```powershell
-Get-FileHash -Algorithm SHA256 -LiteralPath '.\Orbitographer.Beta_0.8.1_x64-setup.exe'
+Get-FileHash -Algorithm SHA256 -LiteralPath '.\Orbitographer.Beta_0.9.0_x64-setup.exe'
 ```
 
-For Beta 0.8.1, the published SHA-256 is:
+For Beta 0.9.0, the published SHA-256 is:
 
 ```text
-1132e5dc36dbb982a3ee0f08adeba7bb865032213d42ff7012d6fd0874997eeb
+d8850ec5dfcfeaea4fd89f606fec3ec158c21982b540dcc7158fb71e7340489b
 ```
 
 For any other version, use that version's release page and `SHA256SUMS.txt`. Compare the full hash with the one on the official release page. If it differs, stop and discard that download. An installer checksum verifies that the downloaded bytes match the project’s published bytes. A digital signature is a separate publisher verification.
@@ -27,25 +27,29 @@ An unsigned Beta build can show an unknown publisher or Microsoft Defender Smart
 1. Close any running Orbitographer Beta window and run the verified installer. It installs for the current Windows user and does not need administrator rights. If Microsoft Edge WebView2 Runtime is missing, the installer may need network access to download Microsoft's runtime.
 2. On first launch, confirm the Elite Dangerous journal folder and the database storage folder. Use Browse to choose another location. You can exit setup and return later.
 3. Choose **Create a new catalog** for a fresh start. To use an existing Orbitographer catalog, select its directory and choose **Use an existing Orbitographer catalog**. Orbitographer reads journals locally.
-4. To move the database later, use **Journal & Database Connection**. The app keeps the previous catalog for recovery after a successful verified copy.
+4. To move the database later, use **Settings → Data & storage**. The app keeps the previous catalog for recovery after a successful verified copy.
 
 ## Update, uninstall or recover
 
-Orbitographer does not update itself. Installing Beta 0.8.1 over Beta 0.8.0 replaces the earlier installation in place and keeps your settings and catalog. Back up your data before installing a different version. If your catalog needs an upgrade on the first launch after updating, Orbitographer shows its progress until the upgrade finishes. Upgrade time varies with catalog size and hardware; the original journal files are never modified. The installed version appears in the bottom-right corner of the main window.
+Orbitographer does not update itself. Installing Beta 0.9.0 over an earlier Beta replaces the earlier installation in place and keeps your settings and catalog; your existing choices move into the new **Settings** panel. Back up your data before installing a different version. If your catalog needs an upgrade on the first launch after updating, Orbitographer shows its progress until the upgrade finishes. Upgrade time varies with catalog size and hardware; the original journal files are never modified. The installed version appears in the bottom-right corner of the main window.
 
 Close Orbitographer Beta before replacing a build or making a backup. Keep copies of the journal files, the configured database directory and `%APPDATA%\dev.orbitographer.beta\data-connection.json` in a separate location. Copy the complete database file set together, including any SQLite sidecars present after the application exits. An installed app may manage its files under `%LOCALAPPDATA%\Orbitographer Beta`. An installation path and a database path serve different purposes.
 
-The Beta 0.8.1 uninstaller preserves exploration catalogs, SQLite files, backups and Elite Dangerous journals. Both cleanup options are unchecked by default. **Remove Orbitographer preferences** resets view settings on the next launch and keeps your catalog connection. **Remove the default generated material cache** deletes the default cache and keeps caches in custom folders.
+The Beta 0.9.0 uninstaller preserves exploration catalogs, community data, SQLite files, backups and Elite Dangerous journals. Both cleanup options are unchecked by default. **Remove Orbitographer preferences** resets view settings on the next launch and keeps your catalog connection. **Remove the default generated material cache** deletes the default cache and keeps caches in custom folders.
 
-Keep an external backup. After reinstalling, confirm the selected database in **Journal & Database Connection** before indexing. If a configured database becomes unavailable (missing, moved, disconnected, locked, inaccessible or unreadable), startup recovery shows the unavailable path while preserving your saved journal folder and connection metadata. Use **Try again** after restoring or reconnecting it, **Locate existing catalog** to select a catalog, or **Create new catalog** to explicitly confirm a new catalog in an unused folder. You can also choose **Exit**.
+Keep an external backup. After reinstalling, confirm the selected database in **Settings → Data & storage** before indexing. If a configured database becomes unavailable (missing, moved, disconnected, locked, inaccessible or unreadable), startup recovery shows the unavailable path while preserving your saved journal folder and connection metadata. Use **Try again** after restoring or reconnecting it, **Locate existing catalog** to select a catalog, or **Create new catalog** to explicitly confirm a new catalog in an unused folder. You can also choose **Exit**.
 
 For rollback, use a backup made with the earlier Beta version and retain the newer database separately. Verify the backup and prior installer before replacing files. Database changes across versions can affect compatibility. Restore into a separate directory and select the restored copy where possible.
 
 ## Optional generated-material cache
 
-In **View Settings → Performance & quality → Material cache**, turn on **Save generated materials** to reuse textures generated on your PC for terrestrial, full-resolution gas and stellar materials. The cache is off by default. Its default capacity is 5 GiB and you can set it from 1 to 20 GiB. Caching pauses at Low texture quality and with the Lightweight preset.
+In **Settings → Graphics → Material cache**, turn on **Save generated materials** to reuse textures generated on your PC for terrestrial, full-resolution gas and stellar materials. The cache is off by default. Its default capacity is 5 GiB and you can set it from 1 to 20 GiB. Caching pauses at Low texture quality.
 
 Use **Choose folder** to select a custom location, **Use default** to return to the default location, or **Clear cache** to delete generated textures from the active cache. Orbitographer regenerates textures as needed. Clearing the cache leaves exploration data intact.
+
+## Optional community data from Spansh
+
+In **Settings → Community data (Spansh)**, you can turn on community data from [Spansh](https://spansh.co.uk) to fill in details your journals did not record, show bodies you have not scanned (marked ◇ Spansh) and open systems you have never visited. It is off by default, and while it is off Orbitographer makes no network connection. When it is on, Orbitographer asks Spansh once for a system your journals leave incomplete, within Spansh's request limits, and keeps the answer. Your journal values always win, and community data never counts as scanned or discovered. It is stored in its own `community-data.sqlite` file beside your catalog, or in a folder you choose; **Clear community data** removes it.
 
 For a performance or hardware report, use the [Beta hardware and performance form](https://github.com/Puppies-On-Acid/orbitographer/issues/new?template=hardware_performance.yml). Omit local journals, catalogs, private paths and account details.
 
