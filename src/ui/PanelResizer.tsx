@@ -18,7 +18,7 @@ type Props = {
 };
 
 /**
- * Issue #162: a focusable ARIA window splitter on a panel's inner edge.
+ * A focusable ARIA window splitter on a panel's inner edge.
  *
  * Pointer drags use pointer capture and coalesce moves to one update per
  * animation frame; the panel width changes through a CSS custom property, so

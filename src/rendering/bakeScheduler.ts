@@ -36,7 +36,7 @@
  *   by a newer one), that requester only counts as background, so the
  *   replacement scene's queued work no longer waits behind it until the old
  *   scene is finally released. A job's priority and rank are the best of its
- *   remaining requesters. Issue #148 retains the four-job global limit and
+ *   remaining requesters. Adaptive bake concurrency retains the four-job global limit and
  *   raises the terrestrial cap to three only at focused concurrency four.
  */
 export type BakeKind = 'stellar' | 'gas' | 'terrestrial';
@@ -54,7 +54,7 @@ export function bakeRequestOptions(policy: BakePriority | BakePolicy, signal: Ab
 }
 
 const IDLE_MS = 30000;
-// Issue #148: allow a third terrestrial worker only when the existing
+// Allow a third terrestrial worker only when the existing
 // global policy permits four jobs (focused, >=32 logical processors).
 // Leave a slot available to other material kinds; smaller machines and
 // unfocused windows keep their previous limits. Explicit experimental
@@ -142,7 +142,7 @@ const stats = { started: 0, completed: 0, cancelled: 0, failed: 0, maxActive: 0,
 const makeKindMetrics = () => ({ started: 0, completed: 0, failed: 0, peakActive: 0, queueMs: 0, workerMs: 0 });
 const kindMetrics = { stellar: makeKindMetrics(), gas: makeKindMetrics(), terrestrial: makeKindMetrics() };
 
-// #150: cumulative, opt-in request-path counters. Misses include deduped
+// Cumulative, opt-in request-path counters. Misses include deduped
 // requests; workerStarts counts actual job.run dispatches, not callers.
 const cacheProbe = experiment && import.meta.env?.VITE_ISSUE128_RESIDENCY_PROBE === '1';
 const makeCacheMetrics = () => ({ requests: 0, liveHits: 0, cacheHits: 0, misses: 0, workerStarts: 0, workerCompleted: 0, workerFailed: 0 });
@@ -343,7 +343,7 @@ export function postAndAwait<T>(worker: Worker, message: unknown, label: string,
     const timer = setTimeout(() => reject(new Error(label + ' worker timed out')), timeoutMs);
     // A watchdog must never keep a (test/Node) process alive: a worker that
     // never replies otherwise held every test file open for the full timeout
-    // (Issue #83: 60 s). Browsers return a number, so this is a no-op there.
+    // (60 s). Browsers return a number, so this is a no-op there.
     (timer as { unref?: () => void }).unref?.();
     worker.onmessage = (event: MessageEvent) => {
       clearTimeout(timer);

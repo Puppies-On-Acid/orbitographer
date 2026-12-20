@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Issue #166: fail-closed audit of the EXPERIMENTAL Linux Debian package.
+ * Fail-closed audit of the EXPERIMENTAL Linux Debian package.
  *
  * Public-safe by design: works in both the curated public / GPL Corresponding
  * Source checkout (using `scripts/m7/check-public-assets.mjs` and built-in

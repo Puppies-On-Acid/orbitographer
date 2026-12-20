@@ -341,9 +341,11 @@ test('stellar shader: reflected term only for L/T/Y, zero lights give exactly th
     return { material, update, shader };
   };
   const y = compile(dwarf(2, 'Y', 600));
-  assert.match(y.shader.fragmentShader, /outgoingLight = vec3\(1\.0\) - exp\(-stellarRadiance\) \* \(vec3\(1\.0\) - ultracoolReflected\)/);
+  // Hue-preserving shoulder; reflected light still combines as a screen (zero lights = self-emission).
+  assert.match(y.shader.fragmentShader, /outgoingLight = vec3\(1\.0\) - \(vec3\(1\.0\) - stellarEmitted\) \* \(vec3\(1\.0\) - ultracoolReflected\)/);
   assert.match(y.shader.fragmentShader, /stellarKind == 1 && ultracoolLightCount > 0/);
-  assert.equal(y.material.customProgramCacheKey(), STELLAR_PROGRAM_KEY);
+  // The ultracool atmosphere is a regime variant of the shared program.
+  assert.ok(y.material.customProgramCacheKey().startsWith(STELLAR_PROGRAM_KEY));
   const t = tree([star(1), dwarf(2, 'Y', 600)]);
   const lit = ultracoolLighting(t, EPOCH, 2, 'Y', 600, systemLightingExposure(t), at([[1, ORIGIN], [2, { x: AU, y: 0, z: 0 }]]));
   const rotation = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2);
@@ -359,7 +361,8 @@ test('stellar shader: reflected term only for L/T/Y, zero lights give exactly th
     const other = compile(body);
     other.update.updateLights(lit.set);
     assert.equal(other.shader.uniforms.ultracoolLightCount.value, 0);
-    assert.equal(other.material.customProgramCacheKey(), STELLAR_PROGRAM_KEY);
+    // Living-photosphere regimes extend the shared key with their variant only.
+    assert.ok(other.material.customProgramCacheKey().startsWith(STELLAR_PROGRAM_KEY));
   }
   // GLSL ACES constants are exactly Three's (CPU twin: acesFilmic).
   const chunk = THREE.ShaderChunk.tonemapping_pars_fragment;

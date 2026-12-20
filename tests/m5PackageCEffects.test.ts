@@ -289,7 +289,8 @@ test('overlay geometry: smooth tube, seamless advected noise, default OFF and fu
       const pos = o.geometry.getAttribute('position');
       for (let i = 0; i < pos.count; i++) assert.ok(Number.isFinite(pos.getX(i) + pos.getY(i) + pos.getZ(i)), a.key);
       const key = (o.material as THREE.Material).customProgramCacheKey();
-      assert.ok(key.startsWith('stellar-interactions-3'), key);
+      // Causal transport (3 -> 4); follow-up item 14 stream/disk overhaul (4 -> 5).
+      assert.ok(key.startsWith('stellar-interactions-5'), key);
     });
     overlay.dispose();
   }
@@ -328,7 +329,9 @@ test('ray march starts at the bounding-sphere entry: float32-stable at REAL/REAL
 
 test('wind sampling and anti-aliasing contract (dust and atmospheres unchanged)', () => {
   for (const px of [1, 11, 12, 59, 60, 159, 160, 2000]) {
-    const legacy = px < 12 ? 8 : px < 60 ? 14 : px < 160 ? 20 : 28;
+    // No per-pixel jitter any more (continuous step count instead), so the
+    // mid tiers take a few more samples (14/20/28 -> 16/24/30); the far tier is unchanged.
+    const legacy = px < 12 ? 8 : px < 60 ? 16 : px < 160 ? 24 : 30;
     for (const kind of ['thin-dust', 'detached-shell', 'dusty-envelope', 'extended-atmosphere', 'molecular-atmosphere', 'supergiant-plumes', 'ejecta-nebula'] as const) {
       assert.equal(volumeSteps(kind, px), legacy, kind + ' ' + px);
     }
@@ -354,18 +357,21 @@ test('inspector notes explain jets vs beams honestly, with a warning when no per
     return buildBodyModelNotes({ body: b, lightingTree: tree, systemAddress: '42', surfaceMode: 'original', simTime: UTC, planetDisplayMode: 'exploration',
       brownEnhanced: false, youngEnvironment: false, evolvedEnvironment: false, compactEffects, terrestrialLibrary: false }).find(n => n.id === 'stellar')!;
   };
+  // With an exact identity the illustrative neutron PROFILE is the
+  // one source of truth for the badge, the note and the rendering; the M5 jet/beam text and the
+  // "Illustrative pulsar beams" chip remain only for stars without an exact identity.
   const on = notes({ RotationPeriod: -3.06, AxialTilt: 0.2 }, true);
-  assert.equal(on.chip, 'Illustrative pulsar beams');
-  assert.match(on.detail, /ILLUSTRATIVE pulsar beams ON: they sweep with the recorded rotation period \(3\.060 s, retrograde\)/);
-  assert.match(on.detail, /Jets: ILLUSTRATIVE collimated outflow along the spin axis \(recorded axial tilt\)/);
-  assert.match(on.detail, /no pulse phase, beam direction toward any observer or pulsar detection is implied/);
+  assert.match(on.chip ?? '', /^(Quiescent|Pulsar-like|Magnetar-like|Pulsar- and magnetar-like \(combined\)) \(illustrative\)$/);
+  assert.match(on.detail, /Activity profile: .* \(illustrative\)\. Why: seeded from this star's exact identity and weighted by the recorded rotation period \(3\.060 seconds\)/);
+  assert.match(on.detail, /spin axis from the recorded axial tilt/);
+  assert.match(on.detail, /Elite records every neutron star as type N and shows beam cones on all of them/);
+  assert.doesNotMatch(on.detail, /ILLUSTRATIVE pulsar beams ON|Jets: ILLUSTRATIVE collimated outflow/);
   const noPeriod = notes({}, true);
   assert.equal(noPeriod.warning, true);
   assert.equal(noPeriod.chip, 'Rotation period not recorded');
   assert.match(noPeriod.detail, /axial tilt not recorded, so the untilted pole is assumed/);
   const off = notes({ RotationPeriod: 3 }, false);
-  assert.equal(off.chip, null);
-  assert.match(off.detail, /Pulsar beams are not drawn/);
+  assert.doesNotMatch(off.detail, /ILLUSTRATIVE pulsar beams ON/);
 });
 
 test('REAL-size accretor close-ups: the disk is rasterised down to its inner edge, and EXAG clearance leaves a visible annulus', async () => {

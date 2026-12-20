@@ -367,7 +367,7 @@ test('lava-flow lobes run coherently downslope and stack in emplacement order; m
 });
 
 
-test('Issue #149: opt-in byte budgets, LRU recency, oversize inputs and disabled cache', async () => {
+test('Opt-in byte budgets, LRU recency, oversize inputs and disabled cache', async () => {
   for (const invalid of [undefined, null, '', '0', '16', '49', 24, ' 24 ']) assert.equal(decodedBaseBudget(invalid), 0);
   assert.equal(decodedBaseBudget('24'), 24 * 1024 * 1024);
   assert.equal(decodedBaseBudget('48'), 48 * 1024 * 1024);
@@ -392,7 +392,7 @@ test('Issue #149: opt-in byte budgets, LRU recency, oversize inputs and disabled
   assert.equal(small.entries, 0);
 });
 
-test('Issue #149: failed and malformed decode never cache; newer epoch rejects stale in-flight and queued inputs', async () => {
+test('Failed and malformed decode never cache; newer epoch rejects stale in-flight and queued inputs', async () => {
   const cache = new DecodedBaseCache(2 * decodedBaseBytes(BASE));
   await assert.rejects(cache.load('a', 0, async () => { throw new Error('decode failed'); }), /decode failed/);
   await assert.rejects(cache.load('a', 0, async () => ({ ...BASE, normal: new Uint8Array(0) })), /Invalid decoded/);
@@ -412,7 +412,7 @@ test('Issue #149: failed and malformed decode never cache; newer epoch rejects s
   assert.equal((await cache.load('a', 1, async () => { throw new Error('unexpected miss'); })).maps, fresh.maps);
 });
 
-test('Issue #149: reused decoded inputs remain unchanged and output is byte-identical for overlay and crater recipes', async () => {
+test('Reused decoded inputs remain unchanged and output is byte-identical for overlay and crater recipes', async () => {
   const cache = new DecodedBaseCache(decodedBaseBytes(BASE));
   const original = structuredClone(BASE);
   const input = await cache.load('composite', 0, async () => structuredClone(original));
@@ -432,7 +432,7 @@ test('Issue #149: reused decoded inputs remain unchanged and output is byte-iden
   }
 });
 
-test('Issue #149: production eligibility requires exact installed RAM and matched dedicated VRAM, never shared or an unused adapter', () => {
+test('Production eligibility requires exact installed RAM and matched dedicated VRAM, never shared or an unused adapter', () => {
   const GiB = 2 ** 30, budget = 48 * 2 ** 20;
   const nvidia = 'ANGLE (NVIDIA, NVIDIA GeForce RTX 4090 (0x00002684) Direct3D11 vs_5_0 ps_5_0, D3D11)';
   const amd = 'ANGLE (AMD, AMD Radeon Graphics (0x0000164e) Direct3D11 vs_5_0 ps_5_0, D3D11)';

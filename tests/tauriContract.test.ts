@@ -21,6 +21,7 @@ const discoveryRs = read('../src-tauri/src/discovery/evidence.rs') + read('../sr
   + read('../src-tauri/src/discovery/ggg_catalogue.rs');
 const researchRs = read('../src-tauri/src/issue130_research.rs');
 const materialRs = read('../src-tauri/src/material_service.rs');
+const communityRs = read('../src-tauri/src/external_data/service.rs') + read('../src-tauri/src/external_data/snapshot.rs');
 const service = read('../src/services/catalog.ts') + read('../src/services/materialCache.ts');
 const types = read('../src/domain/types.ts') + read('../src/domain/catalogContents.ts') +
   read('../src/domain/galacticCoordinates.ts') + read('../src/domain/galacticRecords.ts') +
@@ -41,7 +42,7 @@ function rustCommands(): Map<string, string[]> {
 
 /** Fields of a Rust struct as JSON keys (camelCase when the struct renames). */
 function rustFields(struct: string): string[] {
-  const m = (mainRs + catalogRs + recordsRs + backgroundRs + storageRs + discoveryRs + materialRs).match(new RegExp(`((?:#\\[[^\\]]*\\]\\s*|///[^\\n]*\\n\\s*)*)pub struct ${struct}\\s*\\{([^}]*)\\}`));
+  const m = (mainRs + catalogRs + recordsRs + backgroundRs + storageRs + discoveryRs + materialRs + communityRs).match(new RegExp(`((?:#\\[[^\\]]*\\]\\s*|///[^\\n]*\\n\\s*)*)pub struct ${struct}\\s*\\{([^}]*)\\}`));
   assert.ok(m, 'Rust struct ' + struct);
   const renames = /rename_all\s*=\s*"camelCase"/.test(m[1]);
   return [...m[2].matchAll(/^\s*(?:pub(?:\([^)]*\))?\s+)?(\w+)\s*:/gm)].map(f => renames ? camel(f[1]) : f[1]).sort();
@@ -88,7 +89,13 @@ test('Rust payload structs and their TypeScript mirror types have the same field
     ['AvailableRecord', 'AvailableRecord'], ['RecordHolder', 'RecordHolder'],
     ['RecordLeaderboard', 'RecordLeaderboard'], ['BodyRecordBadge', 'BodyRecordBadge'], ['RecordPosition', 'RecordPosition'],
     ['BackgroundTask', 'BackgroundTask'], ['StartupProgress', 'StartupProgress'], ['DataConnection', 'DataConnection'], ['StartupRecovery', 'StartupRecovery'],
-    ['HardwareCapacity', 'HardwareCapacity'], ['GraphicsCapacity', 'GraphicsCapacity']
+    ['HardwareCapacity', 'HardwareCapacity'], ['GraphicsCapacity', 'GraphicsCapacity'],
+    ['BodyCommunity', 'BodyCommunity'], ['CommunityConflict', 'CommunityConflict'],
+    ['CommunityIdentityConflict', 'CommunityIdentityConflict'], ['SystemCommunity', 'SystemCommunity'],
+    ['CommunityStatus', 'CommunityStatus'], ['CommunityChange', 'CommunityChange'],
+    ['CommunityImport', 'CommunityImport'], ['CommunityImportedSystem', 'CommunityImportedSystem'],
+    ['MissingSummary', 'MissingSummary'], ['MissingBodies', 'MissingBodies'], ['MissingField', 'MissingField'], ['CommunityFetch', 'CommunityFetch'], ['CommunitySearch', 'CommunitySearch'],
+    ['CommunitySearchResult', 'CommunitySearchResult'], ['CommunityStoredSystem', 'CommunityStoredSystem']
   ];
   for (const [rust, ts] of pairs) assert.deepEqual(tsFields(ts), rustFields(rust), `${rust} <-> ${ts}`);
 });

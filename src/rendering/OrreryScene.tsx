@@ -6,9 +6,13 @@ import { useEvolvedStarEnvironment } from './evolvedStarView.ts';
 import { useCompactStarEffects } from './compactStarView.ts';
 import { useStellarInteractions } from './stellarInteractionView.ts';
 import { createInteractionOverlay } from './stellarInteractions.ts';
+import { createScienceOverlays, type OverlayReport } from './scienceOverlays.ts';
+import { useScienceOverlays } from './scienceOverlayView.ts';
+import { setOpaqueSpheres } from './stellarGlow.ts';
 import { screenSystemInteractions } from '../domain/binaryInteraction.ts';
 import { useTerrestrialLibrary } from './terrestrialView.ts';
 import { useRenderFeatures } from './renderFeatureView.ts';
+import { currentStellarDisplay, useStellarDetail } from './stellarDetailView.ts';
 import { renderPlan } from '../domain/renderFeatures.ts';
 import { CRATER_MODEL_VERSION } from '../domain/craters.ts';
 import { atmospherePhysicalRadius } from '../domain/atmosphereOptics.ts';
@@ -22,8 +26,9 @@ import { createAtmosphereOverlap } from './atmosphereOverlap.ts';
 import type { AtmosphereShell } from './atmosphereMaterial.ts';
 import type { TerrestrialRecipe } from '../domain/terrestrialRecipe.ts';
 import { SCENE_BACKGROUND } from './backgroundStars.ts';
-import { createBlackHoleLens } from './blackHoleLens.ts';
-import type { BlackHoleLens, LensSky } from './blackHoleLens.ts';
+import { createBlackHoleLens, lensZoneSelection } from './blackHoleLens.ts';
+import { createWindInteractionOverlay } from './windInteractions.ts';
+import type { BlackHoleLens, LensBodyInput, LensSky } from './blackHoleLens.ts';
 import { createSceneSky } from './sceneSky.ts';
 import { BAKE_PRIORITY, BAKE_RANK } from './bakeScheduler.ts';
 import type { BakePolicy } from './bakeScheduler.ts';
@@ -34,7 +39,7 @@ import type { SkyBakeLayer } from './galacticSky.ts';
 import { useSkyView, type SkyView } from './skyView.ts';
 import type { GalacticContext } from '../domain/galacticCoordinates.ts';
 import { ENVIRONMENT_MIN_PIXELS, fitEnvironmentInDisplay } from '../domain/youngStarEnvironment.ts';
-import { environmentOrbitLimits, environmentRoom, type EnvironmentOrbitLimits } from '../domain/environmentRoom.ts';
+import { attachedRoomFraction, environmentOrbitLimits, environmentRoom, type EnvironmentOrbitLimits } from '../domain/environmentRoom.ts';
 import type { EnvironmentFit } from '../domain/youngStarEnvironment.ts';
 import * as THREE from 'three';
 import { createRenderDiagnostics } from './renderDiagnostics.ts';
@@ -108,7 +113,7 @@ import { isManualPanDrag, isSceneBodyPick, labelActivation, nearestTinyBodyPick,
 import { layoutSceneLabels } from '../domain/sceneLabels.ts';
 import { sphereOccludesBody } from '../domain/sceneOcclusion.ts';
 import { adaptiveRadiusFactor, adaptiveCameraLimit, spaciousRadiusFactor, spaciousClearanceFactors, adaptiveScaleCalibration, DEFAULT_ADAPTIVE_STRENGTH, MAX_ADAPTIVE_BODIES, type SpaciousExtent } from '../domain/adaptiveBodyScale.ts';
-import { focalLengthPx, projectedRadiusPx } from '../domain/projectedBodySize.ts';
+import { focalLengthPx, projectedRadiusPx, SPHERE_LEVELS, sphereLevelFor } from '../domain/projectedBodySize.ts';
 import { chooseSceneDepthMode } from './depthPolicy.ts';
 import type { SceneLabelBounds, SceneLabelCandidate } from '../domain/sceneLabels.ts';
 import { numberField } from '../domain/types.ts';
@@ -126,7 +131,7 @@ const NO_SKY_LAYERS: readonly SkyBakeLayer[] = Object.freeze([]);
 type SceneProps = {
   workspaceView?: WorkspaceView;
   schematicLayout?: SchematicLayout;
-  /** Issue #88: allow the labelled illustrative lighting estimate in Exploration
+  /** Allow the labelled illustrative lighting estimate in Exploration
    * (false under Recorded Data Only). Default true; Physical never uses it. */
   estimatedLighting?: boolean;
   tree: BodyTree;
@@ -154,12 +159,16 @@ type SceneProps = {
   resetOrientationToken?: number;
   seekRequest: { utcMs: number; revision: number } | null;
   onSelect: (id: number) => void;
-  /** Issue #178 C: a barycentre focus framed `framed` of its `total` member bodies. */
+  /** A barycentre focus framed `framed` of its `total` member bodies. */
   onGroupFrame?: (barycentreId: number, result: { framed: number; total: number }) => void;
   onTime: (utcMs: number) => void;
   onTimeLimit?: () => void;
   /** Orrery room for each enabled young-star environment (inspector notice). */
   onEnvironmentFit?: (fits: Record<number, EnvironmentFit>) => void;
+  /** What the science overlays drew (on change only). */
+  /** Journal-only tree for the science overlays (community-only bodies are drawn, never analysed). */
+  analysisTree?: BodyTree;
+  onOverlayReport?: (report: OverlayReport) => void;
   /**
    * M3 P9 Phase B: validated Galactic location of the selected system (from
    * journal StarPos only). Null/unknown selects the non-positional sky.
@@ -201,7 +210,7 @@ type SceneObject = {
   /** Display body radius multiplier: black-hole shadow / journal radius. */
   radiusFactor: number;
   symbolic?: boolean;
-  /** Issue #162 (UI-06): an approximate-geometry construction marker (a
+  /** An approximate-geometry construction marker (a
    * barycentre or inferred node placed by the schematic), not a body. It is
    * shown with the orbit lines and hidden with them. */
   geometryMarker?: boolean;
@@ -227,7 +236,7 @@ type CameraFlight = {
   fromTarget: THREE.Vector3;
   direction: THREE.Vector3;
   standoff: number;
-  /** Issue #178 C: a barycentre group flight eases towards the CURRENT
+  /** A barycentre group flight eases towards the CURRENT
    * centre of these member bodies (bodyId is null). */
   group?: number[];
   overviewTarget?: THREE.Vector3;
@@ -255,7 +264,7 @@ type SceneContinuity = {
   minDistance: number;
   maxDistance: number;
   trackedId: number | null;
-  /** Issue #178 C: the barycentre group the camera follows (members' centre). */
+  /** The barycentre group the camera follows (members' centre). */
   trackedGroup?: { id: number; members: number[] } | null;
   cameraFlight: CameraFlight | null;
   cameraQuaternion: THREE.Quaternion;
@@ -476,7 +485,7 @@ function buildSceneInSlices(
 export function OrreryScene({
   tree, workspaceView = 'orrery', schematicLayout, estimatedLighting = true, selectedId, warp, distanceMode, bodySizeMode, adaptiveBodyScaling = false, adaptiveStrength = DEFAULT_ADAPTIVE_STRENGTH, showOrbitLines, showBodyLabels,
   surfaceMode, precisionPair, focusToken, cameraIntent = 'focus', resetTimeToken, fitSystemToken = 0,
-  cameraRotation = 'unrestricted', resetOrientationToken = 0, seekRequest, onSelect, onGroupFrame, onCameraInteraction, onTime, onTimeLimit, onEnvironmentFit,
+  cameraRotation = 'unrestricted', resetOrientationToken = 0, seekRequest, onSelect, onGroupFrame, onCameraInteraction, onTime, onTimeLimit, onEnvironmentFit, onOverlayReport, analysisTree,
   galacticContext = null, skyLayers = NO_SKY_LAYERS, skyLayersFor, reviewAtmosphere = true,
   reviewRings = true, reviewBelts = true, reviewView
 }: SceneProps) {
@@ -497,6 +506,9 @@ export function OrreryScene({
   // M3 P5 Stage B: toggling never rebuilds the WebGL scene (ref + redraw).
   const stellarInteractions = useStellarInteractions();
   const interactionsRef = useRef(stellarInteractions);
+  // Overlay switches never rebuild the WebGL scene (ref + redraw).
+  const scienceOverlaySettings = useScienceOverlays();
+  const scienceOverlaysRef = useRef(scienceOverlaySettings);
   // M3 P9 Phase B: background mode/quality never rebuild the WebGL scene.
   const skyView = useSkyView();
   const skyViewRef = useRef<SkyView>(skyView);
@@ -573,7 +585,7 @@ export function OrreryScene({
   } | null>(null);
   // Update bake priority and the initial selection before a replacement scene is
   // built. Camera commands must instead be delivered AFTER that scene exists.
-  useEffect(() => { selectedRef.current = selectedId; }, [selectedId]);
+  useEffect(() => { selectedRef.current = selectedId; sceneActions.current?.redraw(); }, [selectedId]);
   // Changing playback speed only changes rate, never the simulated epoch.
   useEffect(() => { warpRef.current = warp; }, [warp]);
   useEffect(() => {
@@ -582,6 +594,9 @@ export function OrreryScene({
     sceneActions.current?.redraw();
   }, [planetDisplayMode, estimatedLighting]);
   useEffect(() => { sceneActions.current?.redraw(); }, [atmosphericDetail]);
+  // Natural / Enhanced and Transient stellar phenomena are per-frame display inputs (no rebuild).
+  const stellarDetail = useStellarDetail();
+  useEffect(() => { sceneActions.current?.redraw(); }, [stellarDetail, renderFeatures.stellarTransients]);
   useEffect(() => {
     workspaceViewRef.current = workspaceView;
     sceneActions.current?.setWorkspaceView(workspaceView);
@@ -619,6 +634,10 @@ export function OrreryScene({
     sceneActions.current?.redraw();
   }, [stellarInteractions]);
   useEffect(() => {
+    scienceOverlaysRef.current = scienceOverlaySettings;
+    sceneActions.current?.redraw();
+  }, [scienceOverlaySettings]);
+  useEffect(() => {
     skyViewRef.current = skyView;
     sceneActions.current?.setSky(skyView);
   }, [skyView]);
@@ -646,6 +665,10 @@ export function OrreryScene({
   useEffect(() => { onTimeLimitRef.current = onTimeLimit; }, [onTimeLimit]);
   const onEnvironmentFitRef = useRef(onEnvironmentFit);
   useEffect(() => { onEnvironmentFitRef.current = onEnvironmentFit; }, [onEnvironmentFit]);
+  const onOverlayReportRef = useRef(onOverlayReport);
+  useEffect(() => { onOverlayReportRef.current = onOverlayReport; }, [onOverlayReport]);
+  const analysisTreeRef = useRef(analysisTree);
+  analysisTreeRef.current = analysisTree;
 
   useEffect(() => buildSceneInSlices(function* (onAbandon) {
     const element = host.current;
@@ -705,6 +728,9 @@ export function OrreryScene({
     const previousScene = continuityRef.current?.address === tree.address
       ? continuityRef.current : null;
     const scene = new THREE.Scene();
+    // DEV-only QA handle (real-system checks): lets the private harness hide layers
+    // by program key to attribute artefacts. Never present in production builds.
+    if (import.meta.env.DEV) (window as unknown as { __orbitographerScene?: THREE.Scene }).__orbitographerScene = scene;
     const background = new THREE.Color(SCENE_BACKGROUND);
     scene.background = background;
     let mapView: ReturnType<typeof createSystemMapView> | undefined;
@@ -772,7 +798,7 @@ export function OrreryScene({
     // v0.5.6: what this scene draws for its Texture Quality and render
     // features (Low = `minimal`: the lightweight SVG path; see renderFeatures.ts).
     const plan = renderPlan(surfaceMode, { craters: featureCraters, atmospheres: featureAtmospheres,
-      stellarPlasma: featurePlasma, lensing: featureLensing, belts: featureBelts, nebulae: true });
+      stellarPlasma: featurePlasma, lensing: featureLensing, belts: featureBelts, nebulae: true, stellarTransients: true });
     const atmosphereOn = reviewAtmosphere && plan.atmospheres;
     // Low / Lightweight: no terrestrial bakes are used, so release the cached
     // 2K bake arrays (up to the 256 MiB budget) instead of holding them.
@@ -781,7 +807,9 @@ export function OrreryScene({
     if (plan.minimal) clearIdleAuthoredTextures(renderer);
     if (!plan.clouds) clearCloudCache();
     const tracker = new Map<number, SceneObject>();
-    // Issue #178 C: the members' displayed positions (LOCAL frame) and
+    const opaqueSlots: { position: THREE.Vector3; radius: number; scale: THREE.Vector3 }[] = [];
+    const opaqueBodies: { position: THREE.Vector3; radius: number }[] = [];
+    // The members' displayed positions (LOCAL frame) and
     // extents; members without a known position are left out, never invented.
     const groupPoints = (members: readonly number[]) => members.flatMap(memberId => {
       const item = tracker.get(memberId);
@@ -810,6 +838,9 @@ export function OrreryScene({
     let layoutElapsedMs = 0;
     let layoutAlpha = layoutSource ? 0 : 1;
     let activeLayoutSource = layoutSource;
+    // DEV QA: overview flights that reached their pose, so a driver can tell an
+    // arrived Fit System from one that was interrupted (both leave cameraFlight null).
+    let overviewArrivals = 0;
     const morphPaths = new Map<number, OrbitMorph>();
     let cameraFlight: CameraFlight | null = previousScene?.cameraFlight
       ? {
@@ -851,7 +882,7 @@ export function OrreryScene({
       Math.min(3.5 * radius, 1.4 * (scaleContext.families.get(hostId)?.innerScene ?? 8))
     );
     let trackedId: number | null = previousScene?.trackedId ?? null;
-    // Issue #178 C: following a barycentre group keeps its members' centre
+    // Following a barycentre group keeps its members' centre
     // fixed on screen. Every path that releases a body follow releases it too.
     let trackedGroup: { id: number; members: number[] } | null = previousScene?.trackedGroup
       ? { id: previousScene.trackedGroup.id, members: barycentreMemberBodies(tree, previousScene.trackedGroup.id) } : null;
@@ -937,15 +968,22 @@ export function OrreryScene({
     const stellarEffects = new Map<number, ReturnType<typeof createStellarEffects>>();
     const spinFrames = new Map<number, ReturnType<typeof sceneSpinFrame>>();
     const lensCandidates: number[] = [];
+    // Fifth pass F3: per-lens critical impact as a multiple of the displayed radius (1 for black holes,
+    // whose drawn radius is the shadow; b_c / R_apparent < 1 for neutron stars, inside their disc).
+    const lensShadowScale = new Map<number, number>();
     const environmentLimits = new Map<number, EnvironmentOrbitLimits>();
     const displayName = (node: { name: string }) => sceneBodyName(node.name, tree.name);
     const environmentFits: Record<number, EnvironmentFit> = {};
     let reportedFits = '';
     const haloMap = glowTexture();
-    const sphere = new THREE.SphereGeometry(1, 40, 24);
+    // Shared tessellation levels chosen per body by
+    // projected size (domain/projectedBodySize.ts); every body mesh starts at the former 40 x 24.
+    const sphereLevels = SPHERE_LEVELS.map(level => new THREE.SphereGeometry(1, level.width, level.height));
+    const sphere = sphereLevels[1];
+    const sphereLevelOf = new Map<number, number>();
     const allMaterials: THREE.Material[] = [];
     const freeGeometry: THREE.BufferGeometry[] = [];
-    // Issue #177 (owner decision 2026-12-06): no persistent selection reticle.
+    // No persistent selection reticle.
     // The Body Inspector and the hierarchy row identify the selected body.
     // M3 Priority 8: resolve every host's recorded belts first so one
     // per-system particle budget is shared (pools are cached per belt).
@@ -999,7 +1037,7 @@ export function OrreryScene({
       return new THREE.Mesh(symbolicGeometry, symbolicMaterial);
     };
     const disposeModels = () => {
-      sphere.dispose();
+      for (const geometry of sphereLevels) geometry.dispose();
       haloMap.dispose();
       for (const texture of textures.values()) texture.dispose();
       for (const terrain of terrains.values()) terrain.dispose();
@@ -1071,7 +1109,7 @@ export function OrreryScene({
         systemFrame.add(group);
         continue;
       }
-      // Issue #88: an unresolved WORLD with a recorded Radius takes the same lit
+      // An unresolved WORLD with a recorded Radius takes the same lit
       // material path as a resolved one (atmosphere, clouds, rings, eclipse
       // bounds). Its starlight is the exact relative-frame geometry or, in
       // Exploration only, the labelled estimate; otherwise it stays physically
@@ -1116,8 +1154,12 @@ export function OrreryScene({
       // impact radius), drawn relative to the unchanged journal radius. EXAG
       // sizes are already illustrative, so the display radius IS the shadow.
       const radiusFactor = surface.stellar?.lens?.shadowToDisplayRadius ?? 1;
-      const bodyRadius = radius * (sizeRef.current === 'real' ? radiusFactor : 1);
+      // Fifth pass F2: a neutron star is drawn at its APPARENT radius R / sqrt(1 - r_s/R) (light bending,
+      // recorded mass and radius; a ratio, so it applies to any displayed size).
+      const bodyRadius = radius * (sizeRef.current === 'real' ? radiusFactor : 1) * (surface.stellar?.neutronLens?.apparentRatio ?? 1);
       if (!schematic && plan.lensing && surface.stellar?.lens?.lensing) lensCandidates.push(node.id);
+      // Fifth pass F3: neutron stars lens the background with the same exact deflection law (Natural too).
+      if (!schematic && plan.lensing && surface.stellar?.neutronLens) { lensCandidates.push(node.id); lensShadowScale.set(node.id, surface.stellar.neutronLens.criticalToApparent); }
       // M3 Priority 6: one physically lit annulus for ALL genuine rings of
       // this host (asteroid belts stay separate point-cloud placeholders).
       // Its radial profile also shadows this body's own surface/clouds.
@@ -1164,7 +1206,7 @@ export function OrreryScene({
           terrainShells.push(shells);
           if (surface.cloudDeck?.bake.kind === 'chemistry') resolvedClouds.set(node.id, shells);
         }
-        // Issue #102 limb haze: a gas giant's own column above its cloud tops is
+        // A gas giant's own column above its cloud tops is
         // drawn by the same limb shell as a terrestrial atmosphere (gasLimbHaze.ts).
         const skyOptics = optics ?? (surface.gas && atmosphereOn ? gasLimbOptics(surface.gas) : null);
         const sky = skyOptics ? createAtmosphereShell(skyOptics, optics ? surface.aerosol : null) : null;
@@ -1224,7 +1266,7 @@ export function OrreryScene({
 
       // Stellar plasma off and no illustrative environment: no effect object at all.
       if (!symbolic && surface.stellar && (plan.stellarPlasma || surface.stellar.environment)) {
-        const effect = createStellarEffects(surface.stellar, { plasma: plan.stellarPlasma });
+        const effect = createStellarEffects(surface.stellar, { plasma: plan.stellarPlasma, activity: stellarUpdates.get(node.id)?.activity ?? null });
         // Align photospheric activity to the scene's XY orbital plane while
         // preserving the neutron jet's separate illustrative heading.
         effect.group.quaternion.premultiply(spinFrame.orbital);
@@ -1312,7 +1354,12 @@ export function OrreryScene({
       for (const id of lensCandidates) {
         const existing = lenses.get(id);
         if (existing) { existing.setSky(lensSky); continue; }
-        const lens = createBlackHoleLens(lensSky, { fullscreen: false, reversedDepth: renderer.capabilities.reversedDepthBuffer });
+        // Actual system bodies are lensed through a scene cube (256 High, 128 Standard).
+        // Seventh pass B1: the cube grows with the projected Einstein radius up to 1024 per face (minimum
+        // 256 High, 128 Standard); C1: a neutron star's disc is self-luminous (no shadow is painted).
+        const lens = createBlackHoleLens(lensSky, { fullscreen: false, reversedDepth: renderer.capabilities.reversedDepthBuffer,
+          bodyCube: plan.source === 'm3-preview' ? 256 : 128, selfLuminous: lensShadowScale.has(id) });
+        lens.mesh.userData.prepareHidden = true;
         scene.add(lens.mesh); lenses.set(id, lens);
       }
     };
@@ -1333,6 +1380,36 @@ export function OrreryScene({
     // Low: no illustrative interaction geometry (the inspector's screening is unaffected).
     const interactionOverlay = plan.interactions ? createInteractionOverlay(interactionScreen, tree) : null;
     if (interactionOverlay) systemFrame.add(interactionOverlay.group); // local-frame positions
+    // Colliding winds and binary-shaped dust spirals for eligible actual pairs (same control).
+    const windOverlay = plan.interactions ? createWindInteractionOverlay(tree) : null;
+    if (windOverlay) systemFrame.add(windOverlay.group);
+    // Item 2: hidden overlays are compiled during preparation, never on first use.
+    if (interactionOverlay) interactionOverlay.group.userData.prepareHidden = true;
+    if (windOverlay) windOverlay.group.userData.prepareHidden = true;
+    // Opt-in science overlays (local frame, same mapping as orbits).
+    const scienceOverlay = createScienceOverlays(analysisTreeRef.current ?? tree);
+    systemFrame.add(scienceOverlay.group);
+    // Item 2: compiled during preparation, never on first switch-on.
+    scienceOverlay.group.userData.prepareHidden = true;
+    let scienceReport = '';
+    const updateScienceOverlay = (positions: ReadonlyMap<number, { x: number; y: number; z: number } | null>, visible: boolean) => {
+      scienceOverlay.update({
+        settings: scienceOverlaysRef.current, visible, utcMs: clock, selectedId: selectedRef.current,
+        displayPositions: positions,
+        map: (hostId, offset) => modeRef.current === 'logarithmic' ? mapParentOffset(hostId, offset, scaleContext)
+          : displayOffset(offset, modeRef.current, linearMetresPerUnit),
+        bodyRadius: id => { const item = tracker.get(id); return item && item.body.visible && item.group.visible ? item.body.scale.x : 0; },
+        mappingKey: modeRef.current + ':' + linearMetresPerUnit
+      });
+      // All builds: overlay states only (ids and enums, no journal data) for native QA.
+      const report = scienceOverlay.report();
+      const text = JSON.stringify(report);
+      if (text !== scienceReport) {
+        scienceReport = text;
+        renderer.domElement.dataset.scienceOverlays = text;
+        onOverlayReportRef.current?.(report);
+      }
+    };
     // v0.5.6 (all builds; counts only, no journal data): what this scene
     // CREATED for its Texture Quality and render features, so native QA can
     // prove a disabled feature generated no maps, bakes, meshes or passes.
@@ -1367,6 +1444,43 @@ export function OrreryScene({
     if (import.meta.env.DEV) renderer.domElement.dataset.interactionScreen = JSON.stringify(interactionScreen.assessments.map(a =>
       ({ key: a.key, regime: a.regime, confidence: a.confidence, visual: a.visual?.kind ?? null, fill: a.primary?.fillScreening ?? null })));
     let interactionReport = '';
+    let windReport = '';
+    // Seventh pass B1: which bodies a hole shows only through its lensed images (lensZoneSelection: real centre
+    // depth, strong-lensing zone). Taken bodies are not drawn directly; the body pass shows them through the
+    // lensed view. Every other body keeps its direct image and is not in that view, so no second copy appears.
+    const lensHidden: SceneObject[] = [], lensZoneBodies: SceneObject[] = [];
+    const lensInclude: { object: THREE.Object3D; position: THREE.Vector3; radius: number; detail: number }[] = [];
+    // Eighth pass B1: magnification of each body shown only through a lens this frame (its level of detail
+    // follows the size of its lensed image on screen, not of its hidden direct image).
+    const lensDetail = new Map<SceneObject, number>();
+    const lensCandidatesNow: SceneObject[] = [], lensInputs: LensBodyInput[] = [];
+    let lensReport = '';
+    const occludeCamera = new THREE.Vector3(), occludeBody = new THREE.Vector3();
+    const lensClassify = (host: SceneObject, lens: BlackHoleLens) => {
+      lensZoneBodies.length = 0; lensInclude.length = 0; lensCandidatesNow.length = 0; lensInputs.length = 0;
+      camera.getWorldPosition(occludeCamera);
+      for (const other of tracker.values()) {
+        if (other === host || !other.group.visible || !other.body.visible) continue;
+        other.body.getWorldPosition(occludeBody);
+        lensCandidatesNow.push(other);
+        lensInputs.push({ x: occludeBody.x, y: occludeBody.y, z: occludeBody.z, radius: other.body.scale.x,
+          ringReach: Math.max(0, ...other.rings.map(ring => ring.outerDisplayRadius())), belts: other.belts.length > 0 });
+      }
+      const selection = lensZoneSelection(occludeCamera, lensCenter, lens.extent, lens.einsteinImpact, lens.shadowRadius, lensInputs);
+      const focal = focalLengthPx(Math.abs(camera.projectionMatrix.elements[5]), renderer.domElement.height / renderer.getPixelRatio());
+      let strongest = 1;
+      selection.taken.forEach((index, k) => {
+        const item = lensCandidatesNow[index], detail = selection.magnification[k] ?? 1;
+        lensZoneBodies.push(item);
+        lensDetail.set(item, Math.max(lensDetail.get(item) ?? 1, detail));
+        strongest = Math.max(strongest, detail);
+        // Before the capture, so the lensed view already has the magnified level.
+        const level = applySphereLevel(item.body.userData.bodyId as number, item, camera, focal, lensDetail.get(item));
+        lensInclude.push({ object: item.group, position: new THREE.Vector3(lensInputs[index].x, lensInputs[index].y, lensInputs[index].z), radius: item.body.scale.x, detail: level });
+      });
+      lens.setZone(selection.zone, camera, strongest);
+      lens.setSourceDistance(selection.source);
+    };
     const lensCenter = new THREE.Vector3(), otherStar = new THREE.Vector3(), envCenter = new THREE.Vector3(), lineCenter = new THREE.Vector3(), focusProbe = new THREE.Vector3();
 
     // A belt cluster is a separate journal Scan entry; it refers to the
@@ -1401,6 +1515,20 @@ export function OrreryScene({
     };
     syncLabelVisibility();
     element.appendChild(labelLayer);
+    // The label text size follows the Interface text size (the root's
+    // data-text-size attribute). Re-read the computed size only when that attribute
+    // changes, so the per-frame label layout does not force a style recalculation.
+    let labelFontKey: string | null | undefined;
+    let labelFontPx = 12;
+    const currentLabelFontPx = () => {
+      const key = document.documentElement.getAttribute('data-text-size');
+      if (key !== labelFontKey) {
+        labelFontKey = key;
+        const px = Number.parseFloat(getComputedStyle(labelLayer).fontSize);
+        if (Number.isFinite(px) && px > 0) labelFontPx = px;
+      }
+      return labelFontPx;
+    };
     // Package E performance correction: subtle, non-blocking status while a
     // new view is prepared (programs/uploads; previous frame still shown) or
     // its procedural surfaces are still being generated by workers. Shown
@@ -1419,7 +1547,10 @@ export function OrreryScene({
       const projection = focalLengthPx(yScale, renderer.domElement.height / renderer.getPixelRatio());
       for (const [id, shell] of resolvedClouds) {
         const item = tracker.get(id)!;
-        if (map || !item.body.visible || !item.group.visible) {
+        // Eighth pass B1: a body shown only through a black hole's lens (its group hidden for this draw) keeps
+        // its clouds, resolved from its magnified size (it lost them before, so the next capture had none).
+        const lensed = lensDetail.get(item);
+        if (map || !item.body.visible || (!item.group.visible && lensed === undefined)) {
           shell.setResolved(false);
           continue;
         }
@@ -1429,10 +1560,63 @@ export function OrreryScene({
         const inView = Math.abs(cloudViewPosition.x) * xScale <= depth + radius * xScale &&
           Math.abs(cloudViewPosition.y) * yScale <= depth + radius * yScale;
         // Do not request expensive cloud detail solely due to visibility assistance.
-        const projectedRadius = projectedRadiusPx(item.baselineRadius * shell.radius, depth, projection);
+        const projectedRadius = projectedRadiusPx(item.baselineRadius * shell.radius, depth, projection) * (lensed ?? 1);
         const threshold = shell.group.visible ? 7 : 10;
         shell.setResolved(inView && projectedRadius >= threshold);
       }
+    };
+    // Fourth pass B1: per-body sphere level from the projected radius (same projection as the cloud
+    // LOD). Geometry swaps reuse the programs (identical attribute layout).
+    const sphereLevelPosition = new THREE.Vector3();
+    /** Level for one body; eighth pass B1: a lensed body's level follows its MAGNIFIED size (`detail`). */
+    const applySphereLevel = (id: number, item: SceneObject, view: THREE.Camera, focal: number, detail = 1): number => {
+      if (item.symbolic || !item.body.visible || !sphereLevels.includes(item.body.geometry as THREE.SphereGeometry)) return -1;
+      item.body.getWorldPosition(sphereLevelPosition).applyMatrix4(view.matrixWorldInverse);
+      const depth = Math.max(-sphereLevelPosition.z, item.body.scale.x * 1.001);
+      const level = sphereLevelFor(projectedRadiusPx(item.body.scale.x, depth, focal) * detail, sphereLevelOf.get(id) ?? null);
+      sphereLevelOf.set(id, level);
+      if (item.body.geometry !== sphereLevels[level]) item.body.geometry = sphereLevels[level];
+      return level;
+    };
+    const updateSphereLevels = (view: THREE.Camera) => {
+      const focal = focalLengthPx(Math.abs(view.projectionMatrix.elements[5]), renderer.domElement.height / renderer.getPixelRatio());
+      for (const [id, item] of tracker) applySphereLevel(id, item, view, focal, lensDetail.get(item) ?? 1);
+    };
+    // Closer zoom for STARS only. The closest
+    // approach is set from the star's own granule size (illustrative physical cells per radius, the
+    // shader's fine-cell scale) so cells reach ~10 px (the close end of the owner's 8-10 px) at the minimum altitude, never closer than 1.5 %
+    // of the radius and never less approachable than the former 1.2 R limit (0.2 R altitude). Zoom
+    // speed scales with the ALTITUDE above the surface, and the near plane follows the altitude, so
+    // the camera never clips through the photosphere. Planets, black holes and neutron stars keep
+    // their existing limits.
+    const STAR_SURFACE_FLOOR = 0.015, STAR_DEFAULT_ALTITUDE = 0.2, GRANULE_TARGET_PX = 10;
+    const starScale = new THREE.Vector3(), starCentre = new THREE.Vector3(), starOffset = new THREE.Vector3();
+    const trackedStar = (): { id: number; radius: number; centre: THREE.Vector3; minAltitude: number } | null => {
+      if (trackedId === null || showingMap) return null;
+      const item = tracker.get(trackedId), node = tree.nodes.get(trackedId);
+      const starType = typeof node?.scan?.StarType === 'string' ? node.scan.StarType : '';
+      if (!item || item.symbolic || !item.body.visible || node?.kind !== 'Star' || ['H', 'SupermassiveBlackHole', 'N'].includes(starType)) return null;
+      const radius = item.body.getWorldScale(starScale).x;
+      if (!(radius > 0)) return null;
+      item.body.getWorldPosition(starCentre);
+      const profile = stellarUpdates.get(trackedId)?.activity?.profile ?? null;
+      const cells = profile && (profile.regime === 'convective' || profile.regime === 'evolved-cool') ? profile.convection.cellsPerRadius : 0;
+      const focal = focalLengthPx(camera.projectionMatrix.elements[5], renderer.domElement.height / renderer.getPixelRatio());
+      const granule = cells > 0 && focal > 0 ? focal / (GRANULE_TARGET_PX * cells) : STAR_DEFAULT_ALTITUDE;
+      return { id: trackedId, radius, centre: starCentre, minAltitude: radius * THREE.MathUtils.clamp(granule, STAR_SURFACE_FLOOR, STAR_DEFAULT_ALTITUDE) };
+    };
+    /** Keeps the camera outside a tracked star (hard floor) and the near plane inside the altitude. */
+    const enforceStarSurface = () => {
+      const star = trackedStar();
+      if (!star) return;
+      starOffset.copy(camera.position).sub(star.centre);
+      const floor = star.radius * (1 + STAR_SURFACE_FLOOR);
+      if (starOffset.length() < floor) camera.position.copy(star.centre).addScaledVector(starOffset.normalize(), floor);
+      const altitude = camera.position.distanceTo(star.centre) - star.radius;
+      const near = THREE.MathUtils.clamp(altitude * 0.25, 1e-10, 0.1);
+      if (camera.near > near * 1.0001 || (camera.near < near * 0.5 && camera.near < 0.1)) { camera.near = near; camera.updateProjectionMatrix(); }
+      if (import.meta.env.DEV) renderer.domElement.dataset.starApproach = JSON.stringify({ id: star.id,
+        altitudeR: +(altitude / star.radius).toPrecision(4), minAltitudeR: +(star.minAltitude / star.radius).toPrecision(4), near: camera.near });
     };
     const pendingClouds = () => terrainShells.filter(shell => shell.generating()).length;
     const updateStatus = (now: number, uploadsPending: boolean) => {
@@ -1487,6 +1671,7 @@ export function OrreryScene({
       const quietBrackets: SceneLabelCandidate[] = [];
       let selectedBracket: { label: SceneLabelCandidate; alternateY: number } | undefined;
       const mapEmblems: SceneLabelBounds[] = [];
+      const fontPx = currentLabelFontPx();
       const disclosure = showingMap ? element.parentElement?.querySelector('#system-map-disclosure') : null;
       const note = disclosure?.getBoundingClientRect();
       const viewport = note && element.getBoundingClientRect();
@@ -1533,7 +1718,7 @@ export function OrreryScene({
         const mapParent = mapEntry?.junction && mapEntry.parentId !== null ? mapEntries?.get(mapEntry.parentId) : undefined;
         const labelAbove = mapEntry?.junction && (mapEntry.axis === 'down' || !mapParent?.junction);
         const selected = selectedRef.current === id;
-        const labelOffset = mapEntry ? (labelAbove ? -1 : 1) * (radius + 15) : 0;
+        const labelOffset = mapEntry ? (labelAbove ? -1 : 1) * (radius + 1.25 * fontPx) : 0;
         const label: SceneLabelCandidate = {
           id, name: mapEntry ? systemMapLabel(node, tree.name, tree)
             : node.kind === 'Barycentre' ? bodyDesignation(tree, node).short : sceneBodyName(node.name, tree.name),
@@ -1549,12 +1734,12 @@ export function OrreryScene({
       if (selectedBracket) {
         // Tight tiers can leave only one side of an anchor clear of bodies.
         const { label, alternateY } = selectedBracket;
-        const fits = layoutSceneLabels([label], width, height, 1, mapEmblems).length;
+        const fits = layoutSceneLabels([label], width, height, 1, mapEmblems, fontPx).length;
         candidates.push(fits ? label : { ...label, y: alternateY });
       }
-      const placements = layoutSceneLabels(candidates, width, height, undefined, mapEmblems);
+      const placements = layoutSceneLabels(candidates, width, height, undefined, mapEmblems, fontPx);
       // A bracket can receive keyboard focus without a permanent caption.
-      placements.push(...layoutSceneLabels(quietBrackets, width, height, undefined, noteBounds ? [noteBounds] : []));
+      placements.push(...layoutSceneLabels(quietBrackets, width, height, undefined, noteBounds ? [noteBounds] : [], fontPx));
       const visible = new Set(placements.map(item => item.id));
       for (const [id, button] of labelButtons) {
         if (!visible.has(id)) {
@@ -1628,11 +1813,13 @@ export function OrreryScene({
         // Include off-screen and rearward bodies in the same clearance budget.
         const distance = worldOf(item, adaptWorldPosition).distanceTo(camera.position);
         // Keep stellar effects/lensing and sparse asteroid-belt hosts at their
-        // established baseline. Missing radii and schematic positions are
-        // locators, not evidence to adapt. Eligible planets include moons.
+        // established baseline. Missing radii are locators, not evidence to
+        // adapt. Eligible planets include moons and, by owner decision
+        // (2026-12-16), planets at illustrative (schematic)
+        // positions: size comes from the recorded radius and clearance from
+        // the drawn neighbours; lighting and eclipses never read it.
         const eligible = tree.nodes.get(id)?.kind === 'Planet' && item.sourceRadiusMetres !== null &&
-          !item.symbolic && !item.belts.length && !schematicLayout?.entries.has(id) &&
-          !activeLayoutSource?.schematic?.entries.has(id);
+          !item.symbolic && !item.belts.length;
         const cameraLimit = eligible ? adaptiveCameraLimit(extent, distance, camera.near) : 1;
         const requested = eligible ? Math.min(adaptiveRadiusFactor(item.baselineRadius, distance, focal, calibration), cameraLimit) : 1;
         const maximum = eligible ? Math.min(spaciousRadiusFactor(item.baselineRadius, distance, focal, calibration), cameraLimit) : 1;
@@ -1658,7 +1845,8 @@ export function OrreryScene({
       applyAdaptiveSizes();
       const activeMap = showingMap ? mapView : undefined;
       const activeCamera = activeMap?.camera ?? camera;
-      for (const update of stellarUpdates.values()) update(clock, warpRef.current);
+      const stellarDisplay = currentStellarDisplay();
+      for (const update of stellarUpdates.values()) update(clock, warpRef.current, stellarDisplay);
       const crossingDisks: { center: THREE.Vector3; radius: number }[] = [];
       // Displayed star positions this frame (stars only; hidden = unknown phase).
       const starPositions = new Map<number, { x: number; y: number; z: number } | null>();
@@ -1673,7 +1861,10 @@ export function OrreryScene({
         item.group.getWorldPosition(envCenter);
         // Room in displayed stellar radii, bounded by the innermost child orbit
         // and kept well clear of every other displayed star (shared domain rule).
-        const room = environmentRoom(tree, id, item.body.scale.x, modeRef.current, limits, starPositions, displayName);
+        // Item 13: attached atmospheres/winds end at the stagnation surface or Roche radius; disks/dust keep 45 %.
+        const attached = effects.environment.innerRadius <= 1;
+        const room = environmentRoom(tree, id, item.body.scale.x, modeRef.current, limits, starPositions, displayName,
+          attached ? otherId => attachedRoomFraction(tree, id, otherId, clock) : undefined);
         const displayed = Math.max(item.body.scale.x, 1e-12);
         // Owner-approved LOG/EXAG convention: compressed LOG planetary spacing
         // leaves no room beside an EXAG star, so the disk may cross orbit paths.
@@ -1713,11 +1904,36 @@ export function OrreryScene({
         renderer.domElement.dataset.environmentFit = JSON.stringify(environmentFits);
         onEnvironmentFitRef.current?.({ ...environmentFits });
       }
-      for (const effects of stellarEffects.values()) effects.update(clock, warpRef.current, activeCamera, renderer.domElement.height / renderer.getPixelRatio());
+      // The displayed opaque bodies, for the proxy-drawn sight-line layers (shell, dust tube,
+      // ray-marched volumes), which end each sight line at the first one (stellarGlow.ts).
+      opaqueBodies.length = 0;
+      for (const item of tracker.values()) {
+        if (!item.group.visible || !item.body.visible || item.geometryMarker) continue;
+        const slot = opaqueBodies.length;
+        const entry = opaqueSlots[slot] ??= { position: new THREE.Vector3(), radius: 0, scale: new THREE.Vector3() };
+        item.body.getWorldPosition(entry.position);
+        entry.radius = item.body.getWorldScale(entry.scale).x;
+        opaqueBodies.push(entry);
+      }
+      setOpaqueSpheres(scene, opaqueBodies, activeCamera);
+      for (const [id, effects] of stellarEffects) effects.update(clock, warpRef.current, activeCamera, renderer.domElement.height / renderer.getPixelRatio(), 0, stellarDisplay, stellarUpdates.get(id)?.activity ?? null);
       if (import.meta.env.DEV) {
         // M5 Package C QA: neutron jet flow and pulsar-beam state per star.
         const neutrons = [...stellarEffects].map(([id, e]) => ({ id, state: e.neutronState() })).filter(n => n.state);
         if (neutrons.length) renderer.domElement.dataset.neutronEmission = JSON.stringify(neutrons);
+      }
+      if (windOverlay) windOverlay.update({
+        enabled: !showingMap && interactionsRef.current, utcMs: clock, warp: warpRef.current, enhanced: stellarDisplay.enhanced,
+        physicalScale: modeRef.current === 'linear' && sizeRef.current === 'real' && !adaptiveRef.current,
+        bodies: id => {
+          if (schematicLayout?.entries.has(id) || activeLayoutSource?.schematic?.entries.has(id)) return null;
+          const item = tracker.get(id);
+          return item ? { position: item.group.position, radius: item.body.visible ? item.body.scale.x : 0, visible: item.group.visible } : null;
+        }
+      });
+      if (import.meta.env.DEV && windOverlay) {
+        const report = JSON.stringify(windOverlay.state());
+        if (report !== windReport) { windReport = report; renderer.domElement.dataset.windInteractions = report; }
       }
       if (interactionOverlay) {
         interactionOverlay.update({
@@ -1734,6 +1950,7 @@ export function OrreryScene({
           if (report !== interactionReport) { interactionReport = report; renderer.domElement.dataset.stellarInteractions = report; }
         }
       }
+      lensDetail.clear();
       for (const [id, lens] of lenses) {
         const item = tracker.get(id);
         if (showingMap || !lensSky || !item || !item.group.visible || !item.body.visible ||
@@ -1741,8 +1958,28 @@ export function OrreryScene({
           lens.mesh.visible = false; continue;
         }
         item.body.getWorldPosition(lensCenter);
-        lens.update(camera, lensCenter, item.body.scale.x, renderer.domElement.height / renderer.getPixelRatio(), renderer.toneMappingExposure);
+        const lensShown = lens.update(camera, lensCenter, item.body.scale.x * (lensShadowScale.get(id) ?? 1), renderer.domElement.height / renderer.getPixelRatio(), renderer.toneMappingExposure);
+        // Capture only when the lens is resolved (>= 4 px Einstein radius); otherwise sky-only.
+        // The cube holds only the system frame's bodies and is re-captured only when they move.
+        if (lensShown && lens.einsteinPixels >= 4) {
+          lensClassify(item, lens);
+          const capture = () => lens.captureBodies(renderer, scene, systemFrame, camera, lensInclude);
+          let bodyMode: boolean;
+          // DEV QA, opt-in: a second timer query in the frame disturbs ANGLE's timing of the main pass (measured:
+          // 0.05 -> 0.4 ms on an unchanged scene), so the capture is timed only when asked for.
+          if (profiler && (window as unknown as { __orbitographerTimeLensCapture?: boolean }).__orbitographerTimeLensCapture) {
+            bodyMode = profiler.measure(capture);
+            renderer.domElement.dataset.lensCaptureFaces = String((Number(renderer.domElement.dataset.lensCaptureFaces) || 0) + lens.lastCaptureFaces);
+          } else bodyMode = capture();
+          if (bodyMode) for (const other of lensZoneBodies) if (!lensHidden.includes(other)) lensHidden.push(other);
+        }
       }
+      if (import.meta.env.DEV) {
+        const report = JSON.stringify({ hidden: lensHidden.map(o => o.body.userData.bodyId), lenses: [...lenses].map(([id, l]) => ({ id, map: l.bodyMapSize, einsteinPx: +l.einsteinPixels.toFixed(1) })) });
+        if (report !== lensReport) { lensReport = report; renderer.domElement.dataset.lensBodies = report; }
+      }
+      // Seventh pass B1: bodies behind a hole are shown only through its lensed images (restored after the draw).
+      for (const hidden of lensHidden) hidden.group.visible = false;
       if (beltHosts.size) {
         const pixelRatio = renderer.getPixelRatio();
         for (const views of beltHosts.values()) for (const view of views) {
@@ -1754,6 +1991,7 @@ export function OrreryScene({
         }
       }
       if (resolvedClouds.size) updateCloudVisibility(activeCamera, showingMap);
+      if (!showingMap) updateSphereLevels(activeCamera);
       atmosphereOverlap?.(activeCamera, !showingMap);
       atmosphereRingCompositor?.update(activeCamera, !showingMap);
       if (activeMap) {
@@ -1776,6 +2014,8 @@ export function OrreryScene({
         renderer.domElement.dataset.gasBackends = JSON.stringify([...textures.values()].filter(t => t.userData.gasState !== undefined).map(t => ({state:t.userData.gasState,backend:t.userData.gasBackend ?? 'pending',preview:!!t.userData.gasPreview})));
         renderer.domElement.dataset.gasUnshown = String([...textures.values()].filter(t => t.userData.gasState === 'generating' && !t.userData.gasPreview).length);
       } else renderer.render(scene, activeCamera);
+      for (const hidden of lensHidden) hidden.group.visible = true;
+      lensHidden.length = 0;
       renderer.autoClear = true;
       updateBodyLabels();
       if (!showingMap) gizmo.draw(camera.quaternion);
@@ -1799,15 +2039,20 @@ export function OrreryScene({
           up: new THREE.Vector3().copy(CAMERA_UP).applyQuaternion(camera.quaternion).toArray(),
           quaternion: camera.quaternion.toArray(), pole: pole.toArray(), rotationMode,
           orientationMotion: orientationMotion?.reason ?? null,
-          near: camera.near, far: camera.far,
+          near: camera.near, far: camera.far, fov: camera.fov, overviewArrivals,
           // M5 Package E (ORR-086) QA: normalised device coordinates of every
           // positioned body centre (Fit System framing checks).
           // Pre-M6 Stage 4 QA: world centre and displayed radius (scene units)
-          // appended, for native EXAG overlap checks.
+          // appended, for native EXAG overlap checks. Last: the drawn extent (disc, glow halo,
+          // stellar effects; scene units), so sky checks can mask each body.
           bodies: [...tracker].filter(([, item]) => item.group.visible).map(([id, item]) => {
             const world = worldOf(item), ndc = world.clone().project(activeCamera);
+            const halo = item.glow?.visible ? Math.max(item.glow.scale.x, item.glow.scale.y) / 2 : 0;
+            const effects = stellarEffects.get(id);
+            const extent = Math.max(item.body.visible ? item.body.scale.x : 0, halo,
+              effects?.group.visible ? item.body.scale.x * effects.extent : 0);
             return [id, +ndc.x.toFixed(4), +ndc.y.toFixed(4), +ndc.z.toFixed(6),
-              ...world.toArray().map(v => +v.toPrecision(9)), +item.body.scale.x.toPrecision(6)];
+              ...world.toArray().map(v => +v.toPrecision(9)), +item.body.scale.x.toPrecision(6), +extent.toPrecision(6)];
           })
         });
       }
@@ -1822,7 +2067,7 @@ export function OrreryScene({
       if (physicalLights.size || starRingViews.size || beltHosts.size || ultracoolBodies.size) {
         // PHYSICAL metre geometry at the simulated UTC: independent of
         // LOG/REAL distances, EXAG radii, layout easing and the camera.
-        // Issue #88: exact relative frames, plus labelled illustrative
+        // Exact relative frames, plus labelled illustrative
         // estimates ONLY in Exploration and never under Recorded Data Only.
         // `physical` stays the strict absolute solution (eclipses, forecasts).
         const estimates = planetDisplayRef.current === 'exploration' && estimatedLightingRef.current;
@@ -1886,7 +2131,7 @@ export function OrreryScene({
           renderer.domElement.dataset.planetDisplayMode = planetDisplayRef.current;
         }
       }
-      if (showingMap) return;
+      if (showingMap) { updateScienceOverlay(new Map(), false); return; }
       const trackedBefore = followSelection && cameraFlight === null && trackedId !== null
         ? tracker.get(trackedId)?.group.position.clone() : null;
       const groupBefore = followSelection && cameraFlight === null && trackedGroup ? groupCentre(trackedGroup.members) : null;
@@ -1912,6 +2157,7 @@ export function OrreryScene({
           navigation.target.add(shift);
         }
       }
+      enforceStarSurface();
       if (groupBefore && trackedGroup) {
         const after = groupCentre(trackedGroup.members);
         if (after) {
@@ -1925,6 +2171,7 @@ export function OrreryScene({
         line.visible = !!point && orbitLinesRef.current;
         if (point) addVec(line.position, point);
       }
+      updateScienceOverlay(positions, true);
     };
     // Only the focused body's curve is refined to the highest level. Other
     // paths remain adaptive, rather than allocating 4096 vertices per moon.
@@ -1998,7 +2245,7 @@ export function OrreryScene({
       const beltCluster = id === null ? undefined : beltClusters.get(id);
       if (cameraFocus) { trackedId = beltCluster?.hostId ?? id; trackedGroup = null; }
       if (cameraFocus) { cameraFlight = null; overviewManaged = false; }
-      // Issue #178 C: focusing a barycentre frames the bodies orbiting it
+      // Focusing a barycentre frames the bodies orbiting it
       // instead of treating it as an opaque sphere.
       if (cameraFocus && id !== null && tree.nodes.get(id)?.kind === 'Barycentre') {
         // Never follow the barycentre itself (R178 H3): framing either follows
@@ -2442,7 +2689,7 @@ export function OrreryScene({
       if (cameraFlight && inspectCancelsFlight(cameraFlight.bodyId, hostId)) cameraFlight = null;
       dirty = true;
     };
-    // Issue #178: an automatic live-scan selection. Same selection effects as
+    // An automatic live-scan selection. Same selection effects as
     // inspect (orbit refinement, belt and label state), but the camera pose,
     // the follow target and any flight are left exactly as they are.
     const observe = (id: number | null) => {
@@ -2564,7 +2811,7 @@ export function OrreryScene({
     if (trackedId !== null && !tracker.get(trackedId)?.group.visible) trackedId = null;
     if (trackedGroup && groupCentre(trackedGroup.members) === null) trackedGroup = null;
     select(selectedRef.current, false);
-    // #199: only committed eligible discoveries request automatic fits.
+    // Only committed eligible discoveries request automatic fits.
     // Unrelated scene rebuilds preserve the camera; new systems start fitted.
     if (!previousScene) fitView();
     // Preferences and the reset command may arrive in the same commit as a
@@ -2644,6 +2891,7 @@ export function OrreryScene({
       if (arriving) {
         cameraFlight = null;
         if (flight.bodyId === null && !flight.group) {
+          overviewArrivals++;
           // Overview reached (ORR-086): restore the finite overview clipping
           // range. A tiny REAL-size near plane kept from a close-up would
           // otherwise waste depth precision across the whole system.
@@ -2825,6 +3073,7 @@ export function OrreryScene({
         camera.quaternion.copy(dragCamera(camera.quaternion, pole, rotationMode,
           dragRadians(dx, height), dragRadians(dy, height)));
         placeCamera(distance);
+        enforceStarSurface();
         showCameraMovement();
       },
       pan: (dx, dy) => {
@@ -2836,11 +3085,25 @@ export function OrreryScene({
         cameraOffset.set(-dx * factor, dy * factor, 0).applyQuaternion(camera.quaternion);
         navigation.target.add(cameraOffset);
         camera.position.add(cameraOffset);
+        enforceStarSurface();
         showCameraMovement();
       },
       dolly: factor => {
         if (showingMap) { zoomMap(factor); return; }
         const distance = camera.position.distanceTo(navigation.target);
+        const star = trackedStar();
+        if (star) {
+          // E1: the wheel scales the altitude above the surface (not the distance to the centre).
+          const altitude = camera.position.distanceTo(star.centre) - star.radius;
+          const nextAltitude = THREE.MathUtils.clamp(Math.max(altitude, star.minAltitude) * factor, star.minAltitude,
+            Math.max(star.minAltitude, navigation.maxDistance - star.radius));
+          const nextDistance = Math.max(distance + nextAltitude - altitude, 1e-12);
+          if (Math.abs(nextDistance - distance) <= distance * 1e-9) return;
+          placeCamera(nextDistance);
+          enforceStarSurface();
+          showCameraMovement();
+          return;
+        }
         const next = THREE.MathUtils.clamp(distance * factor, navigation.minDistance, navigation.maxDistance);
         if (distance === next) return;
         placeCamera(next);
@@ -3001,7 +3264,7 @@ export function OrreryScene({
         if (renderVisibility.visible()) {
           prepare().then(markReady, markReady);
         } else markReady();
-        // Issue #102: this scene's programs are submitted (or it is hidden);
+        // This scene's programs are submitted (or it is hidden);
         // the gas bake program may now compile alongside them.
         gasGpuView.allowPreparation();
       });
@@ -3063,7 +3326,7 @@ export function OrreryScene({
         if (!firstDraw?.signal.aborted) firstDraw?.abort();
         if (terrainProbe) reportTerrainDraw();
         noteAuthoredUploadDraw(renderer, scene);
-        // #150: after a successful orrery draw with all surface
+        // After a successful orrery draw with all surface
         // replacements settled, submit a fence before any early release.
         if (authoredEviction.pending() && !showingMap && !needsPrepare &&
             [...terrains.values()].every(terrain => terrain.state() !== 'generating')) authoredEviction.afterDraw();
@@ -3138,6 +3401,8 @@ export function OrreryScene({
         sceneSky.dispose();
         mapView?.dispose();
         interactionOverlay?.dispose();
+        windOverlay?.dispose();
+        scienceOverlay.dispose();
       };
       window.clearTimeout(resizeTimer);
       observer.disconnect();

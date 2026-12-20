@@ -1,5 +1,5 @@
 /**
- * Issue #162: one functional icon set for interface controls (16 px grid,
+ * One functional icon set for interface controls (16 px grid,
  * 1.5 px strokes, currentColor). Every icon is decorative (`aria-hidden`):
  * the control that contains it always carries a visible label or an
  * accessible name, and a tooltip where the icon stands alone.
@@ -33,3 +33,15 @@ export const FocusBodyIcon = () => <Icon><circle cx="8" cy="8" r="3" /><path d="
 export const RecordsIcon = () => <Icon><path d="M5 2.5h6v3.2a3 3 0 0 1-6 0z" /><path d="M5 4H2.8c0 1.8 1 2.8 2.4 3M11 4h2.2c0 1.8-1 2.8-2.4 3M8 8.7v2.6M5.6 13.5h4.8M6.4 11.3h3.2" /></Icon>;
 export const InfoIcon = () => <Icon><circle cx="8" cy="8" r="6" /><path d="M8 7.2v3.8" /><circle cx="8" cy="4.9" r=".55" fill="currentColor" /></Icon>;
 export const ChevronDownIcon = () => <Icon size={12}><path d="M4 6l4 4 4-4" /></Icon>;
+
+/* Settings panel category strip (View, Camera, Exploration, Graphics, Data & storage, Community data, About). */
+const SETTINGS_ICONS: Readonly<Record<string, ReactNode>> = {
+  view: <><circle cx="8" cy="8" r="5.5" /><ellipse cx="8" cy="8" rx="5.5" ry="2" /></>,
+  camera: <><rect x="2" y="4.5" width="9" height="7" rx="1.5" /><path d="m11 7.5 3-1.5v4l-3-1.5" /></>,
+  exploration: <><circle cx="8" cy="8" r="5.5" /><path d="m10.6 5.4-1.4 3.8-3.8 1.4 1.4-3.8z" /></>,
+  graphics: <><path d="M3 4.5h6M12 4.5h1M3 11.5h1M7 11.5h6" /><circle cx="10.5" cy="4.5" r="1.5" /><circle cx="5.5" cy="11.5" r="1.5" /></>,
+  data: <><ellipse cx="8" cy="4" rx="5" ry="1.8" /><path d="M3 4v8c0 1 2.2 1.8 5 1.8s5-.8 5-1.8V4M3 8c0 1 2.2 1.8 5 1.8S13 9 13 8" /></>,
+  community: <><circle cx="8" cy="8" r="5.5" /><path d="M2.5 8h11M8 2.5c-2 1.8-2 9.2 0 11M8 2.5c2 1.8 2 9.2 0 11" /></>,
+  about: <><circle cx="8" cy="8" r="5.5" /><path d="M8 7.2v3.6" /><circle cx="8" cy="5.2" r=".6" fill="currentColor" stroke="none" /></>
+};
+export const SettingsCategoryIcon = ({ category }: { category: string }) => <Icon>{SETTINGS_ICONS[category]}</Icon>;

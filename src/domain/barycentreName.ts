@@ -22,7 +22,7 @@ const MAX_LISTED = 4;
 const MAX_DEPTH = 8;
 
 /**
- * Issue #178 C: a body's display designation. Journal names and 64-bit
+ * A body's display designation. Journal names and 64-bit
  * identities are never changed; this is display text only.
  *
  * A barycentre (recorded `ScanBaryCentre`, stored as "Unknown body", or

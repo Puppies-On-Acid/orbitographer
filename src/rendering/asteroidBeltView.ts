@@ -44,7 +44,7 @@ export const BELT_SPRITE_PX = Object.freeze({ min: 1.5, fadeStart: 40, fadeEnd: 
  */
 export function beltSpritePixels(spriteRadius: number, sizeClass: number, depth: number, projectionY: number,
   viewportHeightPx: number, pixelRatio: number): { px: number; drawnPx: number; alpha: number } {
-  // Issue #177: no selection enlargement (matches the shader's look.x).
+  // No selection enlargement (matches the shader's look.x).
   const worldRadius = spriteRadius * sizeClass;
   const px = 2 * worldRadius * projectionY * 0.5 * viewportHeightPx / Math.max(depth, 1e-20);
   const minPx = BELT_SPRITE_PX.min * pixelRatio;
@@ -323,7 +323,7 @@ export interface BeltView {
 
 const ZERO = new THREE.Vector3();
 
-// Issue #177 (owner decision 2026-12-06): selecting a belt draws no highlight
+// Selecting a belt draws no highlight
 // (no enlarged particles, no recorded-edge outlines); belts look the same
 // whether or not they are selected.
 export function createBeltView(belt: ResolvedBelt, particles: BeltParticles, maxPointSize: number,

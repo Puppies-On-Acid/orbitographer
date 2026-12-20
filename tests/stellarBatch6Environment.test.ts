@@ -13,7 +13,7 @@ const ADDRESS = '18446744073709551615';
 const recipe = (StarType: string, id = 1, flags: { young?: boolean; evolved?: boolean; compact?: boolean } = {}) =>
   stellarRecipe({ id, name: 'x', kind: 'Star', scan: { StarType, SurfaceTemperature: 40000, RotationPeriod: 3e5, AxialTilt: 0.2 } },
     ADDRESS, false, flags.young ?? false, flags.evolved ?? false, flags.compact ?? false)!;
-const volumesOf = (group: THREE.Object3D) => { const out: THREE.Mesh[] = []; group.traverse(o => { if (o instanceof THREE.Mesh && (o.material as THREE.Material).customProgramCacheKey() === VOLUME_VERSION) out.push(o); }); return out; };
+const volumesOf = (group: THREE.Object3D) => { const out: THREE.Mesh[] = []; group.traverse(o => { if (o instanceof THREE.Mesh && (o.material as THREE.Material).customProgramCacheKey().startsWith(VOLUME_VERSION + ':')) out.push(o); }); return out; };
 const fakeShader = (material: THREE.Material) => {
   const shader = { uniforms: {} as Record<string, { value: unknown }>, vertexShader: '#include <common>\n#include <begin_vertex>', fragmentShader: '#include <common>\n#include <opaque_fragment>' };
   material.onBeforeCompile(shader as never, null as never);
@@ -34,7 +34,11 @@ test('O wind: default OFF, only the hot & compact toggle enables it; white dwarf
     assert.equal(volumesOf(effects.group).length, 0, code + ' adds no volume'); effects.dispose();
   }
   // Earlier families are unaffected by the new toggle.
-  for (const code of ['B', 'B_BlueWhiteSuperGiant', 'WN', 'M_RedSuperGiant', 'TTS']) assert.equal(recipe(code, 1, { compact: true }).environment, false, code);
+  for (const code of ['B_BlueWhiteSuperGiant', 'WN', 'M_RedSuperGiant', 'TTS']) assert.equal(recipe(code, 1, { compact: true }).environment, false, code);
+  // B dwarfs join the hot-star wind architecture under the same Hot & compact toggle
+  // (default OFF); late-B winds are absent (temperature-led), so the layer is often not drawn.
+  assert.equal(recipe('B').environment, false);
+  assert.equal(recipe('B', 1, { compact: true }).environment, true);
 });
 
 test('O wind model: attached, illustrative, seeded strength, thinner than Wolf-Rayet, no invented rates', () => {
@@ -69,7 +73,7 @@ test('one depth-safe O-wind volume: REAL-size visible, LOD, attached fit, no-roo
   effects.setEnvironmentFit(fitYoungEnvironment(env, 2.2, 'companion'));
   assert.ok(frame.visible); assert.equal(frame.scale.x, 1, 'trimmed, never compressed');
   effects.setEnvironmentFit(fitYoungEnvironment(env, 1.2, 'companion'));
-  assert.equal(frame.visible, false, 'explicit no-room');
+  assert.equal(frame.visible, true, 'item 13: attached wind trimmed to a soft limb, never withheld');
   let freed = 0; const owned = new Set<{ addEventListener: (e: string, f: () => void) => void }>();
   for (const mesh of volumesOf(effects.group)) { owned.add(mesh.material as never); owned.add(mesh.geometry as never); }
   for (const o of owned) o.addEventListener('dispose', () => freed++);

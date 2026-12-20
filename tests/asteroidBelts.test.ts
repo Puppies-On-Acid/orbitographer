@@ -390,7 +390,7 @@ test('the GPU view: one non-pickable, non-additive draw; mode changes rewrite un
   assert.ok(distant >= Math.min(particles.count, BELT_LOD.minCount) && distant < mid && mid <= near);
   assert.equal(near, particles.count);
   assert.equal(view.points.geometry.drawRange.count, near);
-  // Issue #177: no selection highlight API, outlines or extra children.
+  // No selection highlight API, outlines or extra children.
   assert.equal('setSelected' in view, false);
   assert.equal(view.group.children.length, 1);
   assert.equal(view.group.children.filter(c => c.visible).length, 1);

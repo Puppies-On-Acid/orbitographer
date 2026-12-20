@@ -1,4 +1,4 @@
-//! Issue #102: native mirror of `src/domain/greenGasGiant.ts` (predictor
+//! Native mirror of `src/domain/greenGasGiant.ts` (predictor
 //! `ggg-predictor-1`) plus exact-body local user observations.
 //!
 //! The appearance rule is reverse-engineered game behaviour published by the

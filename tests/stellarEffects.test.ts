@@ -33,7 +33,8 @@ test('coronal geometry respects depth, reduces distant detail and disposes owned
   assert.equal(effect.setDetail(8), 1); assert.equal(effect.group.children.filter(c => c.visible).length, 1);
   effect.setDetail(3);
   assert.equal(((effect.group.children.find(c => c.visible) as THREE.Mesh).material as THREE.MeshBasicMaterial).opacity, 0);
-  assert.equal(effect.setDetail(50), 2); assert.equal(effect.group.children.filter(c => c.visible).length, 3);
+  // A G star with a corona also carries the faint wind shell (drawn only in Enhanced).
+  assert.equal(effect.setDetail(50), 2); assert.equal(effect.group.children.filter(c => c.visible).length, 4);
   let freed = 0; for (const r of [...materials, ...geometries]) r.addEventListener('dispose', () => freed++);
   effect.dispose(); assert.equal(freed, materials.size + geometries.size);
   effect.dispose(); assert.equal(freed, materials.size + geometries.size);

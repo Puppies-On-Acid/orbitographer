@@ -1,16 +1,16 @@
-import { ViewSettings } from './ViewSettings.tsx';
+import { SettingsPanel } from './SettingsPanel.tsx';
 import { useRecordBadges } from './recordBadgeRequest.ts';
 import { HighlightsRecordsPanel } from './HighlightsRecordsPanel.tsx';
-import { DataConnectionDialog } from './DataConnection.tsx';
 import { bodyDiscoveries, DISCOVERY_GROUPS } from '../domain/systemHighlights.ts';
 import { readDiscoveryPreferences, saveDiscoveryPreferences, type DiscoveryOverrides } from '../domain/discoveryPreferences.ts';
 import { useSystemDiscoveries } from './useSystemDiscoveries.ts';
 import { DiscoveryEvidenceView } from './DiscoveryEvidenceView.tsx';
 import type { EclipseSample } from '../domain/discoveryEvidence.ts';
-import type { DataConnection } from '../domain/types.ts';
+import type { BodyTree, DataConnection } from '../domain/types.ts';
 import { describeRecordMetric, formatRecordValue } from '../domain/galacticRecords.ts';
 import type { BodyRecordBadge } from '../domain/galacticRecords.ts';
 import { InteractionPanel } from './InteractionPanel.tsx';
+import { GravityZonesPanel, HabitableZonePanel } from './ZoneAnalysisPanels.tsx';
 import { APP_VERSION } from '../appVersion.ts';
 import { systemBodyCounts } from '../domain/bodyList.ts';
 import type { BodyListFilter } from '../domain/bodyList.ts';
@@ -22,7 +22,7 @@ import { TransportBar } from './TransportBar.tsx';
 import { PanelResizer } from './PanelResizer.tsx';
 import { useWorkspaceLayout } from './workspaceLayoutStorage.ts';
 import {
-  isFocusMode, keyboardPreviewResize, keyboardResize, maxPanelWidthFor, PANEL_LIMITS, PREVIEW_LIMITS, resetWorkspaceLayout,
+  effectiveLayout, isFocusMode, keyboardPreviewResize, keyboardResize, layoutWithSettings, maxPanelWidthFor, PANEL_LIMITS, PREVIEW_LIMITS, resetWorkspaceLayout,
   resizePanel, resizePreview, setPanelOpen, toggleFocusMode, type PanelSide
 } from '../domain/workspaceLayout.ts';
 import {
@@ -39,7 +39,8 @@ import type { EnvironmentFit } from '../domain/youngStarEnvironment.ts';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { DEMO_SYSTEM } from '../domain/demo.ts';
 import { demoByAddress } from '../domain/demoGallery.ts';
-import { buildHierarchy, systemAnchorId } from '../domain/hierarchy.ts';
+import { buildDrawnHierarchy, buildHierarchy, positionsAt, systemAnchorId } from '../domain/hierarchy.ts';
+import { snapshotHasBody } from '../domain/communityData.ts';
 import { buildSchematicLayout, schematicProvenance } from '../domain/schematicOrbits.ts';
 import { isUnresolved, orbitResolution, orbitResolutionText } from '../domain/orbitResolution.ts';
 import { galacticContextFor } from '../domain/galacticCoordinates.ts';
@@ -53,6 +54,8 @@ import { EMPTY_VOLUME_PLAN, describeVolumes, planNebulaVolumes, type VolumePlan 
 import { describeInterior, interiorHost, planetaryInteriorRecipe } from '../domain/planetaryNebulaInterior.ts';
 import { useNebulaEnvironment } from './useNebulaEnvironment.ts';
 import { NebulaPanel } from './NebulaPanel.tsx';
+import { OverlaysPanel } from './OverlaysPanel.tsx';
+import type { OverlayReport } from '../rendering/scienceOverlays.ts';
 import { forecastPairRecurrences, forecastPotentialOverlaps, nextConfirmedRecurringOverlap, summarizePairRecurrences } from '../domain/encounters.ts';
 import { activeEncounterForPair, nextContactCursor } from '../domain/encounterNavigation.ts';
 import type { ActivePairContact } from '../domain/encounterNavigation.ts';
@@ -63,14 +66,16 @@ import type { BodySizeMode, DistanceMode } from '../domain/displayScale.ts';
 import { classifyAppearance } from '../domain/appearance.ts';
 import { fitPeriodToThirtySeconds } from '../domain/clock.ts';
 import { eliteTimeInput, formatEliteUtc, isSupportedSimulationTime, parseEliteTimeInput } from '../domain/eliteTime.ts';
-import { buildBodyReport } from '../domain/bodyKnowledge.ts';
+import { SKY_SECTION, buildBodyReport, withTimedDerived } from '../domain/bodyKnowledge.ts';
+import { mergeDerivedExplanations, orbitMeanStarlight, timedDerived } from '../domain/derivedProperties.ts';
+import type { DerivedQuantity, FluxEstimate } from '../domain/derivedProperties.ts';
 import { isAsteroidBeltCluster } from '../domain/orbitingBands.ts';
 import { shouldFollowJournalSystem } from '../domain/systemFollow.ts';
 import { SystemNavigation } from '../domain/systemNavigation.ts';
 import { createCatalogPublisher, importAndPublish } from '../domain/catalogRefresh.ts';
 import { liveDiscoveryFit, liveScanSelection } from '../domain/liveScan.ts';
 import { inspectorScope, sectionId } from '../domain/inspectorDisclosure.ts';
-import { useInspectorSections } from './inspectorSectionStorage.ts';
+import { useInspectorReorder, useInspectorSections } from './inspectorSectionStorage.ts';
 import { bodyDesignation } from '../domain/barycentreName.ts';
 import type { SystemSnapshot } from '../domain/types.ts';
 import type { WorkspaceView } from '../domain/systemMap.ts';
@@ -78,9 +83,11 @@ import { OrreryScene } from '../rendering/OrreryScene.tsx';
 import { systemOrientation } from '../domain/systemOrientation.ts';
 import { BodyPreview3D } from '../rendering/BodyPreview3D.tsx';
 import { BodyModelDetails } from './BodyModelDetails.tsx';
+import { BodyCommunityDetails, useCommunityEnabled, useCommunityFetch } from './CommunityDataView.tsx';
 import { GasObservationControl } from './GasObservationControl.tsx';
 import { surfaceModeForQuality, type TextureQuality } from '../domain/textureQuality.ts';
-import { initialViewPreferences, useViewPreferencePersistence } from './viewPreferenceStorage.ts';
+import { initialViewPreferences, useInterfaceTextSize, useViewPreferencePersistence } from './viewPreferenceStorage.ts';
+import { INTERFACE_TEXT_SCALE, type ViewPreferences } from '../domain/viewPreferences.ts';
 import type { CameraRotationMode } from '../domain/orbitNavigation.ts';
 import { probeTerrestrialLibrary } from '../rendering/terrestrialView.ts';
 import {
@@ -88,8 +95,9 @@ import {
 } from '../domain/m3Preview.ts';
 import {
   getCurrentSystemAddress, getSystem, getSystemRecordBadges,
-  isDesktop, refreshCatalog
+  isDesktop, refreshCatalog, subscribeJournalChanges
 } from '../services/catalog.ts';
+import { JOURNAL_FALLBACK_REFRESH_MS } from '../domain/types.ts';
 import { terrestrialResearchBridge } from '../services/terrestrialResearch.ts';
 import { materialCacheBridge } from '../services/materialCache.ts';
 import { configureTerrestrialPersistence, terrainResearch } from '../rendering/terrestrialPersistence.ts';
@@ -110,22 +118,37 @@ function Detail({ name, value, note }: { name: string; value: string; note?: str
 }
 const NO_SKY_LAYERS: readonly SkyBakeLayer[] = Object.freeze([]);
 
+/** Keyboard-reachable inputs, formulas, limits and missing fields for a section's derived values. */
+function DerivedFormulas({ rows }: { rows: readonly DerivedQuantity[] }) {
+  // Owner review (follow-up): shared formulas, inputs and caveats are stated once.
+  const entries = mergeDerivedExplanations(rows);
+  const parts = (items: { label: string | null; text: string }[]) =>
+    items.map(item => (item.label ? item.label + ': ' : '') + item.text).join('; ');
+  return <details className="derived-formulas" data-derived-formulas>
+    <summary>How these are calculated</summary>
+    <ul>{entries.map(entry => <li key={entry.key}>
+      {/* Formulas per label name their own labels; otherwise the labels lead the entry. */}
+      {entry.formulas.length > 1
+        ? <>{entry.formulas.map((formula, index) => <span key={index}>{index ? '; ' : ''}<strong>{formula.label}</strong>: {formula.text}</span>)}{entry.assumption ? ' (assumption)' : ''}.</>
+        : <><strong>{entry.labels.join(', ')}</strong>{entry.assumption ? ' (assumption)' : ''}: {parts(entry.formulas)}.</>}
+      {entry.inputs.length > 0 && <> Inputs: {parts(entry.inputs)}.</>}
+      {' '}{entry.applicability}
+      {entry.unavailableReason && <> <em>Not calculated: {entry.unavailableReason}.</em></>}
+      {entry.note && <> {entry.note}</>}
+    </li>)}</ul>
+  </details>;
+}
+
 /** Inspector section titles are domain constants in capitals; the interface
  * shows them in sentence case ("PHYSICAL CHARACTERISTICS" -> "Physical characteristics"). */
 function sectionTitle(title: string): string {
   const lower = title.toLowerCase();
   return lower.charAt(0).toUpperCase() + lower.slice(1);
 }
-/** Inspector grid placement: complementary groups sit side by side when the
- * inspector is wide enough; long tables and notes always span the full width. */
-function sectionSpan(title: string, rows: number): 'half' | 'full' {
-  if (title === 'ATMOSPHERIC COMPOSITION' || title === 'SURFACE MATERIALS' || title === 'SOLID COMPOSITION') return rows > 8 ? 'full' : 'half';
-  return rows > 18 ? 'full' : 'half';
-}
 /** Physical beside orbital, then environment beside composition, etc. */
 const SECTION_ORDER = ['PHYSICAL CHARACTERISTICS', 'ORBITAL MECHANICS', 'ENVIRONMENT & SURFACE', 'ATMOSPHERIC COMPOSITION',
   'SOLID COMPOSITION', 'SURFACE MATERIALS', 'RINGS', 'ASTEROID BELTS', 'UNCLASSIFIED ORBITAL STRUCTURES',
-  'EXPLORATION RECORD', 'SIGNALS & ORGANIC LIFE'];
+  SKY_SECTION, 'EXPLORATION RECORD', 'SIGNALS & ORGANIC LIFE'];
 function sectionRank(title: string): number {
   const index = SECTION_ORDER.indexOf(title);
   return index < 0 ? SECTION_ORDER.length : index;
@@ -142,9 +165,26 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
   const [system, setSystem] = useState<SystemSnapshot>(DEMO_SYSTEM);
   const [totalSystemCount, setTotalSystemCount] = useState<number | null>(null);
   const [catalogRevision, setCatalogRevision] = useState(0);
-  // Issue #176: catalogue changes are published, but held during a data-connection change.
+  // Catalogue changes are published, but held during a data-connection change.
   const [catalogPublisher] = useState(() => createCatalogPublisher(() => setCatalogRevision(revision => revision + 1)));
   const observationReload = useRef(0);
+  /** Re-read the displayed journal system after a community-data change. */
+  // Re-read whether community data is on after any change.
+  const [communityRevision, setCommunityRevision] = useState(0);
+  const reloadForCommunityData = useCallback(() => {
+    setCommunityRevision(revision => revision + 1);
+    const address = snapshotRef.current.address;
+    if (demoByAddress(address)) return;
+    const ticket = ++observationReload.current;
+    void getSystem(address).then(next => {
+      if (ticket !== observationReload.current || snapshotRef.current.address !== address) return;
+      snapshotRef.current = next;
+      setSystem(next);
+    }, () => { /* the next journal refresh retries */ });
+  }, []);
+  // Asks Spansh once for an incomplete system (only while on).
+  const communityFetch = useCommunityFetch(system, reloadForCommunityData);
+  const communityEnabled = useCommunityEnabled(desktop, communityRevision);
   const activeAddress = system.address;
   const [selectedId, setSelectedId] = useState<number | null>(TARGET_DEMO_BODY);
   const [discoveryThresholds, setDiscoveryThresholds] = useState(() => readDiscoveryPreferences(localStorage));
@@ -158,7 +198,7 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
     return DISCOVERY_GROUPS.map(group => ({ group, items: discoveries.filter(item => item.group === group) }))
       .filter(({ items }) => items.length > 0);
   }, [discovery.items, selectedId]);
-  // Issue #162: Back / Forward history (bounded; see domain/navigationHistory.ts).
+  // Back / Forward history (bounded; see domain/navigationHistory.ts).
   // On desktop the start-up demo is only a placeholder until the journal is
   // followed, so history starts empty there; the browser demo starts with it.
   const [history, setHistoryState] = useState<NavigationHistory>(() => desktop ? EMPTY_HISTORY : pushEntry(EMPTY_HISTORY, {
@@ -170,7 +210,7 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
     historyRef.current = change(historyRef.current);
     setHistoryState(historyRef.current);
   }, []);
-  // Issue #162: persistent, resizable side panels.
+  // Persistent, resizable side panels.
   const workspace = useWorkspaceLayout();
   const workspaceRef = useRef<HTMLDivElement>(null);
   const explorerCollapse = useRef<HTMLButtonElement>(null);
@@ -231,7 +271,7 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
   const isSystemMap = workspaceView === 'system-map';
   const showActiveBodyLabels = isSystemMap ? showMapBodyLabels : showBodyLabels;
   const [recordedDataOnly, setRecordedDataOnly] = useState(() => initialViewPreferences().recordedDataOnly);
-  // Issue #178: View Settings > Automatically inspect scanned and mapped bodies (default on).
+  // View Settings > Automatically inspect scanned and mapped bodies (default on).
   const [autoInspectScans, setAutoInspectScans] = useState(() => initialViewPreferences().autoInspectScans);
   const autoInspectRef = useRef(autoInspectScans);
   autoInspectRef.current = autoInspectScans;
@@ -249,6 +289,7 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [connection, setConnection] = useState(initialConnection);
   const connectionBusy = useRef(false);
+  const settingsButton = useRef<HTMLButtonElement>(null);
   const [loading, setLoading] = useState(false);
   const [locatingCurrent, setLocatingCurrent] = useState(false);
   const [navigation] = useState(() => new SystemNavigation<SystemSnapshot>());
@@ -333,7 +374,12 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
     return groups;
   }, [recordBadges]);
 
-  const tree = useMemo(() => buildHierarchy(system), [system]);
+  // Counts, forecasts and interaction screening use the
+  // journal tree; the scene, lists and inspector use the drawn tree, which
+  // adds bodies known only from community data (never in Recorded Data Only).
+  const journalTree = useMemo(() => buildHierarchy(system), [system]);
+  const tree = useMemo(() => recordedDataOnly || !system.communityBodies?.length ? journalTree : buildDrawnHierarchy(system),
+    [system, journalTree, recordedDataOnly]);
   // Runs after the orrery's own system-change effect (children commit first).
   useEffect(() => {
     const utcMs = clockRestoreRef.current;
@@ -356,6 +402,9 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
   // M5 Package B (ORR-078): the Nebulae panel and its optional diagnostic
   // outlines are available in every build (formerly DEV-only diagnostics).
   const [nebulaPanel, setNebulaPanel] = useState(false);
+  // Overlays panel (session-only open state) and what the scene drew.
+  const [overlaysPanel, setOverlaysPanel] = useState(false);
+  const [overlayReport, setOverlayReport] = useState<OverlayReport | null>(null);
   const [nebulaMarkers, setNebulaMarkers] = useState(false);
   // The catalogue/worker still loads lazily, only where it can matter: a
   // Galactic sky at a journal-positioned system (interiors/volumes), or
@@ -424,23 +473,53 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
   // physics). Since M5 Package B it lives in View Settings, not a status bar.
   const orientation = useMemo(() => systemOrientation(tree.address), [tree.address]);
   const selected = selectedId === null ? null : tree.nodes.get(selectedId) ?? null;
-  // Issue #178 B: Body Inspector sections remember their state per body category.
+  // Body Inspector sections remember their state per body category.
   const disclosure = useInspectorSections();
   const scope = selected ? inspectorScope(selected) : 'other';
-  // Issue #178 C: one designation for the inspector, hierarchy, labels and history.
+  // Menu order per body category (drag a title bar, or Alt+Shift+Arrow).
+  const reorder = useInspectorReorder(scope);
+  // One designation for the inspector, hierarchy, labels and history.
   const selectedDesignation = selected ? bodyDesignation(tree, selected) : null;
   const appearance = selected ? classifyAppearance(selected) : null;
   const report = useMemo(() => selected ? buildBodyReport(selected, tree) : null, [selected, tree]);
+  // Time-dependent derived values join their own sections (journal tree only,
+  // like the zone panels), computed only for open sections, once per simulated hour or P/64.
+  const timedBody = selected && journalTree.nodes.has(selected.id) && (selected.kind === 'Star' || selected.kind === 'Planet') ? selected : null;
+  const environmentOpen = timedBody?.kind === 'Planet' && disclosure(scope, sectionId.report('ENVIRONMENT & SURFACE'), true).open;
+  const skyOpen = timedBody !== null && disclosure(scope, sectionId.report(SKY_SECTION), false).open;
+  const timedStep = Math.max(3_600_000, (timedBody?.orbit.elements?.periodSec ?? 0) * 1000 / 64);
+  const timedUtc = Math.floor(simTime / timedStep) * timedStep;
+  const timedPositions = useMemo(() => timedBody && (environmentOpen || skyOpen) ? positionsAt(journalTree, timedUtc, 'linear', 1) : null,
+    [timedBody, environmentOpen, skyOpen, journalTree, timedUtc]);
+  // The orbit average (up to 240 illumination solves) is computed after the selection has rendered.
+  const [orbitMean, setOrbitMean] = useState<{ tree: BodyTree; id: number; value: FluxEstimate } | null>(null);
+  useEffect(() => {
+    if (!timedBody || timedBody.kind !== 'Planet' || !environmentOpen) return;
+    if (orbitMean && orbitMean.tree === journalTree && orbitMean.id === timedBody.id) return;
+    const handle = window.setTimeout(() => setOrbitMean({ tree: journalTree, id: timedBody.id,
+      value: orbitMeanStarlight(journalTree, timedBody.id, timedBody.orbit.elements?.epochMs ?? 0) }), 0);
+    return () => window.clearTimeout(handle);
+  }, [timedBody, environmentOpen, journalTree, orbitMean]);
+  const mean = timedBody && orbitMean && orbitMean.tree === journalTree && orbitMean.id === timedBody.id ? orbitMean.value : null;
+  const timedReport = useMemo(() => {
+    if (!report || !timedBody) return report;
+    const timed = timedDerived(journalTree, timedBody.id, timedUtc, { positions: timedPositions, mean, environment: environmentOpen, sky: skyOpen });
+    const sky = skyOpen ? timed : { ...timed, sky: [] };
+    const merged = withTimedDerived(report.sections, sky);
+    // A closed sky section still appears, so it can be opened (its rows are computed on opening).
+    if (!skyOpen && !merged.some(section => section.title === SKY_SECTION)) merged.push({ title: SKY_SECTION, facts: [] });
+    return { ...report, sections: merged };
+  }, [report, timedBody, journalTree, timedUtc, timedPositions, mean, environmentOpen, skyOpen]);
   // M3 P5 Stage B: static, pure screening of resolved stellar pairs.
-  const interactionScreen = useMemo(() => screenSystemInteractions(tree), [tree]);
+  const interactionScreen = useMemo(() => screenSystemInteractions(journalTree), [journalTree]);
   const stellarInteractions = useStellarInteractions();
   const selectedInteractions = selected ? interactionsForBody(interactionScreen, selected.id) : [];
   const fitSpeed = selected?.orbit.elements
     ? fitPeriodToThirtySeconds(selected.orbit.elements.periodSec) : null;
   const monitoredSeparation = useMemo(
     () => monitoredPair ? physicalPairSeparationAt(
-      tree, monitoredPair.bodyAId, monitoredPair.bodyBId, simTime) : null,
-    [tree, monitoredPair, simTime]
+      journalTree, monitoredPair.bodyAId, monitoredPair.bodyBId, simTime) : null,
+    [journalTree, monitoredPair, simTime]
   );
   const recurrenceSummary = useMemo(
     () => recurrence ? summarizePairRecurrences(recurrence) : null,
@@ -468,7 +547,7 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
     setRecurrence(null);
     setRecurrencePending(false);
     setRecurrenceError(null);
-  }, [tree]);
+  }, [journalTree]);
   useEffect(() => () => {
     forecastRevisionRef.current += 1;
     recurrenceRevisionRef.current += 1;
@@ -488,7 +567,7 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
     setForecastPending(true);
     try {
       const result = await forecastPotentialOverlaps(
-        tree, simTime, forecastDays,
+        journalTree, simTime, forecastDays,
         () => revision !== forecastRevisionRef.current
       );
       if (revision === forecastRevisionRef.current) setForecast(result);
@@ -507,7 +586,7 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
     setRecurrencePending(true);
     try {
       const result = await forecastPairRecurrences(
-        tree, event.bodyAId, event.bodyBId,
+        journalTree, event.bodyAId, event.bodyBId,
         forecast.startUtcMs, recurrenceDays,
         () => revision !== recurrenceRevisionRef.current
       );
@@ -527,7 +606,7 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
     let minimum: LocalClosestApproach | null = null;
     if (action === 'minimum') {
       minimum = localClosestApproachAfter(
-        tree, event.bodyAId, event.bodyBId, event.firstContactUtcMs);
+        journalTree, event.bodyAId, event.bodyBId, event.firstContactUtcMs);
       if (!minimum) {
         setNotice('Precise physical positions or a supported local search window are unavailable for this pair.');
         return;
@@ -554,7 +633,7 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
   /** Record a deliberate body choice in the current system (Back/Forward). */
   const recordBody = useCallback((id: number, camera: HistoryCamera) => {
     const current = snapshotRef.current;
-    // Issue #178 C: a barycentre is recorded under its designation, not "Unknown body".
+    // A barycentre is recorded under its designation, not "Unknown body".
     const known = latest.current.tree.address === current.address ? latest.current.tree.nodes.get(id) : undefined;
     const bodyName = known?.kind === 'Barycentre' ? bodyDesignation(latest.current.tree, known).short
       : current.bodies.find(body => body.id === id)?.name ?? null;
@@ -566,7 +645,7 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
   latest.current = { resolutions, visibleSchematic, isSystemMap, systemName: system.name, tree };
   /** Select, then fly to / follow when the position is known (existing camera navigation). */
   const applySelection = useCallback((id: number, intent: CameraIntent) => {
-    // Issue #178 A: a deliberate choice is newer intent than an older live Scan.
+    // A deliberate choice is newer intent than an older live Scan.
     lastManualSelectionRef.current = Date.now(); manualSelectionRevisionRef.current++;
     setSelectedId(id);
     setCameraRequest(previous => nextCameraRequest(previous, intent));
@@ -578,7 +657,7 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
     if (currentTree.nodes.get(id)?.kind === 'Barycentre') return;
     if (!isSystemMap && !visibleSchematic?.entries.has(id) && isUnresolved(resolution)) setNotice(orbitResolutionText(resolution, name => shortName(name, systemName)));
   }, []);
-  /** Issue #178 C: say when a barycentre's bodies could not all be framed. */
+  /** Say when a barycentre's bodies could not all be framed. */
   const reportGroupFrame = useCallback((_id: number, { framed, total }: { framed: number; total: number }) => {
     if (framed === 0) setNotice(total === 0
       ? 'No scanned bodies are known to orbit this barycentre, so the camera did not move.'
@@ -642,8 +721,10 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
       if (changed) {
         snapshotRef.current = loaded;
         setSystem(loaded);
-        const candidate = loaded.bodies.find(body => body.kind === 'Planet')
-          ?? loaded.bodies.find(body => body.kind === 'Star') ?? loaded.bodies[0];
+        // A community-only system has no journal bodies; start on a Spansh one.
+        const pool = loaded.bodies.length > 0 ? loaded.bodies : loaded.communityBodies ?? [];
+        const candidate = pool.find(body => body.kind === 'Planet')
+          ?? pool.find(body => body.kind === 'Star') ?? pool[0];
         defaultBodyId = candidate?.id ?? null;
         setSelectedId(defaultBodyId);
         setCollapsedBranches({ address: loaded.address, ids: expansionMemory.get(loaded.address) });
@@ -670,20 +751,50 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
     setHistory(h => pushEntry(h, { address: snapshot.address, systemName: snapshot.name, bodyId,
       bodyName: snapshot.bodies.find(body => body.id === bodyId)?.name ?? null, camera: 'inspect', source: 'user' }));
   }, [switchSystem, setHistory]);
+  // DEV-only real-system QA control (absent from production
+  // builds). `scripts/issue-105/real-system-check.mjs` injects exported cached
+  // systems (services/devRealSystems.ts) and drives the real app through these.
+  useEffect(() => {
+    if (!import.meta.env.DEV) return;
+    const target = window as unknown as Record<string, unknown>;
+    target.__orbitographerDev = {
+      open: (address: string) => openSystem(address),
+      focus: (id: number) => selectBody(id),
+      inspect: (id: number) => inspectBody(id),
+      pause: () => setWarp(0),
+      warp: (value: number) => setWarp(value),
+      seek: (utcMs: number) => { setSeekRequest(previous => ({ utcMs, revision: (previous?.revision ?? 0) + 1 })); setSimTime(utcMs); },
+      address: () => snapshotRef.current.address,
+    };
+    return () => { delete target.__orbitographerDev; };
+  }, [openSystem, selectBody, inspectBody]);
 
-  // A manual refresh, the six-second timer, and the Current System button
+  // A manual refresh, the journal watch and its fallback timer, and the Current System button
   // must share the same import rather than racing the SQLite cursor updates.
-  // #178: inspector selection remains independent of #199 discovery fitting.
+  // Inspector selection remains independent of live-scan discovery fitting.
   // Neither automatic operation adds a navigation-history step.
   const selectScannedBody = useCallback((id: number) => {
     setSelectedId(id);
     setCameraRequest(previous => nextCameraRequest(previous, 'scan'));
   }, []);
 
-  const refresh = useCallback((): Promise<boolean> => {
+  // Only a refresh the player asked for (Refresh, Retry, a new
+  // connection) shows progress. The automatic check changes nothing in the masthead,
+  // so the top bar no longer flashes or shifts every few seconds.
+  const showRefreshProgress = useCallback((task: Promise<boolean>) => {
+    const connectionRevision = connectionRevisionRef.current;
+    setLoading(true);
+    void task.finally(() => { if (connectionRevision === connectionRevisionRef.current) setLoading(false); });
+  }, []);
+
+  const refresh = useCallback((options: { quiet?: boolean } = {}): Promise<boolean> => {
     if (!desktop || connectionBusy.current) return Promise.resolve(false);
-    if (refreshInFlightRef.current) return refreshInFlightRef.current;
-    // Issue #178 A: only a session that already caught up (one completed
+    if (refreshInFlightRef.current) {
+      // A Refresh click during an automatic check joins it and shows its progress.
+      if (!options.quiet) showRefreshProgress(refreshInFlightRef.current);
+      return refreshInFlightRef.current;
+    }
+    // Only a session that already caught up (one completed
     // current import) treats a reported Scan as new player activity.
     const primed = sessionPrimedRef.current;
     // A deliberate body choice made while this refresh runs wins (R178 M2).
@@ -694,9 +805,8 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
     const currentConnection = () => connectionRevision === connectionRevisionRef.current;
     const currentSelection = () => navigation.isCurrent(navigationRevision) && !navigation.busy && !locatingRef.current;
     const task = (async (): Promise<boolean> => {
-      setLoading(true);
       try {
-        // Issue #176: committed catalogue changes are published even when this
+        // Committed catalogue changes are published even when this
         // refresh became stale (see importAndPublish); only the follow-up below
         // is skipped then.
         const imported = await importAndPublish(refreshCatalog, currentConnection, catalogPublisher.publish);
@@ -709,7 +819,7 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
           following: !pickedRef.current, currentAddress: snapshot.address, bodyIds: snapshot.bodies.map(body => body.id),
           lastManualSelectionMs: lastManualSelectionRef.current });
         const fitDiscovery = (snapshot: SystemSnapshot) => {
-          // #199 (hotfix): the System Map frames discoveries too; the scene's fitSystem command routes to it.
+          // The System Map frames discoveries too; the scene's fitSystem command routes to it.
           if (manualSelectionRevisionRef.current !== manualRevision || manualCameraRevisionRef.current !== cameraRevision) return;
           const discovery = liveDiscoveryFit({ scan: report?.latestDiscoveryScan, primed,
             following: !pickedRef.current, currentAddress: snapshot.address, bodyIds: snapshot.bodies.map(body => body.id),
@@ -758,7 +868,7 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
               snapshotRef.current = next;
               setSystem(next);
               const previous = selectedRef.current;
-              if (!next.bodies.some(body => body.id === previous)) {
+              if (!snapshotHasBody(next, previous)) {
                 // The selected body vanished on refresh: update the current
                 // history entry rather than adding a navigation step.
                 const replacement = (next.bodies.find(body => body.kind === 'Planet') ?? next.bodies[0])?.id ?? null;
@@ -769,7 +879,7 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
                   : h);
               }
             }
-            // Issue #178 A: still following this live system and no newer
+            // Still following this live system and no newer
             // manual navigation: select the newly scanned planet/moon.
             const scanId = scanned(snapshotRef.current);
             if (scanId !== null && manualSelectionRevisionRef.current === manualRevision) selectScannedBody(scanId);
@@ -780,16 +890,15 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
       } catch (cause) {
         if (currentConnection() && navigation.isCurrent(navigationRevision)) reportError(String(cause));
         return false;
-      } finally {
-        if (currentConnection()) setLoading(false);
       }
     })();
     refreshInFlightRef.current = task;
+    if (!options.quiet) showRefreshProgress(task);
     void task.then(() => {
       if (refreshInFlightRef.current === task) refreshInFlightRef.current = null;
     });
     return task;
-  }, [desktop, navigation, reportError, switchSystem, setHistory, selectScannedBody, catalogPublisher]);
+  }, [desktop, navigation, reportError, switchSystem, setHistory, selectScannedBody, catalogPublisher, showRefreshProgress]);
 
   const goToCurrentSystem = useCallback(async () => {
     if (!desktop || locatingRef.current || connectionBusy.current) return;
@@ -825,8 +934,23 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
   useEffect(() => {
     if (!desktop) return;
     void refresh();
-    const interval = window.setInterval(() => void refresh(), 6000);
-    return () => window.clearInterval(interval);
+    // The native journal watch reports new lines within a fraction of a second; each report
+    // runs the usual quiet incremental import. A report during an import queues one more import after it,
+    // so lines written while the first one read are never left waiting for the fallback.
+    let active = true;
+    let queued = false;
+    const onJournalChange = () => {
+      if (!active) return;
+      const inFlight = refreshInFlightRef.current;
+      if (!inFlight) { void refresh({ quiet: true }); return; }
+      if (queued) return;
+      queued = true;
+      void inFlight.finally(() => { queued = false; if (active) void refresh({ quiet: true }); });
+    };
+    let unlisten: (() => void) | null = null;
+    void subscribeJournalChanges(onJournalChange).then(stop => { if (active) unlisten = stop; else stop(); }, () => { /* fallback refresh only */ });
+    const interval = window.setInterval(() => void refresh({ quiet: true }), JOURNAL_FALLBACK_REFRESH_MS);
+    return () => { active = false; unlisten?.(); window.clearInterval(interval); };
   }, [desktop, refresh]);
 
   // Record-list clicks intentionally differ from sidebar single-click:
@@ -853,7 +977,7 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
       setNotice('The moon host was not itself scanned in the available journals. Its system is open, but its position cannot be located.');
       return;
     }
-    const destinationTree = buildHierarchy(destination);
+    const destinationTree = recordedDataOnly ? buildHierarchy(destination) : buildDrawnHierarchy(destination);
     const resolution = orbitResolution(destinationTree, id, systemAnchorId(destinationTree));
     lastManualSelectionRef.current = Date.now(); manualSelectionRevisionRef.current++;
     setSelectedId(id);
@@ -899,14 +1023,15 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
     }
     if (entry.camera === 'overview') setFitSystemToken(token => token + 1);
     if (entry.bodyId === null) return;
-    if (!snapshot.bodies.some(body => body.id === entry.bodyId)) {
+    if (!snapshotHasBody(snapshot, entry.bodyId)) {
       setNotice((entry.bodyName ?? 'That body') + ' is no longer in this system\u2019s journal data; showing the system instead.');
       return;
     }
     // Restore selection; the camera intent is replayed (focus flies to it),
     // but exact camera poses are not stored.
     if (entry.camera === 'overview') { setSelectedId(entry.bodyId); return; }
-    const destinationTree = snapshot === snapshotRef.current && snapshot.address === tree.address ? tree : buildHierarchy(snapshot);
+    const destinationTree = snapshot === snapshotRef.current && snapshot.address === tree.address ? tree
+      : recordedDataOnly ? buildHierarchy(snapshot) : buildDrawnHierarchy(snapshot);
     const resolution = orbitResolution(destinationTree, entry.bodyId, systemAnchorId(destinationTree));
     // A barycentre focus frames its member bodies, whatever its own orbit (R178 M4).
     const canFly = isSystemMap || destinationTree.nodes.get(entry.bodyId)?.kind === 'Barycentre' || !isUnresolved(resolution)
@@ -925,8 +1050,8 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
   }, [goHistory]);
 
   const selectedSchematic = selected ? schematicLayout?.entries.get(selected.id) : undefined;
-  const counts = useMemo(() => systemBodyCounts(tree), [tree]);
-  const unscannedReferences = useMemo(() => [...tree.nodes.values()].filter(node => node.inferred && node.kind !== 'Barycentre').length, [tree]);
+  const counts = useMemo(() => systemBodyCounts(journalTree), [journalTree]);
+  const unscannedReferences = useMemo(() => [...journalTree.nodes.values()].filter(node => node.inferred && node.kind !== 'Barycentre').length, [journalTree]);
   const collapsedIds = collapsedBranches.address === system.address ? collapsedBranches.ids : expansionMemory.get(system.address);
   const changeCollapsed = useCallback((ids: ReadonlySet<number>) => {
     const address = snapshotRef.current.address;
@@ -934,7 +1059,7 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
     setCollapsedBranches({ address, ids });
   }, [expansionMemory]);
   const toggleRecords = useCallback(() => setRecordsOpen(open => !open), []);
-  // Issue #162 (UI-05): a badge opens Galactic Records at its own leaderboard
+  // A badge opens Galactic Records at its own leaderboard
   // entry. Selection, camera and simulation time are untouched.
   const [recordFocus, setRecordFocus] = useState<{ metric: string; systemAddress: string; bodyId: number; nonce: number } | null>(null);
   const openRecord = useCallback((badge: BodyRecordBadge) => {
@@ -943,7 +1068,10 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
     setRecordsOpen(true);
   }, []);
   // Workspace panel actions (persisted; focus moves to the matching control).
-  const { layout, effective } = workspace;
+  const { layout } = workspace;
+  // Settings takes the inspector slot at the inspector's width (at least 380 px) without touching the saved layout.
+  const textScale = INTERFACE_TEXT_SCALE[useInterfaceTextSize()];
+  const effective = settingsOpen ? effectiveLayout(layoutWithSettings(layout, textScale), workspace.windowWidth) : workspace.effective;
   const focusAfterPanelChange = useRef<PanelSide | null>(null);
   const setPanel = (side: PanelSide, open: boolean) => {
     focusAfterPanelChange.current = side;
@@ -973,6 +1101,19 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
     setDateOpen(false);
   }
 
+  function connectionBusyChanged(busy: boolean) {
+    connectionBusy.current = busy;
+    catalogPublisher.setBusy(busy);
+    // A new data connection starts with its own catch-up import.
+    if (busy) sessionPrimedRef.current = false;
+    if (busy) {
+      navigation.invalidate();
+      connectionRevisionRef.current++;
+      refreshInFlightRef.current = null;
+      setLoading(false);
+    }
+  }
+
   function connectionSaved(next: DataConnection) {
     setConnection(next);
     setSettingsOpen(false);
@@ -982,13 +1123,34 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
     void refresh();
   }
 
+  const closeSettings = () => {
+    if (connectionBusy.current) return;
+    setSettingsOpen(false);
+    settingsButton.current?.focus();
+  };
+  /** Apply the App-owned part of a Settings reset (the display stores are applied by the panel). */
+  function resetPreferences(values: Partial<ViewPreferences>) {
+    if (values.distanceMode !== undefined) setDistanceMode(values.distanceMode);
+    if (values.bodySizeMode !== undefined) setBodySizeMode(values.bodySizeMode);
+    if (values.adaptiveBodyScaling !== undefined) setAdaptiveBodyScaling(values.adaptiveBodyScaling);
+    if (values.adaptiveStrength !== undefined) setAdaptiveStrength(values.adaptiveStrength);
+    if (values.showOrbitLines !== undefined) setShowOrbitLines(values.showOrbitLines);
+    if (values.showBodyLabels !== undefined) setShowBodyLabels(values.showBodyLabels);
+    if (values.showMapBodyLabels !== undefined) setShowMapBodyLabels(values.showMapBodyLabels);
+    if (values.recordedDataOnly !== undefined) setRecordedDataOnly(values.recordedDataOnly);
+    if (values.cameraRotation !== undefined) setCameraRotation(values.cameraRotation);
+    if (values.autoInspectScans !== undefined) setAutoInspectScans(values.autoInspectScans);
+    if (values.recordBadgeMode !== undefined) setRecordBadgeMode(values.recordBadgeMode);
+    if (values.textureQuality !== undefined) setTextureQuality(values.textureQuality);
+  }
+
   const leftMax = maxPanelWidthFor(layout, 'left', workspace.windowWidth);
   // The preview never pushes the inspector's data out of reach.
   const previewMax = Math.max(PREVIEW_LIMITS.min, Math.min(PREVIEW_LIMITS.max, workspace.windowHeight - 380));
   const previewShown = Math.min(layout.previewHeight, previewMax);
   const rightMax = maxPanelWidthFor(layout, 'right', workspace.windowWidth);
   const selectedBadges = selected ? sortBadges(badgesByBody.get(selected.id) ?? []) : [];
-  const sections = report ? [...report.sections].sort((a, b) => sectionRank(a.title) - sectionRank(b.title)) : [];
+  const sections = timedReport ? [...timedReport.sections].sort((a, b) => sectionRank(a.title) - sectionRank(b.title)) : [];
 
   return <div className="shell">
     <Masthead desktop={desktop}
@@ -1001,14 +1163,17 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
       current={{ locating: locatingCurrent, onGo: () => void goToCurrentSystem() }}
       picker={{ activeAddress, activeName: system.name, catalogRevision, discoveryThresholds,
         onDiscoveryThresholds: saveDiscoveryThresholds, onSelect: address => void openSystem(address) }}
+      spansh={communityEnabled ? { viewing: system, onOpen: address => void openSystem(address) } : undefined}
       toast={{ error, notice, loading, onRetry: () => void refresh(), onDismiss: dismissStatus }}
-      status={{ totalSystemCount, loading, onRefresh: () => void refresh(), onSettings: () => setSettingsOpen(true) }}
+      status={{ totalSystemCount, loading, onRefresh: () => void refresh() }}
+      settings={{ open: settingsOpen, buttonRef: settingsButton, onToggle: () => { if (settingsOpen) closeSettings(); else setSettingsOpen(true); } }}
       layout={{
         leftOpen: layout.left.open, rightOpen: layout.right.open, focusMode: isFocusMode(layout),
         onToggleLeft: () => setPanel('left', !layout.left.open),
-        onToggleRight: () => setPanel('right', !layout.right.open),
-        onFocusMode: () => workspace.update(toggleFocusMode),
-        onReset: () => workspace.update(() => resetWorkspaceLayout())
+        // Layout commands act on the real panels: they first give the slot back to the inspector.
+        onToggleRight: () => { if (settingsOpen) closeSettings(); else setPanel('right', !layout.right.open); },
+        onFocusMode: () => { if (settingsOpen) closeSettings(); workspace.update(toggleFocusMode); },
+        onReset: () => { if (settingsOpen) closeSettings(); workspace.update(() => resetWorkspaceLayout()); }
       }}/>
 
     <div className={'workspace' + (effective.leftOpen ? '' : ' explorer-collapsed') + (effective.rightOpen ? '' : ' inspector-collapsed')}
@@ -1026,7 +1191,8 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
               aria-label="Hide system explorer" data-tooltip="Hide system explorer (the orrery takes the space)"><CollapseLeftIcon /></button>
           </div>
           <SystemOverview system={system} counts={counts} synthetic={!!demoByAddress(activeAddress)}
-            unscannedReferences={unscannedReferences} recordsOpen={recordsOpen} onToggleRecords={toggleRecords}/>
+            unscannedReferences={unscannedReferences} recordsOpen={recordsOpen} onToggleRecords={toggleRecords}
+            communityFetch={communityFetch}/>
           {schematicLayout && <details className="schematic-note" data-schematic-view={recordedDataOnly ? 'recorded' : 'illustrated'}>
             <summary><span className="status-glyph" aria-hidden="true">◇</span>
               <strong>{recordedDataOnly ? 'Recorded Data Only' : 'Schematic orbits'}</strong>
@@ -1083,25 +1249,14 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
               <OrientationIcon />
               <span>Reset orientation</span>
             </button>}
-            {/* M5 Package B: Nebulae sits immediately left of View Settings. */}
+            {/* Overlays (orrery only), left of Nebulae. */}
+            {!isSystemMap && <OverlaysPanel open={overlaysPanel} onOpenChange={setOverlaysPanel} tree={journalTree} selectedId={selectedId}
+              report={overlayReport} distanceMode={distanceMode} bodySizeMode={bodySizeMode} adaptiveBodyScaling={adaptiveBodyScaling}/>}
+            {/* M5 Package B: Nebulae panel; View Settings became the Settings panel in the right-hand slot. */}
             <NebulaPanel open={nebulaPanel} onOpenChange={setNebulaPanel} state={nebulaState}
               systemName={system.name} galacticSky={skyView.mode === 'galactic'}
               markers={nebulaMarkers} onMarkers={setNebulaMarkers}/>
-            <ViewSettings distanceMode={distanceMode} systemMap={isSystemMap} onDistanceMode={setDistanceMode}
-              bodySizeMode={bodySizeMode} onBodySizeMode={setBodySizeMode}
-              adaptiveBodyScaling={adaptiveBodyScaling} onAdaptiveBodyScaling={setAdaptiveBodyScaling}
-              adaptiveStrength={adaptiveStrength} onAdaptiveStrength={setAdaptiveStrength}
-              showOrbitLines={showOrbitLines} onShowOrbitLines={setShowOrbitLines}
-              showBodyLabels={showActiveBodyLabels} onShowBodyLabels={isSystemMap ? setShowMapBodyLabels : setShowBodyLabels}
-              cameraRotation={cameraRotation} onCameraRotation={setCameraRotation}
-              recordedDataOnly={recordedDataOnly} onRecordedDataOnly={setRecordedDataOnly}
-              autoInspectScans={autoInspectScans} onAutoInspectScans={setAutoInspectScans}
-              recordBadgeMode={recordBadgeMode} onRecordBadgeMode={setRecordBadgeMode}
-              textureQuality={textureQuality} onTextureQuality={setTextureQuality}
-              highQualityAvailable={m3PreviewAvailable}
-              skyLegend={skyDisclosure.legend} skyNote={skyDisclosure.note}
-              orientation={orientation}
-              interactionsShown={!isSystemMap && stellarInteractions && surfaceMode !== 'minimal' && interactionScreen.illustrated.length > 0} />
+
           </div>
         </div>
         <OrreryScene tree={tree} workspaceView={workspaceView} schematicLayout={visibleSchematic} estimatedLighting={!recordedDataOnly} selectedId={selectedId} warp={warp}
@@ -1114,7 +1269,7 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
           onSelect={selectBody} onCameraInteraction={noteCameraInteraction} onGroupFrame={reportGroupFrame} onTime={setSimTime} onTimeLimit={() => {
             setWarp(0);
             setNotice('Simulation paused at the supported Elite calendar limit (year 99999). Seek to an earlier date or select Now.');
-          }} onEnvironmentFit={setEnvironmentFits}
+          }} onEnvironmentFit={setEnvironmentFits} onOverlayReport={setOverlayReport} analysisTree={journalTree}
           galacticContext={galacticContext} skyLayers={skyLayers} skyLayersFor={system.address}/>
         {/* M5 Package B (ORR-071/078): no persistent viewport status/legend
             strip. Scale, sky, plane-orientation and interaction disclosures
@@ -1130,12 +1285,12 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
           onNow={() => setResetTimeToken(token => token + 1)}/>
       </main>
 
-      <aside className={'inspector panel' + (effective.rightOpen ? '' : ' is-collapsed')} aria-label="Body inspector">
+      <aside className={'inspector panel' + (effective.rightOpen ? '' : ' is-collapsed') + (settingsOpen ? ' settings-open' : '')} aria-label={settingsOpen ? 'Settings' : 'Body inspector'}>
         {!effective.rightOpen && <div className="panel-rail">
           <button ref={inspectorRestore} type="button" className="tool-button rail-button" onClick={() => setPanel('right', true)}
             aria-label="Show body inspector" data-tooltip="Show body inspector"><PanelRightIcon /></button>
         </div>}
-        {effective.rightOpen && <PanelResizer side="right" label="Resize body inspector" width={effective.right}
+        {effective.rightOpen && !settingsOpen && <PanelResizer side="right" label="Resize body inspector" width={effective.right}
           min={PANEL_LIMITS.right.min} max={rightMax}
           onLive={width => liveWidth('right', width)}
           onCommit={width => workspace.update(current => resizePanel(current, 'right', width))}
@@ -1145,7 +1300,28 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
             return next !== null;
           }}
           onReset={() => workspace.update(current => resizePanel(current, 'right', PANEL_LIMITS.right.default))}/>}
-        <div className="panel-content" inert={!effective.rightOpen}>
+        {settingsOpen && <div className="panel-content settings-host">
+          <SettingsPanel distanceMode={distanceMode} systemMap={isSystemMap} onDistanceMode={setDistanceMode}
+            onCommunityDataChanged={reloadForCommunityData}
+            bodySizeMode={bodySizeMode} onBodySizeMode={setBodySizeMode}
+            adaptiveBodyScaling={adaptiveBodyScaling} onAdaptiveBodyScaling={setAdaptiveBodyScaling}
+            adaptiveStrength={adaptiveStrength} onAdaptiveStrength={setAdaptiveStrength}
+            showOrbitLines={showOrbitLines} onShowOrbitLines={setShowOrbitLines}
+            showBodyLabels={showActiveBodyLabels} onShowBodyLabels={isSystemMap ? setShowMapBodyLabels : setShowBodyLabels}
+            cameraRotation={cameraRotation} onCameraRotation={setCameraRotation}
+            recordedDataOnly={recordedDataOnly} onRecordedDataOnly={setRecordedDataOnly}
+            autoInspectScans={autoInspectScans} onAutoInspectScans={setAutoInspectScans}
+            recordBadgeMode={recordBadgeMode} onRecordBadgeMode={setRecordBadgeMode}
+            textureQuality={textureQuality} onTextureQuality={setTextureQuality}
+            highQualityAvailable={m3PreviewAvailable}
+            skyLegend={skyDisclosure.legend} skyNote={skyDisclosure.note}
+            orientation={orientation}
+            interactionsShown={!isSystemMap && stellarInteractions && surfaceMode !== 'minimal' && interactionScreen.illustrated.length > 0}
+            connection={connection} onConnectionSaved={connectionSaved}
+            onConnectionBusyChange={connectionBusyChanged}
+            onResetPreferences={resetPreferences} onClose={closeSettings} />
+        </div>}
+        <div className="panel-content inspector-content" inert={!effective.rightOpen || settingsOpen}>
           <div className="panel-header inspector-title-row">
             <h2 className="panel-title">Body inspector</h2>
             <button ref={inspectorCollapse} type="button" className="tool-button" onClick={() => setPanel('right', false)}
@@ -1154,7 +1330,7 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
           {selected && appearance ? <>
             <div className="body-hero">
               <BodyPreview3D body={selected} lightingTree={tree} estimatedLighting={!recordedDataOnly} systemAddress={tree.address}
-                surfaceMode={surfaceMode} simTime={simTime} warp={warp} suspended={!effective.rightOpen}
+                surfaceMode={surfaceMode} simTime={simTime} warp={warp} suspended={!effective.rightOpen || settingsOpen}
                 orreryEnvironmentFit={environmentFits[selected.id]}
                 onFocusBody={() => selectBody(selected.id)}
                 focusLabel={selected.kind === 'Barycentre' ? 'Frame the bodies orbiting ' + selectedDesignation!.short : undefined} />
@@ -1198,7 +1374,12 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
               }}
               onReset={() => workspace.update(current => resizePreview(current, PREVIEW_LIMITS.default))}/>
             <div className="inspector-scroll">
+              <p className="sr-only" role="status" aria-live="polite" data-inspector-reorder-status>{reorder.announcement}</p>
+              {/* Menus fill each column top to bottom, then the next column (CSS
+                  multi-column over one flex stack, so `order` still applies); notes stay below, full width. */}
               <div className="inspector-grid">
+                <div className="inspector-columns">
+                <div className="inspector-stack" ref={reorder.gridRef}>
                 {selectedBadges.length>0 && <details className="inspector-group body-record-details span-half" {...disclosure(scope, sectionId.records, false)}>
                   <summary>My Galactic Records
                     <span className="inspector-count">{selectedBadges.length} top-ten {selectedBadges.length === 1 ? 'ranking' : 'rankings'}</span>
@@ -1226,7 +1407,7 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
                   editable={desktop && !demoByAddress(system.address)}
                   disclosure={disclosure(scope, sectionId.gggEvidence, false)}
                   onChanged={() => {
-                    // Issue #102: reload the exact committed snapshot so discovery
+                    // Reload the exact committed snapshot so discovery
                     // matches, highlights, Contents and the giant's map follow the
                     // edit. Only the latest reload for the still-displayed system wins.
                     const address = system.address, ticket = ++observationReload.current;
@@ -1237,10 +1418,13 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
                       setSystem(next);
                     });
                   }}/>
-                <div className="span-full"><BodyModelDetails body={selected} tree={tree} surfaceMode={surfaceMode} simTime={simTime}
+                {/* Inspector menus are all single grid cells: the grid adds columns as the pane widens
+                    (owner, 2026-12-17). `inspector-flow` wrappers vanish from layout (display: contents). */}
+                <div className="inspector-flow"><BodyCommunityDetails body={selected} /></div>
+                <div className="inspector-flow"><BodyModelDetails body={selected} tree={tree} surfaceMode={surfaceMode} simTime={simTime}
                   orreryEnvironmentFit={environmentFits[selected.id]} estimatedLighting={!recordedDataOnly}
                   disclosure={disclosure(scope, sectionId.modelNotes, false)}/></div>
-                <details className="inspector-group encounter-panel span-full" {...disclosure('system', sectionId.encounters, false)}>
+                <details className="inspector-group encounter-panel" {...disclosure('system', sectionId.encounters, false)}>
                   <summary>Encounter forecast<span className="inspector-count">System-wide</span></summary>
                   <div className="encounter-content">
                     <p>Predict geometric overlaps along the recorded orbits.
@@ -1449,12 +1633,17 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
                       <p>Select a look-ahead interval, then scan this system on demand.</p>}
                   </div>
                 </details>
-                {selectedInteractions.map(assessment => <div className="span-full" key={assessment.key}><InteractionPanel tree={tree}
+                {selectedInteractions.map(assessment => <div className="inspector-flow" key={assessment.key}><InteractionPanel tree={tree}
                   assessment={assessment} utcMs={simTime} enabled={stellarInteractions}
                   physicalScale={distanceMode === 'linear' && bodySizeMode === 'real' && !adaptiveBodyScaling}
                   disclosure={disclosure(scope, sectionId.interactions, false)} /></div>)}
+                {/* Journal tree only, like interaction screening (never Spansh-only bodies). */}
+                {journalTree.nodes.has(selected.id) && selected.kind !== 'Unknown' && <div className="inspector-flow"><GravityZonesPanel tree={journalTree} bodyId={selected.id} utcMs={simTime}
+                  disclosure={disclosure(scope, sectionId.gravity, false)} /></div>}
+                {journalTree.nodes.has(selected.id) && <div className="inspector-flow"><HabitableZonePanel tree={journalTree} bodyId={selected.id} utcMs={simTime}
+                  disclosure={disclosure(scope, sectionId.habitableZone, false)} /></div>}
                 {selectedDiscoveryGroups.map(({ group, items }) =>
-                  <details key={group} className="inspector-group span-full" {...disclosure(scope, sectionId.discovery(group), true)}>
+                  <details key={group} className="inspector-group" {...disclosure(scope, sectionId.discovery(group), true)}>
                     <summary>{group}<span className="inspector-count">{items.length}</span></summary>
                     <ul className="inspector-discoveries">
                       {items.map(item => <li key={item.key}><strong>{item.title}</strong><small>{item.detail}</small>
@@ -1462,23 +1651,26 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
                       </li>)}
                     </ul>
                   </details>)}
-                {discovery.error && <p className="records-error span-full" role="status">{discovery.error}</p>}
                 {sections.map(section => <details
-                  key={section.title} className={'inspector-group span-' + sectionSpan(section.title, section.facts.length)}
+                  key={section.title} className="inspector-group"
                   data-section={section.title}
                   {...disclosure(scope, sectionId.report(section.title),
                     section.title === 'PHYSICAL CHARACTERISTICS' || section.title === 'ENVIRONMENT & SURFACE' || section.title === 'ORBITAL MECHANICS')}>
-                  <summary>{sectionTitle(section.title)}<span className="inspector-count">{section.facts.length}</span></summary>
+                  <summary>{sectionTitle(section.title)}<span className="inspector-count">{section.facts.length || ''}</span></summary>
                   <div className="inspector-group-content">{section.facts.map((row, rowIndex) =>
                     <Detail key={row.label + rowIndex} name={row.label}
                       value={row.value} note={row.note}/>)}
+                    {section.derived && section.derived.length > 0 && <DerivedFormulas rows={section.derived} />}
                   </div>
                 </details>)}
-                <details className="inspector-group raw-journal span-full" {...disclosure(scope, sectionId.rawJournal, false)}>
+                <details className="inspector-group raw-journal" {...disclosure(scope, sectionId.rawJournal, false)}>
                   <summary>Raw cached journal fields</summary>
                   <p>Exact stored source fields and imported observations. May contain partial scans.</p>
                   <pre>{JSON.stringify(selected.scan, null, 2)}</pre>
                 </details>
+                </div>
+                </div>
+                {discovery.error && <p className="records-error span-full" role="status">{discovery.error}</p>}
                 {isAsteroidBeltCluster(selected) && <div className="data-note span-full" data-belt-note>
                   <span className="status-glyph" aria-hidden="true">ⓘ</span>
                   <span>Belt particles are illustrative within the recorded radii; cluster locations are not individually known.</span>
@@ -1488,6 +1680,8 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
                   <span>Early prototype. Rendered texture is an original artistic approximation.
                     Orbital angle/epoch conventions remain provisional: orientation and phase are not yet validated against observed in-game positions.</span>
                 </div>
+                {reorder.indicator && <div className="inspector-drop-indicator" data-drop-indicator aria-hidden="true"
+                  style={{ left: reorder.indicator.left, top: reorder.indicator.top, width: reorder.indicator.width, height: reorder.indicator.height }}/>}
               </div>
             </div>
           </> : <div className="inspector-placeholder">Select a celestial body to inspect its properties.</div>}
@@ -1524,18 +1718,5 @@ export function App({ initialConnection }: { initialConnection: DataConnection |
       </div>
     </div>}
 
-    {settingsOpen && <DataConnectionDialog connection={connection} onSaved={connectionSaved}
-      onClose={() => setSettingsOpen(false)} onBusyChange={busy => {
-        connectionBusy.current = busy;
-        catalogPublisher.setBusy(busy);
-        // A new data connection starts with its own catch-up import (#178 A).
-        if (busy) sessionPrimedRef.current = false;
-        if (busy) {
-          navigation.invalidate();
-          connectionRevisionRef.current++;
-          refreshInFlightRef.current = null;
-          setLoading(false);
-        }
-      }} />}
   </div>;
 }

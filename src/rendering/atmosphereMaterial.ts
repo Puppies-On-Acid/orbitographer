@@ -127,6 +127,10 @@ export interface AtmosphereShell {
   transport: { dense: boolean; atmosphere: ReturnType<typeof createAtmosphereUniforms>; lights: ReturnType<typeof createPhysicalLightUniforms> };
   updateLights: LightWriter;
   enableOverlap(): { use(bodies: readonly OverlapBody[], order: number, gap?: number): void };
+  /** Render order and gap of the depth-ranked overlap draws, or null while the
+   * shell uses its ordinary draw. A foreign ring seen through this gas is
+   * composited directly after it (see atmosphereRingCompositing.ts). */
+  layer(): { order: number; gap: number } | null;
   dispose(): void;
 }
 
@@ -155,6 +159,7 @@ export function createAtmosphereShell(optics: AtmosphereOptics, aerosol: Aerosol
   const atmosphere = createAtmosphereUniforms(optics, outer);
   configureAtmosphericDetail(material, atmosphere, aerosol);
   let overlap: ReturnType<typeof createAtmosphereOverlapUniforms> | null = null;
+  let layered: { order: number; gap: number } | null = null;
   const prepareShell = (shader: THREE.WebGLProgramParametersWithUniforms, layer: 'ordinary' | 'emission' | 'transmission') => {
     const overlapUniforms = layer === 'ordinary' ? null : overlap;
     const extinctionOnly = layer === 'transmission';
@@ -264,9 +269,11 @@ export function createAtmosphereShell(optics: AtmosphereOptics, aerosol: Aerosol
         extinction.visible = scatter.visible = affected;
         scatter.renderOrder = order;
         extinction.renderOrder = order - gap;
+        layered = affected ? { order, gap } : null;
         writeOverlapUniforms(uniforms, bodies);
       } };
     },
+    layer: () => layered,
     updateLights: (set, rotation = null, extraFloor = 0) => writePhysicalLights(lights, set, rotation, extraFloor),
     dispose() {
       mesh.removeFromParent();

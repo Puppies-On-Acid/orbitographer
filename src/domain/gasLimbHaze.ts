@@ -7,7 +7,7 @@ import { GAS_CLASS_PHYSICS } from './gasGiantPhysics.ts';
 import type { GasColumnOptics, GasGiantFacts } from './gasGiantPhysics.ts';
 
 /**
- * Issue #102 limb-haze remediation (owner acceptance 2026-12-06: "the haze
+ * "the haze
  * around the planetary limb looks more glossy than anything else; the haze on
  * terrestrial planets looks much more convincing").
  *

@@ -8,7 +8,7 @@
  * - `focus`: select the body and run the established smooth fly-to, then
  *   centre on and follow it (sidebar double-click, the Focus action/F key,
  *   clicking the inspector preview, picking in the 3D scene, encounter jumps).
- * - `scan` (Issue #178): an automatic selection of a newly scanned planet or
+ * - `scan`: an automatic selection of a newly scanned planet or
  *   moon. The body is selected and the inspector updated, but the camera
  *   pose, any follow and any flight are left exactly as they are; unlike
  *   `inspect`, an existing follow of another body is NOT released.
@@ -51,7 +51,7 @@ export interface SceneCommandRequest extends SceneSelection {
 interface SceneCommandActions {
   select(id: number | null): void;
   inspect(id: number | null): void;
-  /** Issue #178: selection only; camera, follow and flight untouched. */
+  /** Selection only; camera, follow and flight untouched. */
   observe(id: number | null): void;
   fitSystem(): void;
   resetNow(): void;

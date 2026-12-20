@@ -136,7 +136,7 @@ function fakeRenderer(calls: string[], control = { ready: true, signalled: true 
   } as unknown as THREE.WebGLRenderer;
 }
 
-test('Issue #102: the one-time bake program preparation waits for its own gate, never for a stripe (frame) permit', async () => {
+test('The one-time bake program preparation waits for its own gate, never for a stripe (frame) permit', async () => {
   const waitFor = async (condition: () => boolean) => {
     for (let i = 0; i < 200 && !condition(); i++) await new Promise(resolve => setTimeout(resolve, 0));
   };
@@ -174,7 +174,7 @@ test('Issue #102: the one-time bake program preparation waits for its own gate, 
   await ready.dispose();
 });
 
-test('Issue #102 (C-R13 F1/F2): uploads are held only while the compile submission is processed; an abort ends the wait', async () => {
+test('Uploads are held only while the compile submission is processed; an abort ends the wait', async () => {
   const until = async (condition: () => boolean) => {
     for (let i = 0; i < 400 && !condition(); i++) await new Promise(resolve => setTimeout(resolve, 0));
     assert.ok(condition());

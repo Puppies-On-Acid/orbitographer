@@ -59,12 +59,13 @@ test('crossing veil restrains every disk layer and is removed when not crossing'
   const effects = createStellarEffects(recipe!);
   const shaders: THREE.WebGLProgramParametersWithUniforms[] = [];
   effects.group.traverse(o => {
-    if (!(o instanceof THREE.Mesh) || !(o.material as THREE.Material).customProgramCacheKey().startsWith('young-environment-3:')) return;
+    if (!(o instanceof THREE.Mesh) || !(o.material as THREE.Material).customProgramCacheKey().startsWith('young-environment-11:')) return;
     const key = (o.material as THREE.Material).customProgramCacheKey();
     if (/funnel|spot|outflow/.test(key)) return;
     const shader = { uniforms: {}, vertexShader: THREE.ShaderLib.basic.vertexShader, fragmentShader: THREE.ShaderLib.basic.fragmentShader } as THREE.WebGLProgramParametersWithUniforms;
     (o.material as THREE.Material).onBeforeCompile(shader, {} as THREE.WebGLRenderer);
-    assert.ok(shader.fragmentShader.includes('diffuseColor.a *= diskVeil;'), key);
+    // Third pass A1: the veil scales coverage (emission and absorption alike).
+    assert.ok(shader.fragmentShader.includes('coverage *= diffuseColor.a * diskVeil;'), key);
     shaders.push(shader);
   });
   assert.ok(shaders.length >= 6, 'lower, mid, upper, gas, wall and rim layers');
@@ -82,7 +83,8 @@ test('orrery allows crossing only in LOG/EXAG and strengthens only orbit paths t
   assert.match(scene, /crossingDisks\.some\(disk => Math\.abs\(lineCenter\.distanceTo\(disk\.center\) - ring\.radius\) < disk\.radius\)/);
   assert.match(scene, /line\.renderOrder = crossed \? 7 : 0;\s*material\.opacity = crossed \? Math\.min\(0\.85, material\.userData\.baseOpacity \* ORBIT_CROSSING_LINE_GAIN\) : material\.userData\.baseOpacity/);
   // Companion room is always applied (shared domain rule used by the scene).
-  assert.match(scene, /environmentRoom\(tree, id, item\.body\.scale\.x, modeRef\.current, limits, starPositions, displayName\)/);
+  // Item 13: attached atmospheres/winds use the stagnation/Roche fraction; disks/dust keep the 45 % rule.
+  assert.match(scene, /environmentRoom\(tree, id, item\.body\.scale\.x, modeRef\.current, limits, starPositions, displayName,\s*attached \? otherId => attachedRoomFraction\(tree, id, otherId, clock\) : undefined\)/);
   const room = readFileSync(new URL('../src/domain/environmentRoom.ts', import.meta.url), 'utf8');
   assert.match(room, /companion: Number\.isFinite\(companion\) \? companion \/ displayed : null/);
 });

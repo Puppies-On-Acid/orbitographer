@@ -9,7 +9,7 @@ type Bake = { pixels: Uint8Array; milliseconds: number };
 /** One map per distinct bake spec. Since gas-families-4 a spec is per body
  * (journal-driven scales + identity seed), so the orrery and the inspector
  * share a body's map, while different bodies rarely do. */
-/** Issue #102: styled specs live in the gas-layers-3 namespace, Package B
+/** Styled specs live in the gas-layers-3 namespace, Package B
  * layered specs (no style) in gas-layers-2, legacy specs keep gas-families-4;
  * old maps are never mistaken for new ones. */
 export const gasTextureKey = (recipe: Pick<GasRecipe, 'bake'>) => gasSpecArtVersion(recipe.bake) + ':' + gasSpecKey(recipe.bake);

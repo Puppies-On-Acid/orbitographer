@@ -35,7 +35,8 @@ export interface SystemBodyCounts { stars: number; planets: number; moons: numbe
 export function systemBodyCounts(tree: BodyTree): SystemBodyCounts {
   const counts: SystemBodyCounts = { stars: 0, planets: 0, moons: 0 };
   for (const node of tree.nodes.values()) {
-    if (node.inferred) continue;
+    // Counts are journal-only, whichever tree is passed.
+    if (node.inferred || node.communityOnly) continue;
     const category = bodyCategory(node, tree.nodes);
     if (category === 'star') counts.stars++;
     else if (category === 'planet') counts.planets++;

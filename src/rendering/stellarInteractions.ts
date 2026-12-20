@@ -1,5 +1,7 @@
 import * as THREE from 'three';
-import { instantaneousInteraction, periastronEnvelope } from '../domain/binaryInteraction.ts';
+import { blackbodyChromaticity } from '../domain/stellarColor.ts';
+import { causalTransport, STREAM_HISTORY_SAMPLES } from '../domain/interactionTransport.ts';
+import type { CausalTransport } from '../domain/interactionTransport.ts';
 import type { AccretorKind, BinaryInteractionAssessment, InteractionVisualPlan, SystemInteractionScreen } from '../domain/binaryInteraction.ts';
 import { blackbodyVisibleResponse } from '../domain/stellarRadiometry.ts';
 import type { BodyTree } from '../domain/types.ts';
@@ -24,7 +26,7 @@ import { fnv1a32 } from '../domain/seededRandom.ts';
  * lens and shadow are untouched (the disk draws over the lensed sky and is
  * hidden behind the opaque shadow sphere).
  */
-export const STELLAR_INTERACTIONS_VERSION = 'stellar-interactions-3';
+export const STELLAR_INTERACTIONS_VERSION = 'stellar-interactions-5';
 /** M5 Package C: stream centreline samples after spline resampling. */
 export const STREAM_SAMPLES = 200;
 /** Noise units per stream length along the flow; the advection phase wraps at
@@ -32,7 +34,8 @@ export const STREAM_SAMPLES = 200;
 const STREAM_NOISE_FREQUENCY = 9;
 
 /** Authored display widths (fraction of separation); not measured stream widths. */
-const STREAM_WIDTH = { start: 0.026, end: 0.009 } as const;
+// Item 14 (owner review): a narrow nozzle at L1 that WIDENS downstream (never the reverse).
+const STREAM_WIDTH = { start: 0.007, end: 0.024 } as const;
 const WIND_WIDTH = { start: 0.11, end: 0.02 } as const;
 /** Displayed disk must clear the displayed accretor by this factor. */
 const DISK_CLEARANCE = 1.8;
@@ -55,6 +58,20 @@ const DISK_STYLE: Readonly<Record<Exclude<AccretorKind, 'star'>, DiskStyle>> = {
   'neutron-star': { hot: [0.74, 0.84, 1.0], warm: [0.92, 0.72, 0.62], intensity: 0.8, innerFactor: 3.0 },
   'white-dwarf': { hot: [0.95, 0.96, 1.0], warm: [1.0, 0.62, 0.36], intensity: 0.62, innerFactor: 1.15 }
 };
+
+/**
+ * Item 14: display colour ramp of an accretion disk, T(r) = T_in (r / r_in)^-3/4 across the drawn
+ * annulus (outer edge ~ 6 x inner), through the blackbody chromaticity table (item 8). T_in is an
+ * illustrative display temperature per accretor kind (no gas temperature is recorded).
+ */
+export function diskTemperatureRamp(accretor: Exclude<AccretorKind, 'star'>): THREE.Vector3[] {
+  const tInner = accretor === 'white-dwarf' ? 30000 : accretor === 'neutron-star' ? 40000 : 45000;
+  return Array.from({ length: 8 }, (_, i) => {
+    const T = tInner * Math.pow(1 + 5 * i / 7, -0.75);
+    const c = blackbodyChromaticity(T);
+    return new THREE.Vector3(c[0], c[1], c[2]);
+  });
+}
 
 export interface InteractionBodyView { position: THREE.Vector3; radius: number; visible: boolean }
 export interface InteractionFrame {
@@ -316,6 +333,15 @@ const streamVertex = `
   }`;
 const streamFragment = `
   uniform vec3 uStart, uEnd; uniform float uIntensity, uFlow, uDetail, uFilament, uFadeEnd, uCut, uSeed;
+  // Issue #105 causal transport: launch weight at the retarded time of each stream coordinate.
+  uniform float uLaunch[${STREAM_HISTORY_SAMPLES}];
+  float launchAt(float s) {
+    float f = clamp(s, 0.0, 1.0) * ${(STREAM_HISTORY_SAMPLES - 1).toFixed(1)};
+    int i = int(min(floor(f), ${(STREAM_HISTORY_SAMPLES - 2).toFixed(1)}));
+    float a = 0.0, b = 0.0;
+    for (int k = 0; k < ${STREAM_HISTORY_SAMPLES}; k++) { if (k == i) a = uLaunch[k]; if (k == i + 1) b = uLaunch[k]; }
+    return mix(a, b, f - float(i));
+  }
   varying float vAlong; varying float vAround; varying vec3 vNormal; varying vec3 vView;
   ${GLSL_SMOOTH_NOISE}
   void main() {
@@ -335,20 +361,35 @@ const streamFragment = `
     float strands = volNoiseS(vec3(ring * 2.2 + uSeed * 1.7, s + 11.0));
     float density = (0.62 + 0.55 * smoothstep(0.28, 0.8, clumps)) * mix(1.0, 0.55 + 0.75 * smoothstep(0.3, 0.85, strands), uFilament);
     float structure = mix(0.85, density, uDetail);
-    // Gas brightens slightly as it falls deeper into the accretor's potential.
-    vec3 color = mix(uStart, uEnd, smoothstep(0.25, 1.0, vAlong)) * (0.9 + 0.2 * vAlong);
-    gl_FragColor = vec4(color, clamp(core * ends * structure * uIntensity, 0.0, 1.0));
+    // Gas heats and brightens as it falls deeper into the accretor's potential (item 14).
+    vec3 color = mix(uStart, uEnd, smoothstep(0.25, 1.0, vAlong)) * (0.7 + 0.6 * smoothstep(0.0, 1.0, vAlong));
+    float a = clamp(core * ends * structure * uIntensity * launchAt((vAlong - uCut) / max(1.0 - uCut, 1e-3)), 0.0, 0.85);
+    // Absorb-then-emit (premultiplied): translucent clumpy gas, no saturated core, no colour fringing.
+    gl_FragColor = vec4(min(color, vec3(1.0)) * a, a * 0.55);
   }`;
 const diskVertex = `
-  varying vec2 vLocal; varying float vFacing;
+  varying vec2 vLocal; varying float vFacing; varying vec3 vToCamera;
   void main() {
     vLocal = position.xy;
+    // Item 4/14: direction to the camera in the disk's own frame (relativistic beaming).
+    vToCamera = normalize((inverse(modelMatrix) * vec4(cameraPosition, 1.0)).xyz - position);
     vec4 view = modelViewMatrix * vec4(position, 1.0);
     vFacing = abs(dot(normalize(normalMatrix * vec3(0.0, 0.0, 1.0)), normalize(-view.xyz)));
     gl_Position = projectionMatrix * view;
   }`;
 const diskFragment = `
   uniform vec3 uHot, uWarm; uniform float uInner, uOuter, uMu, uPhaseA, uPhaseB, uBlend, uDetail, uIntensity, uHotAngle, uHotspot, uSeed, uFlowSense;
+  // Item 14: emissive T ~ r^-3/4 profile through the item 8 blackbody table (8 samples, inner -> outer).
+  uniform vec3 uRamp[8];
+  // Black-hole disks (uDoppler > 0): illustrative relativistic beaming and gravitational dimming.
+  uniform float uDoppler;
+  varying vec3 vToCamera;
+  vec3 rampAt(float x) {
+    float f = clamp(x, 0.0, 1.0) * 7.0; int i = int(min(floor(f), 6.0));
+    vec3 a = uRamp[0], b = uRamp[1];
+    for (int k = 0; k < 7; k++) if (k == i) { a = uRamp[k]; b = uRamp[k + 1]; }
+    return mix(a, b, f - float(i));
+  }
   varying vec2 vLocal; varying float vFacing;
   ${GLSL_SMOOTH_NOISE}
   float streaks(float r, float theta, float phase) {
@@ -372,12 +413,15 @@ const diskFragment = `
     // normalised over the drawn annulus so EXAG inner gaps keep a hot rim.
     float x = clamp((r - uInner) / max(uOuter - uInner, 1e-6), 0.0, 1.0);
     float heat = pow(1.0 - x, 1.6);
-    vec3 color = mix(uWarm, uHot, smoothstep(0.15, 0.85, heat));
+    vec3 color = rampAt(x);
     // Two crossfaded phase windows keep the shear bounded at any UTC.
     float pattern = mix(streaks(r, theta, uPhaseA), streaks(r, theta, uPhaseB), uBlend);
-    // Faint two-armed tidal spiral, stationary in the binary frame.
-    float tidal = 0.94 + 0.06 * cos(2.0 * theta + 6.0 * log(r));
-    float detail = mix(0.75, pattern * tidal, uDetail);
+    // Item 14: two dominant tidal spiral arms, stationary in the binary frame.
+    float tidal = 0.78 + 0.22 * smoothstep(-0.4, 1.0, cos(2.0 * theta + 6.0 * log(r)));
+    // Band-limited: fine streaks fade by their own pixel footprint (no moire at any zoom).
+    float footprint = fwidth(log(r) * 6.0) + fwidth(theta) * 1.6;
+    float aa = 1.0 - smoothstep(0.35, 0.9, footprint);
+    float detail = mix(0.75, mix(1.0, pattern, aa) * tidal, uDetail);
     // Impact region (M5 Package C correction): where the stream meets the rim,
     // smeared DOWNSTREAM along the disk flow and kept inside the disk (it
     // fades to zero before the rim instead of being cut by the edge).
@@ -388,6 +432,20 @@ const diskFragment = `
     // A thin disk seen edge-on has a longer line of sight: mildly brighter.
     float column = mix(1.0, 1.5, 1.0 - smoothstep(0.1, 0.7, vFacing));
     float alpha = (inner * outer * (0.12 + 0.88 * heat) * detail * column + spot) * uIntensity;
+    if (uDoppler > 0.0) {
+      // Keplerian orbital speed (illustrative fraction of c, ~0.5 c at the drawn inner edge) along the
+      // flow direction; Doppler factor delta = 1 / (gamma (1 - beta cos)); intensity ~ delta^3.
+      float beta = clamp(0.5 * sqrt(uInner / r), 0.0, 0.7) * uDoppler;
+      vec2 flowDir = normalize(vec2(-vLocal.y, vLocal.x)) * uFlowSense;
+      float cosv = dot(vec3(flowDir, 0.0), normalize(vToCamera));
+      float delta = sqrt(1.0 - beta * beta) / max(1.0 - beta * cosv, 0.05);
+      float boost = clamp(delta * delta * delta, 0.15, 3.0);
+      // Gravitational redshift dims the innermost gas (display only).
+      boost *= 1.0 - 0.45 * clamp(uInner / r, 0.0, 1.0) * uDoppler;
+      color = mix(color, color * vec3(0.8, 0.9, 1.25), clamp(delta - 1.0, 0.0, 1.0));
+      color = mix(color, color * vec3(1.2, 0.85, 0.65), clamp(1.0 - delta, 0.0, 1.0));
+      alpha *= boost;
+    }
     gl_FragColor = vec4(color + spot * vec3(0.2, 0.15, 0.1), clamp(alpha, 0.0, 1.0));
   }`;
 
@@ -422,6 +480,8 @@ interface PairObjects {
   /** Hotspot on an ordinary-star surface lives in display space. */
   surfaceHotspot: boolean;
   baseStream: number;
+  /** Reused causal-transport state. */
+  transport: CausalTransport;
   baseDisk: number;
   /** Arc-length fraction of L1 (end of the nozzle). */
   nozzleAlong: number;
@@ -479,12 +539,13 @@ export function createInteractionOverlay(screen: SystemInteractionScreen, tree: 
     const streamMaterial = new THREE.ShaderMaterial({
       uniforms: {
         uStart: { value: new THREE.Vector3(...startTint) }, uEnd: { value: new THREE.Vector3(...endTint) },
-        uIntensity: { value: baseStream }, uFlow: { value: 0 }, uDetail: { value: 1 },
+        uIntensity: { value: baseStream }, uFlow: { value: 0 }, uDetail: { value: 1 }, uLaunch: { value: new Float32Array(STREAM_HISTORY_SAMPLES).fill(1) },
         uFilament: { value: wind ? 1 : 0.35 }, uFadeEnd: { value: plan.hotspot === 'none' ? 0.7 : rimMerge ? Math.max(0.5, rim - 0.05) : 0.94 }, uCut: { value: 0 },
         uSeed: { value: seedFor(assessment.key) }, volNoiseTex: { value: volumeNoiseTexture() }
       },
       vertexShader: streamVertex, fragmentShader: streamFragment, transparent: true,
-      blending: THREE.AdditiveBlending, depthTest: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false
+      blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+      depthTest: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false
     });
     streamMaterial.customProgramCacheKey = () => STELLAR_INTERACTIONS_VERSION + ':stream';
     const stream = new THREE.Mesh(streamGeometry, streamMaterial);
@@ -504,7 +565,8 @@ export function createInteractionOverlay(screen: SystemInteractionScreen, tree: 
           uInner: { value: plan.disk.innerFraction }, uOuter: { value: plan.disk.outerFraction }, uMu: { value: plan.accretorMassFraction },
           uPhaseA: { value: 0 }, uPhaseB: { value: 0 }, uBlend: { value: 0 }, uDetail: { value: 1 }, uIntensity: { value: baseDisk },
           uHotAngle: { value: Math.atan2(end.y, end.x - 1) }, uHotspot: { value: plan.hotspot === 'disk-edge' ? (plan.accretor === 'white-dwarf' ? 0.9 : 0.55) : 0 },
-          uSeed: { value: seedFor(assessment.key) + 3.3 }, volNoiseTex: { value: volumeNoiseTexture() }, uFlowSense: { value: centre.flowSense }
+          uSeed: { value: seedFor(assessment.key) + 3.3 }, volNoiseTex: { value: volumeNoiseTexture() }, uFlowSense: { value: centre.flowSense },
+          uRamp: { value: diskTemperatureRamp(plan.accretor) }, uDoppler: { value: plan.accretor === 'black-hole' ? 1 : 0 }
         },
         vertexShader: diskVertex, fragmentShader: diskFragment, transparent: true,
         blending: THREE.AdditiveBlending, depthTest: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false
@@ -533,7 +595,8 @@ export function createInteractionOverlay(screen: SystemInteractionScreen, tree: 
       } else group.add(hotspot);
     }
     group.add(frame);
-    pairs.push({ assessment, plan, frame, stream, disk, hotspot, surfaceHotspot: plan.hotspot === 'stellar-surface', baseStream, baseDisk, nozzleAlong: centre.l1Along,
+    pairs.push({ assessment, plan, frame, stream, disk, hotspot, surfaceHotspot: plan.hotspot === 'stellar-surface', baseStream, baseDisk,
+      transport: { stream: new Float32Array(STREAM_HISTORY_SAMPLES).fill(1), disk: 1, impact: 1 }, nozzleAlong: centre.l1Along,
       centreline: points, alongs: along,
       endWidth: widths.end, state: { key: assessment.key, kind: plan.kind, visible: false, scale: 0, envelope: 1, schematic: true } });
   }
@@ -603,10 +666,14 @@ export function createInteractionOverlay(screen: SystemInteractionScreen, tree: 
         // Fade fine structure that would strobe at high time warp.
         const cyclesPerSecond = STREAM_NOISE_FREQUENCY * Math.abs(frame.warp) / (plan.periodSec * Math.max(plan.stream.flightOrbits, 1e-3));
         const detail = 1 - Math.min(1, Math.max(0, (cyclesPerSecond - 2) / 4));
-        let envelope = 1;
-        if (plan.episodic) envelope = periastronEnvelope(instantaneousInteraction(tree, p.assessment, frame.utcMs).fillNow);
+        // Causal launch -> travel -> arrival (retarded time; material persists after
+        // detachment and drains). The scalar envelope is kept only as a compatibility fallback.
+        const transport = causalTransport(tree, p.assessment, plan, frame.utcMs, p.transport);
+        let envelope = 0;
+        for (let i = 0; i < STREAM_HISTORY_SAMPLES; i++) envelope = Math.max(envelope, transport.stream[i]);
         const su = p.stream.material.uniforms;
-        su.uFlow.value = flowU; su.uDetail.value = detail; su.uIntensity.value = p.baseStream * envelope;
+        su.uFlow.value = flowU; su.uDetail.value = detail; su.uIntensity.value = p.baseStream;
+        (su.uLaunch.value as Float32Array).set(transport.stream);
         su.uCut.value = cut;
         p.stream.visible = envelope > 0.004;
         if (p.disk) {
@@ -622,12 +689,12 @@ export function createInteractionOverlay(screen: SystemInteractionScreen, tree: 
           du.uPhaseA.value = phaseA; du.uPhaseB.value = (phaseA + window / 2) % window;
           du.uBlend.value = Math.abs(2 * phaseA / window - 1);
           du.uDetail.value = detail;
-          du.uIntensity.value = p.baseDisk * (plan.episodic ? 0.35 + 0.65 * envelope : 1);
+          du.uIntensity.value = p.baseDisk * (plan.episodic ? 0.35 + 0.65 * transport.disk : 1);
           p.disk.visible = du.uInner.value < plan.disk!.outerFraction * 0.8;
         }
         if (p.hotspot) {
           p.hotspot.visible = p.stream.visible;
-          (p.hotspot.material as THREE.SpriteMaterial).opacity = envelope;
+          (p.hotspot.material as THREE.SpriteMaterial).opacity = transport.impact;
           if (p.surfaceHotspot) {
             const end = plan.stream.points[plan.stream.points.length - 1];
             endPoint.set(end.x - 1, end.y, 0);

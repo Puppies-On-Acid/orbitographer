@@ -113,7 +113,7 @@ test('Low SVGs: 12 small filter-free 512x256 maps exist for every pattern', () =
 
 // ---------------------------------------------------------------- Render plan
 test('render plan: defaults keep every feature on; Low forces every body effect off', () => {
-  assert.deepEqual({ ...DEFAULT_RENDER_FEATURES }, { craters: true, atmospheres: true, stellarPlasma: true, lensing: true, belts: true, nebulae: true });
+  assert.deepEqual({ ...DEFAULT_RENDER_FEATURES }, { craters: true, atmospheres: true, stellarPlasma: true, lensing: true, belts: true, nebulae: true, stellarTransients: true });
   const standard = renderPlan('m3-standard');
   assert.equal(standard.minimal, false);
   assert.equal(standard.craters, false, 'no crater generation at Standard');
@@ -129,7 +129,7 @@ test('render plan: defaults keep every feature on; Low forces every body effect 
   }
   // Belts and nebulae are not body surfaces: they keep their own switches in Low.
   assert.ok(minimal.belts && minimal.nebulae);
-  const off: RenderFeatures = { craters: false, atmospheres: false, stellarPlasma: false, lensing: false, belts: false, nebulae: false };
+  const off: RenderFeatures = { craters: false, atmospheres: false, stellarPlasma: false, lensing: false, belts: false, nebulae: false, stellarTransients: false };
   const highOff = renderPlan('m3-preview', off);
   for (const key of ['craters', 'atmospheres', 'clouds', 'stellarPlasma', 'lensing', 'belts', 'nebulae'] as const) assert.equal(highOff[key], false, key);
   // Never a physics switch: eclipses, ring shadows and illumination are not user features.
@@ -316,7 +316,7 @@ test('orrery and inspector consume one render plan; off creates no work', () => 
     assert.match(source, /const plan = renderPlan\(surfaceMode, \{ craters: featureCraters, atmospheres: featureAtmospheres,/);
     assert.match(source, /\{ craters: plan\.craters, clouds: plan\.clouds && atmosphereOn(?: && \(!schematic \|\| litSchematic\))?, tree(?:: lightingTree)? \}\);/);
     assert.match(source, /surface\.stellar && \(plan\.stellarPlasma \|\| surface\.stellar\.environment\)/);
-    assert.match(source, /plasma: plan\.stellarPlasma \}/);
+    assert.match(source, /plasma: plan\.stellarPlasma(?:, activity: [^}]+)? \}/);
   }
   assert.match(orrery, /if \(!schematic && plan\.lensing && surface\.stellar\?\.lens\?\.lensing\) lensCandidates\.push\(node\.id\);/);
   assert.match(orrery, /if \(reviewBelts && plan\.belts\) \{/);

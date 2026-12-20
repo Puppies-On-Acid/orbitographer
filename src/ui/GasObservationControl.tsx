@@ -1,5 +1,5 @@
 /**
- * Issue #102: the BODY INSPECTOR's Green Gas Giant evidence and the user's
+ * The BODY INSPECTOR's Green Gas Giant evidence and the user's
  * own, local, editable and retractable observation of THIS exact body.
  *
  * Observations are stored in the local catalog (never written to journals,
@@ -20,7 +20,7 @@ type Props = {
   editable: boolean;
   /** Called after a committed edit; the returned promise reloads the system. */
   onChanged: (observations: GasObservation[]) => Promise<void> | void;
-  /** Issue #178 B: remembered disclosure state (default: closed, uncontrolled). */
+  /** Remembered disclosure state (default: closed, uncontrolled). */
   disclosure?: InspectorDisclosure;
 };
 
@@ -45,7 +45,7 @@ export function GasObservationControl({ body, tree, editable, onChanged, disclos
       catch (cause) { setError('Saved, but the system could not be reloaded: ' + String(cause)); }
     }, cause => setError(String(cause))).finally(() => setBusy(false));
   };
-  return <details className="inspector-group ggg-evidence span-full" data-ggg-verdict={evidence.verdict} {...disclosure}>
+  return <details className="inspector-group ggg-evidence" data-ggg-verdict={evidence.verdict} {...disclosure}>
     <summary>Green Gas Giant<span className={'inspector-count' + (evidence.verdict === 'conflict' ? ' model-notes-warning' : '')}>
       {evidence.verdict === 'confirmed' ? 'Yours' : evidence.verdict === 'catalogued' ? 'Catalogued' : evidence.verdict === 'predicted' ? 'Predicted'
         : evidence.verdict === 'candidate' ? 'Uncertain' : evidence.verdict === 'conflict' ? 'Conflict'

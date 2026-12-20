@@ -22,9 +22,9 @@ type Props = {
   surfaceMode: SurfaceViewMode;
   simTime: number;
   orreryEnvironmentFit?: EnvironmentFit;
-  /** Issue #88: labelled illustrative lighting allowed (false under Recorded Data Only). */
+  /** Labelled illustrative lighting allowed (false under Recorded Data Only). */
   estimatedLighting?: boolean;
-  /** Issue #178 B: remembered disclosure state; content renders only while open. */
+  /** Remembered disclosure state; content renders only while open. */
   disclosure?: InspectorDisclosure;
 };
 
@@ -34,7 +34,7 @@ export function BodyModelDetails({ body, tree, surfaceMode, simTime, orreryEnvir
   const notes = useBodyModelNotes({ body, lightingTree: tree, systemAddress: tree.address, surfaceMode, simTime, orreryEnvironmentFit, estimatedLighting });
   if (notes.length === 0) return null;
   const warnings = notes.filter(n => n.warning).length;
-  return <details className="inspector-group model-notes" data-model-notes open={open}
+  return <details className="inspector-group model-notes" data-model-notes data-section-id={disclosure?.['data-section-id']} open={open}
     onToggle={event => disclosure ? disclosure.onToggle(event) : setLocalOpen((event.currentTarget as HTMLDetailsElement).open)}>
     <summary>Model &amp; data notes
       <span className={'inspector-count' + (warnings ? ' model-notes-warning' : '')}
@@ -44,8 +44,15 @@ export function BodyModelDetails({ body, tree, surfaceMode, simTime, orreryEnvir
     {open && <div className="model-notes-content">
       {notes.map(n => <section key={n.id} className={'model-note' + (n.warning ? ' warning' : '')} data-model-note={n.id}>
         <h4>{n.title}</h4>
-        {!n.detail.startsWith(n.summary) && <p className="model-note-summary">{n.summary}</p>}
-        {n.detail.split('\n').map((line, index) => <p key={index}>{line}</p>)}
+        {n.lead === undefined && !n.detail.startsWith(n.summary) && <p className="model-note-summary">{n.summary}</p>}
+        {(n.lead !== undefined ? n.lead : n.detail).split('\n').filter(line => line.trim()).map((line, index) => <p key={index}>{line}</p>)}
+        {n.rows && <table className="model-rows" data-model-rows={n.id}><tbody>
+          {n.rows.map(row => <tr key={row.label}>
+            <th scope="row">{row.label}</th>
+            <td>{row.value} <span className={'model-provenance ' + row.provenance}>{row.provenance}</span>
+              <span className="model-why">{row.why}</span></td>
+          </tr>)}
+        </tbody></table>}
       </section>)}
     </div>}
   </details>;

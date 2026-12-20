@@ -1,7 +1,7 @@
 import type { LiveBodyScan } from './types.ts';
 
 /**
- * Issue #178 A: should a reported planet/moon Scan select that body now?
+ * Should a reported planet/moon Scan select that body now?
  *
  * The native import reports the latest eligible Scan read from appended
  * journal lines (never a replay or a re-read file). This decides whether it
@@ -46,7 +46,7 @@ export function liveScanSelection(input: {
   return present ? scan.bodyId : null;
 }
 
-/** #199: only a committed discovery Scan, never a surface mapping, can fit. */
+/** Only a committed discovery Scan, never a surface mapping, can fit. */
 export function liveDiscoveryFit(input: Parameters<typeof liveScanSelection>[0]): number | null {
   return input.scan?.event === 'Scan' ? liveScanSelection(input) : null;
 }

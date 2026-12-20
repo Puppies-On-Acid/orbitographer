@@ -3,7 +3,7 @@ import type { Rgb } from './atmosphereOptics.ts';
 import type { GasClassKey, GasGiantFacts } from './gasGiantPhysics.ts';
 
 /**
- * Issue #102: variable, scientifically motivated candidate condensate decks.
+ * Variable, scientifically motivated candidate condensate decks.
  *
  * INDEPENDENT of the seven Elite appearance rungs (`greenGasGiant.ts`): those
  * are a game colour ladder, not measured cloud levels. Elite records no

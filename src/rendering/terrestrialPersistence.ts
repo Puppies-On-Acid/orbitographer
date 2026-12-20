@@ -3,7 +3,7 @@ import type { Assets, CacheReply, Endpoint, Lookup, Write } from './terrestrialP
 import { TERRAIN_BYTES, TERRAIN_DIMENSIONS, TERRAIN_PLANE_BYTES, persistentBytes, terrainPlanes } from './terrestrialPersistenceLayout.ts';
 import type { PersistentFamily, PersistentInput, TerrainPixels } from './terrestrialPersistenceLayout.ts';
 
-// Issue #130 research bridge: DEV builds only. A production build ignores
+// DEV builds only. A production build ignores
 // VITE_ISSUE130_TERRAIN, so the bridge is never bundled or selected there.
 export const terrainResearch = typeof import.meta.env !== 'undefined' && !!import.meta.env.DEV &&
   import.meta.env.VITE_ISSUE130_TERRAIN === '1';

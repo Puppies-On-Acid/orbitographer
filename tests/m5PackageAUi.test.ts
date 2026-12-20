@@ -11,7 +11,7 @@ const main = readFileSync(new URL('../src/main.tsx', import.meta.url), 'utf8');
 // whole viewport status strip is removed, so it can no longer overlap the
 // camera guidance, the time dock or the top controls at any size. Its
 // disclosures moved into View Settings (asserted here and in m5PackageBUi).
-const settings = readFileSync(new URL('../src/ui/ViewSettings.tsx', import.meta.url), 'utf8');
+const settings = readFileSync(new URL('../src/ui/SettingsPanel.tsx', import.meta.url), 'utf8');
 
 test('no persistent viewport status strip; camera guidance lives in View Settings', () => {
   for (const gone of ['map-overlays', 'map-legend', 'map-info', 'legend-nebula-dev', 'NEBULAE (DEV)', 'warning-line']) {
@@ -29,9 +29,10 @@ test('orientation honesty disclosure is shown in View Settings', () => {
   assert.match(settings, /'J2000 ecliptic plane'/);
   assert.match(settings, /'Illustrative plane tilt'/);
   assert.match(settings, /Display only; orbital calculations are unaffected\./);
-  // Issue #162 (UI-04): orbit lines, labels, then camera rotation; orientation in View information.
-  assert.match(settings, /<Group title="Navigation & overlays" \{\.\.\.group\('navigation'\)\}>\s*<Switch setting="orbits"[\s\S]*?<Switch setting="labels"[\s\S]*?<Segmented setting="camera-rotation"/);
-  assert.match(settings, /<section className="view-info" aria-label="View information and camera help">[\s\S]*?data-view-setting="orientation"[\s\S]*?data-camera-help/);
+  // Orbit lines and labels stay in View, camera rotation moved to Camera; orientation sits in View information, the camera help in Camera.
+  assert.match(settings, /<Switch setting="orbits"[\s\S]*?<Switch setting="labels"[\s\S]*?<section className="view-info" aria-label="View information">[\s\S]*?data-view-setting="orientation"/);
+  assert.match(settings, /<Segmented setting="camera-rotation"[\s\S]*?<section className="view-info" aria-label="Camera help">[\s\S]*?data-camera-help/);
+  assert.ok(settings.indexOf('const viewCategory') < settings.indexOf('const cameraCategory'), 'View before Camera');
   assert.match(css, /\.orientation-gizmo \{[^}]*pointer-events: none/);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.orientation-gizmo \{ transition: none;/);
 });

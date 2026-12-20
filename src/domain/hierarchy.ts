@@ -19,45 +19,84 @@ function normalizedParents(raw: unknown): { kind: BodyKind; id: number }[] {
   return list;
 }
 
+interface ParentEvidence {
+  direct: Map<number, Set<number>>;
+  indirect: Map<number, Set<number>>;
+  kinds: Map<number, Set<BodyKind>>;
+}
+
+function add<K, V>(map: Map<K, Set<V>>, key: K, value: V) {
+  let values = map.get(key);
+  if (!values) { values = new Set(); map.set(key, values); }
+  values.add(value);
+}
+
+function parentEvidence(records: readonly { id: number; scan: Record<string, unknown> }[]): ParentEvidence {
+  const evidence: ParentEvidence = { direct: new Map(), indirect: new Map(), kinds: new Map() };
+  for (const record of records) {
+    const ancestors = normalizedParents(record.scan.Parents);
+    let child = record.id;
+    for (const [index, ancestor] of ancestors.entries()) {
+      if (index === 0 || child !== ancestor.id)
+        add(index === 0 ? evidence.direct : evidence.indirect, child, ancestor.id);
+      add(evidence.kinds, ancestor.id, ancestor.kind);
+      child = ancestor.id;
+    }
+  }
+  return evidence;
+}
+
+/** The journal hierarchy: what counts, records, forecasts and interaction screening use. */
 export function buildHierarchy(system: SystemSnapshot): BodyTree {
+  return hierarchy(system, false);
+}
+
+/**
+ * The drawn hierarchy, which also adds `system.communityBodies`
+ * (known only from community data) as `communityOnly` nodes; identical to
+ * `buildHierarchy` while there are none. Journal evidence always wins: a
+ * community body never replaces a journal body, never takes an id whose
+ * journal-referenced kind differs, and its `Parents` never re-parent a
+ * journal body.
+ */
+export function buildDrawnHierarchy(system: SystemSnapshot): BodyTree {
+  return hierarchy(system, true);
+}
+
+function hierarchy(system: SystemSnapshot, withCommunity: boolean): BodyTree {
   const nodes = new Map<number, BodyNode>();
   for (const record of system.bodies) {
     nodes.set(record.id, {
       ...record, parentId: null, children: [], orbit: readOrbit(record.scan), inferred: false
     });
   }
-  const direct = new Map<number, Set<number>>();
-  const indirect = new Map<number, Set<number>>();
-  const kinds = new Map<number, Set<BodyKind>>();
-  function add<K, V>(map: Map<K, Set<V>>, key: K, value: V) {
-    let values = map.get(key);
-    if (!values) { values = new Set(); map.set(key, values); }
-    values.add(value);
+  const journal = parentEvidence(system.bodies);
+  const communityRecords = withCommunity ? (system.communityBodies ?? []).filter(record =>
+    !nodes.has(record.id) && (!journal.kinds.has(record.id) || journal.kinds.get(record.id)!.has(record.kind as BodyKind))) : [];
+  for (const record of communityRecords) {
+    nodes.set(record.id, {
+      ...record, parentId: null, children: [], orbit: readOrbit(record.scan), inferred: false, communityOnly: true
+    });
   }
-  for (const record of system.bodies) {
-    const ancestors = normalizedParents(record.scan.Parents);
-    let child = record.id;
-    for (const [index, ancestor] of ancestors.entries()) {
-      if (index === 0 || child !== ancestor.id)
-        add(index === 0 ? direct : indirect, child, ancestor.id);
-      add(kinds, ancestor.id, ancestor.kind);
-      child = ancestor.id;
-    }
-  }
-  for (const [id, evidence] of kinds) {
-    if (!nodes.has(id)) {
+  const community = parentEvidence(communityRecords);
+  for (const [source, fromCommunity] of [[journal, false], [community, true]] as const) {
+    for (const [id, evidence] of source.kinds) {
+      if (nodes.has(id)) continue;
       const kind = evidence.size === 1 ? [...evidence][0] : 'Unknown';
       nodes.set(id, {
         id, name: kind === 'Barycentre' ? 'Barycentre ' + id : 'Unscanned body ' + id,
         kind, scan: {}, parentId: null, children: [],
-        orbit: readOrbit({}), inferred: true
+        orbit: readOrbit({}), inferred: true, ...(fromCommunity ? { communityOnly: true as const } : {})
       });
     }
   }
   for (const node of nodes.values()) {
     // A body's own recorded Parents takes precedence over indirect paths.
     // Multiple equally authoritative parents and direct self-links stay unresolved.
-    const evidence = direct.get(node.id) ?? indirect.get(node.id);
+    // Community evidence only places nodes the journal itself cannot.
+    let evidence = journal.direct.get(node.id) ?? journal.indirect.get(node.id);
+    if (!evidence && (node.communityOnly || node.inferred))
+      evidence = community.direct.get(node.id) ?? community.indirect.get(node.id);
     if (evidence?.size === 1 && !evidence.has(node.id)) node.parentId = [...evidence][0];
     else if (evidence?.size) node.parentConflict = true;
   }

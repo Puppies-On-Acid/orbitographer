@@ -121,7 +121,7 @@ test('GPU fallback diagnostics preserve first error type and bounded message', (
   assert.equal(gasGpuFailureReason('x'.repeat(1000)).length, 240);
 });
 
-test('Issue #102: a view allows the bake program preparation only after its scene preparation was submitted or it drew', () => {
+test('A view allows the bake program preparation only after its scene preparation was submitted or it drew', () => {
   const renderer = { getContext: () => ({ isContextLost: () => false }) } as unknown as THREE.WebGLRenderer;
   const view = registerGasGpuView(renderer);
   assert.equal(view.preparationAllowed(), false, 'not before the scene submitted its own programs');

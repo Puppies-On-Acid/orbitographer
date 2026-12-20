@@ -30,7 +30,7 @@ test('Web Workers are created only by their bounded resource owners', () => {
   assert.equal((sky.match(/new Worker\(/g) ?? []).length, 1);
   assert.match(sky, /let worker: Worker \| null = null/);
   assert.match(sky, /setTimeout\(\(\) => \{ idleTimer = null; if \(!posted && !queue\.length\) stopWorker\(\); \}, SKY_INPUT_IDLE_MS\)/);
-  // Issue #130 has one reader and one writer independent of synthesis.
+  // The persistent material cache has one reader and one writer independent of synthesis.
   const persistence = sources.get('rendering/terrestrialPersistence.ts')!;
   assert.equal((persistence.match(/new Worker\(/g) ?? []).length, 1);
   assert.match(persistence, /const channels: Partial<Record<'read' \| 'write', Channel>>/);

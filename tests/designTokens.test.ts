@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 /**
- * Issue #162: the centralized design tokens. Checks WCAG 2.x contrast for
+ * The centralized design tokens. Checks WCAG 2.x contrast for
  * the text/surface pairs the interface actually uses, and that components
  * draw colours from tokens rather than the retired navy palette.
  */
@@ -74,4 +74,42 @@ test('components use tokens; the retired navy palette and decorative effects are
   assert.match(masthead, /<span className="wordmark-a">Orbito<\/span><span className="wordmark-b">grapher<\/span>/);
   assert.match(masthead, /The Living Atlas of Distant Worlds/);
   assert.doesNotMatch(read('../src/ui/App.tsx'), /brand-glyph|ORBITOGRAPHER<\/div>/, 'decorative orbit glyph and uppercase masthead removed');
+});
+
+test('Text tokens are 2 px above the 0.8.x sizes and follow one scale per Interface text size', async () => {
+  const { INTERFACE_TEXT_SCALE } = await import('../src/domain/viewPreferences.ts');
+  const { recordRowHeight } = await import('../src/domain/recordPages.ts');
+  const sizes: Record<string, number> = { '2xs': 12, xs: 13, sm: 14, md: 15, lg: 17, xl: 20, '2xl': 23 };
+  for (const [name, px] of Object.entries(sizes)) {
+    assert.match(tokens, new RegExp(`--ob-text-${name}: calc\\(${px}px \\* var\\(--ob-text-scale\\)\\);`), name);
+  }
+  assert.match(tokens, /--ob-text-scale: 1;/);
+  assert.match(tokens, new RegExp(`:root\\[data-text-size="large"\\] \\{ --ob-text-scale: ${INTERFACE_TEXT_SCALE.large}; --ob-record-row-height: ${recordRowHeight('large')}px; \\}`));
+  assert.match(tokens, new RegExp(`:root\\[data-text-size="extra-large"\\] \\{ --ob-text-scale: ${INTERFACE_TEXT_SCALE['extra-large']}; --ob-record-row-height: ${recordRowHeight('extra-large')}px; \\}`));
+  assert.match(tokens, new RegExp(`--ob-record-row-height: ${recordRowHeight('normal')}px;`), 'the virtualised Records list uses the same row height');
+  // Small is exactly the 0.7.0–0.8.x set, with Normal's layout widths (no scale).
+  const small = tokens.slice(tokens.indexOf(':root[data-text-size="small"] {'));
+  const smallBlock = small.slice(0, small.indexOf('}'));
+  const old: Record<string, string> = { 'text-2xs': '10px', 'text-xs': '11px', 'text-sm': '12px', 'text-md': '13px', 'text-lg': '15px', 'text-xl': '18px', 'text-2xl': '21px',
+    'text-wordmark': '19px', 'control-sm': '24px', control: '30px', 'control-lg': '34px', 'masthead-height': '58px', 'transport-height': '56px',
+    'record-row-height': `${recordRowHeight('small')}px`, 'tree-row-height': '38px' };
+  for (const [name, value] of Object.entries(old)) assert.match(smallBlock, new RegExp(`--ob-${name}: ${value};`), 'small ' + name);
+  assert.equal(recordRowHeight('small'), 46);
+  assert.doesNotMatch(smallBlock, /--ob-text-scale/);
+  assert.equal(INTERFACE_TEXT_SCALE.small, 1);
+  // Text-holding heights grow with the text.
+  for (const name of ['control-sm', 'control', 'control-lg', 'masthead-height', 'transport-height', 'tree-row-height']) {
+    assert.match(tokens, new RegExp(`--ob-${name}: calc\\(\\d+px \\* var\\(--ob-text-scale\\)\\);`), name);
+  }
+  // rem (container-query widths) follows the scale.
+  assert.match(css, /html \{ font-size: calc\(16px \* var\(--ob-text-scale\)\); \}/);
+  assert.doesNotMatch(css, /@container [\w-]+ \((?:min|max)-width: \d+px\)/, 'container-query widths are in rem');
+});
+
+test('Interface text sizes come from tokens (or em), never fixed px', () => {
+  const fixed = [...css.matchAll(/font-size: (\d+(?:\.\d+)?)px/g)].map(match => match[0]);
+  // Only the orientation gizmo's axis letters, drawn inside a fixed-size SVG graphic, keep a px size.
+  assert.deepEqual(fixed, ['font-size: 10px']);
+  assert.match(css, /\.orientation-gizmo text \{ fill: currentColor; font-size: 10px;/);
+  assert.doesNotMatch(read('../src/ui/Masthead.tsx') + read('../src/ui/SettingsPanel.tsx') + read('../src/ui/App.tsx'), /fontSize: \d/);
 });

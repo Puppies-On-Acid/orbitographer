@@ -65,7 +65,7 @@ function fingerprints(input: Extract<MaterialInput, { family: 'terrestrial' }>) 
 function recipeEnvelope(input: MaterialInput) {
   switch (input.family) {
     case 'gas': {
-      // Issue #102: a spec without layers keeps its exact gas-families-4 key
+      // A spec without layers keeps its exact gas-families-4 key
       // (no `layers` field); layered specs use gas-layers-2 and declare the
       // packed emission alpha plane, so neither namespace reads the other.
       const { layers, ...legacy } = input.spec;

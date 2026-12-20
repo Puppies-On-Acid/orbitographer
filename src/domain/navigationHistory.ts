@@ -1,5 +1,5 @@
 /**
- * Issue #162: Back / Forward navigation history (pure, bounded).
+ * Back / Forward navigation history (pure, bounded).
  *
  * Model
  * - An entry is a DELIBERATE place: an exact system (decimal-TEXT

@@ -83,7 +83,7 @@ test('namespaces: legacy keys unchanged, layered keys never collide with gas-fam
   const { layers: _drop, ...withoutField } = legacy;
   void _drop;
   assert.equal(await persistentMaterialKey({ family: 'gas', spec: legacy }),
-    await persistentMaterialKey({ family: 'gas', spec: withoutField as GasBakeSpec }), 'null layers = pre-#102 key shape');
+    await persistentMaterialKey({ family: 'gas', spec: withoutField as GasBakeSpec }), 'null layers = the key shape from before multilayer clouds');
   assert.notEqual(await persistentMaterialKey({ family: 'gas', spec }), await persistentMaterialKey({ family: 'gas', spec: legacy }));
   const other = { ...spec, layers: { ...spec.layers!, haze: spec.layers!.haze + 0.001 } };
   assert.notEqual(gasSpecKey(other), gasSpecKey(spec), 'every layer field is part of the key');

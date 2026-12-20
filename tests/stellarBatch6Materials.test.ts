@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { WHITE_DWARF_DISPLAY_GAIN } from '../src/domain/stellarAppearance.ts';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { stellarRecipe, stellarTextureKey } from '../src/domain/stellarAppearance.ts';
@@ -52,7 +53,7 @@ test('recipes: exact family, own namespaces, facts preserved, identity-seeded, t
     if (code !== 'O') { assert.equal(effects.chroma, 0); assert.equal(effects.corona, 0); assert.equal(effects.activity, 0); }
     assert.equal(recipe.environment || recipe.variability, false, 'optional effects default OFF');
     const bare = stellarRecipe(star(code), ADDRESS)!;
-    assert.equal(bare.facts.temperatureK, null); assert.equal(bare.displayEmission, 1, 'no invented thermal scale');
+    assert.equal(bare.facts.temperatureK, null); assert.equal(bare.displayEmission, (WHITE_DWARF_CODES as readonly string[]).includes(code) ? WHITE_DWARF_DISPLAY_GAIN : 1, 'no invented thermal scale (item 17: WD class display gain only)');
   }
   // DO is never ordinary-O art.
   assert.notEqual(stellarTextureKey(stellarRecipe(star('DO'), ADDRESS)!).split(':')[0], 'o-star-1');
@@ -120,13 +121,20 @@ test('shading: O and white dwarfs on the table-driven branch; zero pulse elsewhe
   assert.ok(SUPERGIANT_SHADING.O!.limbTint[2] > SUPERGIANT_SHADING.O!.limbTint[0]);
   const t = Date.UTC(2026, 10, 18, 3);
   for (const code of [...WHITE_DWARF_CODES, 'O', 'B', 'G', 'N']) {
+    // V-class variability is now the shared spherical-harmonic mode field (minutes-scale,
+    // few-percent illustrative amplitudes), still only with Hot & compact stars on.
     const on = compile(code, true);
     on.update(t, 1);
     const pulse = on.shader.uniforms.stellarPulse.value as THREE.Vector3;
-    if (VARIABLE.includes(code)) assert.ok(pulse.x > 0.02 && pulse.x <= 0.035, code + ' subtle illustrative variation');
-    else assert.equal(pulse.x, 0, code + ' never varies');
+    assert.equal(pulse.x, 0, code + ' former two-mode wave retired');
+    const modes = on.update.activity?.modeCount ?? 0;
+    const wd = (WHITE_DWARF_CODES as readonly string[]).includes(code);
+    if (VARIABLE.includes(code)) {
+      assert.ok(modes > 0, code + ' subtle illustrative variation');
+      for (let i = 0; i < modes; i++) assert.ok(on.update.activity!.modes[i * 4 + 2] > 0 && on.update.activity!.modes[i * 4 + 2] <= 0.3, code + ' bounded amplitude (item 17: realistic 1-30 %)');
+    } else if (wd) assert.equal(modes, 0, code + ' never varies');
     const off = compile(code, false); off.update(t, 1);
-    assert.equal((off.shader.uniforms.stellarPulse.value as THREE.Vector3).x, 0, code + ' variation OFF by default');
+    if (wd) assert.equal(off.update.activity?.modeCount ?? 0, 0, code + ' variation OFF by default');
   }
 });
 

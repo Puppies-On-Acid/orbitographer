@@ -1,4 +1,7 @@
 import type { StellarScanFacts } from './stellarScan.ts';
+import { quadraticLimb, recordedLogG } from './limbDarkening.ts';
+import { planckSlope } from './starspots.ts';
+import { convectionTaper } from './stellarActivityProfile.ts';
 
 /**
  * M5 Package D (ORR-083): main-sequence photosphere shading for the B, A, F,
@@ -37,13 +40,16 @@ import type { StellarScanFacts } from './stellarScan.ts';
  *    visible intensity ~ T^gamma with gamma = d ln B_550 / d ln T. Zero unless
  *    all three facts are recorded. No oblateness is drawn (geometry stays
  *    the recorded spherical Radius).
- *  - LD_c(mu) = 1 - u_c (1 - mu): linear limb darkening per display band
- *    (680/550/440 nm), stronger in the blue so the limb reddens. u_V follows
- *    the trend of tabulated model-atmosphere coefficients (e.g. Claret 2000,
- *    A&A 363, 1081): ~0.7 for K/M, ~0.6 solar, ~0.45 at 9000 K, ~0.3 for B.
- *    Approximate trend values, not a fit to any specific star.
+ *  - LD_c(mu) = 1 - a_c (1 - mu) - b_c (1 - mu)^2: quadratic limb darkening
+ *    per display band (Johnson R/V/B), from the published Claret & Bloemen
+ *    (2011) model-atmosphere coefficients at the recorded temperature and
+ *    log g (limbDarkening.ts). Stronger in the blue,
+ *    so the limb reddens.
  */
-export const DWARF_SHADING_VERSION = 'dwarf-shading-1';
+// dwarf-shading-3: limb darkening from the published Claret & Bloemen
+// (2011) quadratic coefficients (limbDarkening.ts) at the recorded temperature and log g, replacing
+// LIMB_V; display level 1.9 -> 1.5 so the disc centre no longer sits on the shoulder's flat top.
+export const DWARF_SHADING_VERSION = 'dwarf-shading-3';
 export const DWARF_FAMILIES = ['B', 'A', 'F', 'G', 'K', 'M'] as const;
 export type DwarfFamily = typeof DWARF_FAMILIES[number];
 export const isDwarfFamily = (family: string): family is DwarfFamily => (DWARF_FAMILIES as readonly string[]).includes(family);
@@ -63,9 +69,6 @@ const interpolate = (table: readonly (readonly [number, number])[], x: number) =
   return table[table.length - 1][1];
 };
 
-const LIMB_V: readonly (readonly [number, number])[] = [
-  [3000, 0.7], [3500, 0.72], [4000, 0.73], [5000, 0.67], [5800, 0.61], [6500, 0.56], [7500, 0.51], [9000, 0.45], [12000, 0.4], [20000, 0.33], [30000, 0.28]
-];
 const GRANULATION: readonly (readonly [number, number])[] = [
   [3000, 0.3], [4000, 0.44], [5000, 0.56], [5800, 0.64], [6500, 0.7], [7500, 0.72]
 ];
@@ -84,8 +87,9 @@ export interface DwarfShading {
   faculae: number;
   spotDepth: number;
   fine: number;
-  /** Linear limb-darkening coefficients for the R, G, B display bands. */
-  limb: readonly [number, number, number];
+  /** Quadratic limb-darkening coefficients (a, b) for the R, G, B display bands (Claret & Bloemen 2011). */
+  limbA: readonly [number, number, number];
+  limbB: readonly [number, number, number];
   /** Equatorial gravity-darkening depth e (0 unless P, R and M recorded). */
   gravityDarkening: number;
   /** omega^2 R^3 / (G M) from recorded facts, or null. */
@@ -95,15 +99,15 @@ export interface DwarfShading {
 }
 
 export function dwarfShading(family: DwarfFamily, facts: Pick<StellarScanFacts, 'temperatureK' | 'rotationPeriodSec' | 'radiusMetres' | 'massSolar'>): DwarfShading {
+  // (B1) log g from the RECORDED mass and radius, else the main-sequence 4.5.
   const recorded = facts.temperatureK !== null && Number.isFinite(facts.temperatureK) && facts.temperatureK > 0;
   const T = recorded ? facts.temperatureK! : DWARF_ASSUMED_TEMPERATURE_K[family];
   // Surface convection: none above ~8300 K, fully convective surface below ~6700 K.
-  const convection = 1 - smoothstep(6700, 8300, T);
+  // Third pass B4: the shared convection taper (full through F, weak late A, none above 8,000 K).
+  const convection = convectionTaper(T);
   const granulation = convection * interpolate(GRANULATION, T);
   const radiative = RADIATIVE_PATCHES[family] * (1 - convection);
-  const uV = interpolate(LIMB_V, T);
-  const chromatic = 1 - 0.65 * smoothstep(6000, 20000, T);
-  const limb = [Math.min(0.95, uV - 0.11 * chromatic), uV, Math.min(0.95, uV + 0.14 * chromatic)] as const;
+  const quadratic = quadraticLimb(T, recordedLogG(facts.massSolar, facts.radiusMetres) ?? 4.5);
   // Gravity darkening from recorded rotation, radius and mass only.
   let rotationRatio: number | null = null, gravityDarkening = 0;
   const P = facts.rotationPeriodSec, R = facts.radiusMetres, M = facts.massSolar;
@@ -122,8 +126,12 @@ export function dwarfShading(family: DwarfFamily, facts: Pick<StellarScanFacts, 
   }
   return {
     family, temperatureK: T, temperatureBasis: recorded ? 'recorded' : 'assumed-class', convection,
-    granulation, radiative, faculae: 0.32 * convection, spotDepth: SPOT_DEPTH[family], fine: 0.04,
-    limb, gravityDarkening, rotationRatio, level: 1.9
+    // (B1) no uniform facular ring at the limb (it read as a bright rim line); faculae come only
+    // from active regions in the activity overlay (C2).
+    granulation, radiative, faculae: 0, spotDepth: SPOT_DEPTH[family], fine: 0.04,
+    // Third pass B3: hotter dwarfs read as bright white / blue-white light sources (1.5 at <= 6000 K
+    // up to 1.9 at >= 9000 K), still below the shoulder's flat top so the limb gradient shows.
+    limbA: quadratic.a, limbB: quadratic.b, gravityDarkening, rotationRatio, level: 2.0 + 0.25 * smoothstep(6000, 9000, T)
   };
 }
 
@@ -150,11 +158,14 @@ export function shadeDwarf(fields: readonly [number, number, number, number], mu
   const gravity = 1 - shading.gravityDarkening * (1 - sinLat * sinLat);
   const spotT = Math.min(1, a * 1.2);
   const tint = [1, 1 - 0.22 * spotT, 1 - 0.38 * spotT];
-  return [0, 1, 2].map(c => {
-    const limb = 1 - shading.limb[c] * (1 - m);
-    const radiance = diffuse[c] * tint[c] * emission * shading.level * Math.max(0, intensity) * gravity * limb;
-    return 1 - Math.exp(-radiance);
-  }) as [number, number, number];
+  // Third pass A5: the intensity variation is a temperature variation (per-band Planck slope).
+  const slope = planckSlope(shading.temperatureK);
+  const radiance = [0, 1, 2].map(c => {
+    const limb = Math.max(0, 1 - shading.limbA[c] * (1 - m) - shading.limbB[c] * (1 - m) * (1 - m));
+    const i = Math.max(0, intensity);
+    return diffuse[c] * tint[c] * emission * shading.level * i * Math.pow(Math.max(i, 1e-3), slope[c] - 1) * gravity * limb;
+  });
+  return stellarShoulder(radiance as [number, number, number]);
 }
 
 /** Three.js r181 ACESFilmicToneMapping, for the CPU reference of the
@@ -173,4 +184,20 @@ export function acesFilmic(rgb: readonly [number, number, number], exposure: num
     -0.00327 * fit[0] - 0.07276 * fit[1] + 1.07602 * fit[2]
   ];
   return out.map(v => Math.max(0, Math.min(1, v))) as [number, number, number];
+}
+
+/**
+ * HUE-PRESERVING display shoulder for stellar self-emission. The brightest channel
+ * follows 1 - exp(-m); the others keep their ratio to it, so the temperature chromaticity survives
+ * the shoulder (a per-channel 1 - exp(-x) drove every bright star toward white). Weakly saturated
+ * (near-white) light blends toward the per-channel result so hot stars stay brilliant. Mirrors the GLSL.
+ */
+export function stellarShoulder(radiance: readonly [number, number, number]): [number, number, number] {
+  const r = radiance.map(v => Math.max(v, 0));
+  const m = Math.max(r[0], r[1], r[2]);
+  if (!(m > 1e-6)) return [r[0], r[1], r[2]];
+  const k = (1 - Math.exp(-m)) / m;
+  // Near-white light stays brilliant: blend toward the per-channel shoulder by (1 - saturation).
+  const w = (Math.min(r[0], r[1], r[2]) / m) ** 2;
+  return [0, 1, 2].map(c => r[c] * k + (1 - Math.exp(-r[c]) - r[c] * k) * w) as [number, number, number];
 }

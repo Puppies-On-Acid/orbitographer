@@ -52,7 +52,7 @@ export function ultracoolExposure(exposure: SystemExposure): { exposure: SystemE
 }
 
 /** Lighting of one ultracool dwarf from every OTHER star at one UTC.
- * `physical` is the physical metre solution for the same UTC, or (Issue #88)
+ * `physical` is the physical metre solution for the same UTC, or
  * a `LightingGeometry` for it: relative frames and, when built with
  * `estimates`, labelled Exploration estimates. */
 export function ultracoolLighting(tree: BodyTree, utcMs: number, bodyId: number, family: UltracoolFamily,

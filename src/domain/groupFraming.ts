@@ -2,7 +2,7 @@ import type { BodyTree } from './types.ts';
 import { isAsteroidBeltCluster } from './orbitingBands.ts';
 
 /**
- * Issue #178 C: every body that orbits a barycentre, nested members
+ * Every body that orbits a barycentre, nested members
  * included (a nested barycentre contributes its own bodies). Barycentres
  * themselves and belt clusters are not framed objects. Hierarchy order.
  */

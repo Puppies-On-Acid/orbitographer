@@ -24,7 +24,7 @@ import type { BodyNode, BodyTree, SystemSnapshot } from '../src/domain/types.ts'
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
 const app = read('../src/ui/App.tsx');
 const scene = read('../src/rendering/OrreryScene.tsx');
-const settings = read('../src/ui/ViewSettings.tsx');
+const settings = read('../src/ui/SettingsPanel.tsx');
 const panel = read('../src/ui/NebulaPanel.tsx');
 const preview = read('../src/rendering/BodyPreview3D.tsx');
 const css = read('../src/ui/style.css');
@@ -59,8 +59,8 @@ test('label clicks no longer depend on a stale drag flag and keep camera drags w
   assert.match(scene, /labelLayer\.removeEventListener\('click', keyboardActivateLabel\)/);
   // App routes scene selection (labels and canvas picks) to select + fly + follow.
   assert.match(app, /onSelect=\{selectBody\}/);
-  // Issue #162: selection is shared by selectBody/inspectBody (and recorded in history).
-  assert.match(app, /const applySelection = useCallback\(\(id: number, intent: CameraIntent\) => \{\s*\/\/ Issue #178 A:[^\n]*\s*lastManualSelectionRef\.current = Date\.now\(\); manualSelectionRevisionRef\.current\+\+;\s*setSelectedId\(id\);\s*setCameraRequest\(previous => nextCameraRequest\(previous, intent\)\);/);
+  // Selection is shared by selectBody/inspectBody (and recorded in history).
+  assert.match(app, /const applySelection = useCallback\(\(id: number, intent: CameraIntent\) => \{\s*(?:\/\/[^\n]*\s*)?lastManualSelectionRef\.current = Date\.now\(\); manualSelectionRevisionRef\.current\+\+;\s*setSelectedId\(id\);\s*setCameraRequest\(previous => nextCameraRequest\(previous, intent\)\);/);
   assert.match(app, /const selectBody = useCallback\(\(id: number\) => \{\s*applySelection\(id, 'focus'\);/);
   // Body-list single click still only inspects.
   assert.match(read('../src/ui/BodyHierarchy.tsx'), /onClick=\{\(\) => inspectBody\(onInspect, node\.id\)\}/);
@@ -120,10 +120,11 @@ test('nebula presentation: membership summary, coverage honesty and unknown posi
 });
 
 test('Nebulae opener + panel: placement, dismissal, production scope and credit', () => {
-  // Opener labelled simply "Nebulae", immediately left of View Settings.
+  // Opener labelled simply "Nebulae"; View Settings became the Settings panel, so it is last in the toolbar.
   assert.match(panel, /<span>Nebulae<\/span>/);
   assert.doesNotMatch(panel + app, /NEBULAE \(DEV\)/);
-  assert.match(app, /<NebulaPanel open=\{nebulaPanel\}[\s\S]*?\/>\s*<ViewSettings /);
+  assert.match(app, /<NebulaPanel open=\{nebulaPanel\}[\s\S]*?\/>\s*<\/div>/);
+  assert.doesNotMatch(app, /<ViewSettings /);
   // Available in every build; the catalogue still loads lazily.
   assert.doesNotMatch(app, /import\.meta\.env\.DEV && nebulaPanel|import\.meta\.env\.DEV && \(nebulaPanel/);
   // v0.5.6: the Nebulae render feature gates the sky's own need (the panel can still ask).

@@ -1,5 +1,5 @@
 /**
- * Issue #162: the persistent workspace layout (explorer and inspector side
+ * The persistent workspace layout (explorer and inspector side
  * panels). Pure and storage-free; `src/ui/workspaceLayoutStorage.ts` owns the
  * WebView localStorage adapter.
  *
@@ -16,7 +16,7 @@ export interface WorkspaceLayout {
   right: PanelState;
   /** Panel visibility to restore when focus mode ends (null: not in focus mode). */
   focusRestore: { left: boolean; right: boolean } | null;
-  /** Issue #162 (UI-02): preferred inspector preview height (CSS px). The
+  /** Preferred inspector preview height (CSS px). The
    * shown height is additionally limited by the window so inspector data
    * stays reachable (see `.body-hero-art` in style.css). */
   previewHeight: number;
@@ -28,7 +28,9 @@ export const WORKSPACE_LAYOUT_VERSION = 1;
 /** Absolute bounds for each panel's preferred width (CSS px). */
 export const PANEL_LIMITS: Record<PanelSide, { min: number; max: number; default: number }> = {
   left: { min: 220, max: 520, default: 292 },
-  right: { min: 288, max: 980, default: 360 }
+  // Owner review (follow-up): no fixed 980 px cap for the inspector; in practice the
+  // window limits it (the 3D view keeps MIN_VIEWPORT). 4096 only bounds a corrupt saved value.
+  right: { min: 288, max: 4096, default: 360 }
 };
 /** Width of the slim restore rail a collapsed panel leaves behind. */
 export const COLLAPSED_RAIL = 26;
@@ -37,6 +39,21 @@ export const COLLAPSED_RAIL = 26;
  * application's 880 px minimum, panels stop at their minimums and the
  * viewport is 372 px (the previous fixed layout gave 374 px there). */
 export const MIN_VIEWPORT = 420;
+/**
+ * While the Settings panel is docked in the right-hand slot it
+ * needs at least this width (CSS px). The result of `layoutWithSettings` is
+ * only ever used to compute the EFFECTIVE layout; it is never handed to the
+ * persisted layout, so opening Settings never rewrites the saved width or a
+ * collapsed inspector.
+ */
+export const SETTINGS_PANEL_MIN_WIDTH = 380;
+
+/** `textScale` (the Interface text size's scale) widens the minimum with the text. */
+export function layoutWithSettings(layout: WorkspaceLayout, textScale = 1): WorkspaceLayout {
+  const minimum = Math.round(SETTINGS_PANEL_MIN_WIDTH * (Number.isFinite(textScale) && textScale > 1 ? textScale : 1));
+  return { ...layout, right: { open: true, width: Math.max(clampPanelWidth('right', layout.right.width), minimum) } };
+}
+
 /** Keyboard resize steps (Arrow; Shift+Arrow). */
 export const RESIZE_STEP = 16;
 export const RESIZE_STEP_LARGE = 64;

@@ -1,7 +1,8 @@
 import type { BodyRecordBadge, RecordHolder } from './galacticRecords.ts';
+import type { InterfaceTextSize } from './viewPreferences.ts';
 
 /**
- * Issue #162: Galactic Records leaderboard paging, list virtualization and
+ * Galactic Records leaderboard paging, list virtualization and
  * top-ten badge presentation (pure).
  *
  * The leaderboard is a random-access list over the COMPLETE qualifying
@@ -12,8 +13,12 @@ import type { BodyRecordBadge, RecordHolder } from './galacticRecords.ts';
  * (LeaderboardStore) and requests are bounded (PagePlanner).
  */
 export const RECORD_PAGE_SIZE = 100;
-/** Fixed row height (CSS px); must match `--record-row-height` in style.css. */
-export const RECORD_ROW_HEIGHT = 46;
+/** Fixed row height (CSS px) at the Normal interface text size; must match `--ob-record-row-height` in tokens.css. */
+export const RECORD_ROW_HEIGHT = 48;
+/** Whole-pixel row height per Interface text size; must match the `data-text-size` overrides in tokens.css (tested). */
+export function recordRowHeight(size: InterfaceTextSize): number {
+  return size === 'extra-large' ? 62 : size === 'large' ? 56 : size === 'small' ? 46 : RECORD_ROW_HEIGHT;
+}
 export const RECORD_OVERSCAN = 6;
 /** Pages kept per leaderboard (bounded memory, ~1,200 rows). */
 export const MAX_CACHED_PAGES = 12;
@@ -83,7 +88,7 @@ interface Snapshot {
 const emptySnapshot = (epoch: number): Snapshot => ({ generation: null, total: null, pages: new Map(), epoch });
 
 /**
- * Issue #162 (F01): the visible leaderboard comes from exactly ONE record
+ * The visible leaderboard comes from exactly ONE record
  * generation. Rows are only ever read from `shown`; pages of a newer database
  * state are collected in `pending` and replace `shown` atomically once every
  * wanted (visible) page is present, so old and new rankings are never mixed.
@@ -193,7 +198,7 @@ export const RETRY_DELAYS_MS: readonly number[] = [400, 1200, 3000];
 export const MAX_CONCURRENT_PAGES = 2;
 
 /**
- * Issue #162 (F02): page request scheduling. At most `maxConcurrent`
+ * Page request scheduling. At most `maxConcurrent`
  * requests are outstanding at any time, counted until each request actually
  * settles (a filter or revision change never forgets one that is still
  * running). Only pages that the CURRENT population still needs are planned.

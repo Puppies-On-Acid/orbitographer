@@ -58,7 +58,7 @@ export interface BaseMaps {
   roughness: Uint8Array; roughnessChannels: number;
 }
 
-/** Issue #149: approved input maps, not completed body bakes. Exact decoded
+/** Approved input maps, not completed body bakes. Exact decoded
  * byte accounting; a worker's serial bake owns the input until it finishes.
  * The arrays are read-only by convention: bakeOverlay allocates its outputs.
  */
@@ -770,7 +770,7 @@ function bakeClouds(recipe: Pick<TerrestrialRecipe, 'clouds' | 'planetClass' | '
 }
 
 /** The worker calls this separately from the surface bake. Legacy decks retain
- * the exact Issue #79 generator, resolution, palette and alpha. */
+ * the exact tendril-free cloud generator, resolution, palette and alpha. */
 export function bakeCloudDeck(recipe: CloudBakeRecipe): { width: number; height: number; data: Uint8Array } {
   if (recipe.kind === 'legacy') {
     const width = TERRESTRIAL_MAP_WIDTH >> 1, height = TERRESTRIAL_MAP_HEIGHT >> 1;

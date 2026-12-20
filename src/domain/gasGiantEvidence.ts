@@ -5,7 +5,7 @@ import type { GggPrediction } from './greenGasGiant.ts';
 import type { BodyRecord, GasCatalogueMatch, GasObservation } from './types.ts';
 
 /**
- * Issue #102: one Green Gas Giant (GGG) verdict per exact body, combining
+ * One Green Gas Giant (GGG) verdict per exact body, combining
  * independent evidence sources without letting any of them overwrite another:
  *
  *  1. the user's own local observation (editable, retractable; never a

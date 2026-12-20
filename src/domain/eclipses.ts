@@ -88,7 +88,7 @@ export function eclipseBodies(tree: BodyTree, physical: ReadonlyMap<number, Vect
 }
 
 /**
- * Issue #88: occluder bodies for one receiver. An anchored receiver uses the
+ * Occluder bodies for one receiver. An anchored receiver uses the
  * absolute solution exactly as before; a receiver in an unanchored frame uses
  * the positions of its EXACT frame (complete orbits only, frame root at the
  * origin), so shadows stay exact where the geometry is recorded. Bodies tied

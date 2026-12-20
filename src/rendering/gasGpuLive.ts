@@ -67,7 +67,7 @@ export interface GasGpuView {
   eligible(): boolean;
   frame(eligible: boolean): void;
   takeFrame(): boolean;
-  /** Issue #102: the viewer has submitted its scene's own program preparation;
+  /** The viewer has submitted its scene's own program preparation;
    * only then may the one-time bake program preparation start, so a new
    * scene's programs are never queued behind the ~2-3 s bake program. */
   allowPreparation(): void;
@@ -172,7 +172,7 @@ export function registerGasGpuView(renderer: THREE.WebGLRenderer): GasGpuView {
     eligible: () => !controller.signal.aborted && !retired.has(renderer) && focused() &&
       !renderer.getContext().isContextLost() && !kits.get(renderer)?.failed && budgetFor(renderer) > 0,
     // A granted frame permit (the scene draws) also allows preparation, so no
-    // viewer path waits longer than before the Issue #102 ordering.
+    // viewer path waits longer than before multilayer gas clouds changed the ordering.
     frame: value => { permit = value && !controller.signal.aborted; if (permit) preparable = true; },
     takeFrame: () => { if (!permit || controller.signal.aborted || views.get(renderer) !== view) return false; permit = false; return true; },
     allowPreparation: () => { preparable = true; },

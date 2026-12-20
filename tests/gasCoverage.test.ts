@@ -88,6 +88,7 @@ test('every family/variation produces unique repeatable maps and native review c
     reviewed.add(recipe.study);
     assert.deepEqual(recipe, surfaceRecipe(record, appearance, system.address, 'm3-preview').gas);
   });
-  assert.deepEqual([...reviewed].sort(), [...GAS_STUDIES].sort());
+  // The ultracool cloud studies are brown-dwarf recipes, not gas-giant review cases.
+  assert.deepEqual([...reviewed].sort(), [...GAS_STUDIES].filter(study => !study.startsWith('ultracool')).sort());
   assert.equal(new Set(GAS_REVIEW_BODY_IDS.map(id => appearanceSeed(address,id) % 3)).size, 3);
 });

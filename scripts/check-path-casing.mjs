@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Orbitographer cross-platform filename, casing and path validation gate (Issue #166).
+// Orbitographer cross-platform filename, casing and path validation gate.
 // Zero dependencies; invoked by `npm run check` (`npm run check:paths`), `check:all` and `check:quick`.
 //
 // Why this exists:

@@ -1,10 +1,13 @@
 import { useMemo } from 'react';
+import { stellarScanFacts } from '../domain/stellarScan.ts';
+import { shortName } from './BodyHierarchy.tsx';
 import {
   ASTRONOMICAL_UNIT_M, AXIS_MASS_TOLERANCE, NEAR_FILLING_FILL, REASON_TEXT, REGIME_LABEL, SOLAR_RADIUS_M,
   instantaneousInteraction
 } from '../domain/binaryInteraction.ts';
 import type { BinaryInteractionAssessment, DonorAssessment, StellarSourceFacts } from '../domain/binaryInteraction.ts';
 import type { BodyTree } from '../domain/types.ts';
+import { windCollisionPanelText } from '../domain/windCollision.ts';
 import type { InspectorDisclosure } from './inspectorSectionStorage.ts';
 
 /**
@@ -52,15 +55,24 @@ function Orientation({ o, names }: { o: DonorAssessment; names: Map<number, stri
 
 export function InteractionPanel({ tree, assessment, utcMs, physicalScale, enabled, disclosure }: {
   tree: BodyTree; assessment: BinaryInteractionAssessment; utcMs: number; physicalScale: boolean; enabled: boolean;
-  /** Issue #178 B: remembered disclosure state (default: closed, uncontrolled). */
+  /** Remembered disclosure state (default: closed, uncontrolled). */
   disclosure?: InspectorDisclosure;
 }) {
   const now = useMemo(() => instantaneousInteraction(tree, assessment, utcMs), [tree, assessment, utcMs]);
+  // Third pass F4: the colliding-wind shell uses the renderer's own gate (windCollisionGate).
+  const windText = useMemo(() => windCollisionPanelText(tree, assessment.pair.bodyIds), [tree, assessment]);
   const names = new Map(assessment.sources.map(s => [s.bodyId, s.starType ?? 'Body ' + s.bodyId] as const));
+  // Item 18: name the pair ("black hole + 1 (M)"): short body name, else its class; type in parentheses.
+  const pairLabel = assessment.pair.bodyIds.map(id => {
+    const node = tree.nodes.get(id), type = node ? stellarScanFacts(node.scan).starType : null;
+    const short = node ? shortName(node.name, tree.name) : '';
+    const label = short && short !== node?.name ? short : type === 'H' || type === 'SupermassiveBlackHole' ? 'black hole' : type ?? 'body ' + id;
+    return short && short !== node?.name && type ? label + ' (' + type + ')' : label;
+  }).join(' + ');
   const { orbit, primary, visual } = assessment;
   const reasons = [...new Set(assessment.reasons.concat(primary?.reasons ?? []).map(r => REASON_TEXT[r.code] + (r.bodyId !== undefined ? ' (body ' + r.bodyId + ')' : '')))];
   return <details className="inspector-group interaction-panel" {...disclosure}>
-    <summary>Stellar interaction<span className="inspector-count">{assessment.confidence === 'none' ? 'Screen' : assessment.confidence.charAt(0).toUpperCase() + assessment.confidence.slice(1)}</span></summary>
+    <summary>Stellar interaction: {pairLabel}<span className="inspector-count">{assessment.confidence === 'none' ? 'Screen' : assessment.confidence.charAt(0).toUpperCase() + assessment.confidence.slice(1)}</span></summary>
     <div className="inspector-group-content">
       <p className="interaction-regime" data-regime={assessment.regime}><strong>{REGIME_LABEL[assessment.regime]}</strong>
         {' '}— inferred from recorded fields; not an observed transfer.</p>
@@ -93,6 +105,7 @@ export function InteractionPanel({ tree, assessment, utcMs, physicalScale, enabl
         <Row name="Scale" value={physicalScale ? 'REAL/REAL: physical geometry' : 'Schematic, not to physical scale (LOG or EXAG)'} />
         <Row name="Status" value={enabled ? 'shown (toggle AUTO)' : 'hidden (Stellar interactions OFF)'} />
       </> : <Row name="Drawn in AUTO" value="nothing — candidate state, phase or data insufficient" />}
+      {windText && <Row name="Colliding winds (AUTO)" value={windText} />}
       <p className="interaction-disclaimer">Illustrative, not journal-observed. No disk, jet, wind rate, transfer rate or gas temperature is recorded; orbits and masses are unchanged.</p>
       {reasons.length > 0 && <ul className="interaction-reasons">{reasons.map(r => <li key={r}>{r}</li>)}</ul>}
     </div>

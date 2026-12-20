@@ -10,7 +10,7 @@ mod contention_tests;
 #[path = "catalog/journal_input.rs"]
 mod journal;
 use journal::{bounded_line, Checkpoint, FileStamp};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -64,17 +64,21 @@ pub struct SystemSearchPage {
 }
 #[derive(Serialize)]
 pub struct BodyRecord {
-    id: i64,
-    name: String,
-    kind: String,
-    scan: Value,
+    pub(crate) id: i64,
+    pub(crate) name: String,
+    pub(crate) kind: String,
+    pub(crate) scan: Value,
+    /// Which fields community data filled or disputed. Present
+    /// only while community data is enabled and it changed this body.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) community: Option<crate::external_data::snapshot::BodyCommunity>,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SystemSnapshot {
     address: String,
     name: String,
-    bodies: Vec<BodyRecord>,
+    pub(crate) bodies: Vec<BodyRecord>,
     discovery_matches: Vec<BodyMatch>,
     /// Journal-recorded Elite galactic position, or `null` when no valid
     /// `StarPos` has been observed for this system (unknown, never guessed).
@@ -83,12 +87,72 @@ pub struct SystemSnapshot {
     first_scan_at: Option<String>,
     /// Most recent valid Location/FSDJump event, not the last Scan.
     last_visited_at: Option<String>,
-    /// Issue #102: local, editable user observations of giants in this
+    /// Local, editable user observations of giants in this
     /// system (never journal facts).
     gas_observations: Vec<crate::discovery::green_gas_giant::GasObservation>,
-    /// Issue #102: EDGGG catalogue entries matched by name to bodies of this
+    /// EDGGG catalogue entries matched by name to bodies of this
     /// system (`confirmed` or `conflict`), resolved against local journals.
     gas_catalogue: Vec<crate::discovery::ggg_catalogue::GasCatalogueMatch>,
+    /// Stars and planets in the system per the newest journal
+    /// `FSSDiscoveryScan`/`FSSAllBodiesFound`; absent when never recorded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) recorded_body_count: Option<u32>,
+    /// Community-data status for this system; present only while
+    /// community data is enabled. Never part of journal records.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) community: Option<crate::external_data::snapshot::SystemCommunity>,
+    /// Bodies known only from community data, in journal Scan
+    /// shape with `community.communityOnly`. Kept apart from `bodies` so every
+    /// journal consumer (records, highlights, counts) never sees them; only
+    /// the drawn hierarchy opts in. Empty (omitted) while community data is off.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) community_bodies: Vec<BodyRecord>,
+}
+
+impl SystemSnapshot {
+    pub(crate) fn address(&self) -> &str {
+        &self.address
+    }
+
+    /// A system the journals never recorded, opened from stored
+    /// community data. No journal bodies, history, discoveries or
+    /// observations; the caller adds `community_bodies` and `community`.
+    pub(crate) fn community_only(address: String, name: String, galactic_position: Option<GalacticPosition>) -> Self {
+        Self {
+            address,
+            name,
+            bodies: Vec::new(),
+            discovery_matches: Vec::new(),
+            galactic_position,
+            first_scan_at: None,
+            last_visited_at: None,
+            gas_observations: Vec::new(),
+            gas_catalogue: Vec::new(),
+            recorded_body_count: None,
+            community: None,
+            community_bodies: Vec::new(),
+        }
+    }
+}
+
+#[cfg(test)]
+impl SystemSnapshot {
+    pub(crate) fn for_tests(address: String, name: String, bodies: Vec<BodyRecord>, count: Option<u32>) -> Self {
+        Self {
+            address,
+            name,
+            bodies,
+            discovery_matches: Vec::new(),
+            galactic_position: None,
+            first_scan_at: None,
+            last_visited_at: None,
+            gas_observations: Vec::new(),
+            gas_catalogue: Vec::new(),
+            recorded_body_count: count,
+            community: None,
+            community_bodies: Vec::new(),
+        }
+    }
 }
 
 /// One system's journal `StarPos` in Elite Dangerous galactic coordinates:
@@ -152,7 +216,7 @@ pub struct ImportReport {
     /// Present only when this import ran the one-time historical backfill.
     #[serde(skip_serializing_if = "Option::is_none")]
     coordinate_backfill: Option<CoordinateBackfillReport>,
-    /// Issue #178: the last eligible planet/moon `Scan`, or FIRST completed
+    /// The last eligible planet/moon `Scan`, or FIRST completed
     /// surface mapping (`SAAScanComplete`), this import read from appended
     /// journal lines, in ingestion order. Never set by a re-read
     /// (restarted) file, a versioned full replay or a rolled-back file. The
@@ -160,7 +224,7 @@ pub struct ImportReport {
     /// whether it is live player activity (it ignores its startup catch-up).
     #[serde(skip_serializing_if = "Option::is_none")]
     latest_planet_scan: Option<LiveBodyScan>,
-    /// Issue #199: newest committed live Scan introducing a physical star or world.
+    /// Newest committed live Scan introducing a physical star or world.
     #[serde(skip_serializing_if = "Option::is_none")]
     latest_discovery_scan: Option<LiveBodyScan>,
 }
@@ -177,7 +241,7 @@ pub struct LiveBodyScan {
     event: String,
 }
 
-/// Issue #178: a `Scan` of a planet or moon (a non-empty `PlanetClass`, no
+/// A `Scan` of a planet or moon (a non-empty `PlanetClass`, no
 /// `StarType`) that names its own exact `SystemAddress` and `BodyID`. Stars,
 /// belt clusters and barycentres are not eligible, and a Scan whose system
 /// comes only from surrounding journal context is not treated as identified
@@ -195,7 +259,7 @@ fn eligible_planet_scan(event: &Value, resolved_address: &str, body_id: i64) -> 
     })
 }
 
-/// Issue #178: a completed surface mapping (`SAAScanComplete`) that names its
+/// A completed surface mapping (`SAAScanComplete`) that names its
 /// own exact `SystemAddress` and `BodyID`. The caller also requires that it
 /// changed the stored body and that the body is a stored planet or moon.
 fn eligible_mapping(event: &Value, resolved_address: &str, body_id: i64) -> Option<LiveBodyScan> {
@@ -318,6 +382,12 @@ fn initialize_connection(mut conn: Connection, report: &mut dyn FnMut(StartupPro
            observed_at TEXT NOT NULL,
            journal_file TEXT NOT NULL,
            conflict_detected INTEGER NOT NULL DEFAULT 0
+         ) WITHOUT ROWID;
+         CREATE TABLE IF NOT EXISTS system_body_counts (
+           system_address TEXT PRIMARY KEY,
+           body_count INTEGER NOT NULL,
+           all_found INTEGER NOT NULL DEFAULT 0,
+           observed_at TEXT NOT NULL
          ) WITHOUT ROWID;",
     )?;
     crate::records::initialize_tables(&conn)?;
@@ -571,7 +641,7 @@ fn upsert_setting(conn: &Connection, key: &str, value: &str) -> rusqlite::Result
     )?;
     Ok(())
 }
-/// Hermetic journal-directory resolver for the synthetic tests (Issue #83).
+/// Hermetic journal-directory resolver for the synthetic tests.
 ///
 /// A test database names its own fixture directory through the stored
 /// `journal_directory` setting, and ONLY that setting is used: an inherited
@@ -862,7 +932,7 @@ pub fn get_system(path: &Path, address: &str) -> rusqlite::Result<SystemSnapshot
             let scan = serde_json::from_str(&raw).map_err(|err| {
                 rusqlite::Error::FromSqlConversionFailure(3, rusqlite::types::Type::Text, Box::new(err))
             })?;
-            Ok(BodyRecord { id: row.get(0)?, name: row.get(1)?, kind: row.get(2)?, scan })
+            Ok(BodyRecord { id: row.get(0)?, name: row.get(1)?, kind: row.get(2)?, scan, community: None })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let galactic_position = galactic_position(conn, address)?;
@@ -877,6 +947,7 @@ pub fn get_system(path: &Path, address: &str) -> rusqlite::Result<SystemSnapshot
     let discovery_matches = system_discoveries(conn, address, &Overrides::default())?;
     let gas_observations = crate::discovery::green_gas_giant::observations(conn, address)?;
     let gas_catalogue = crate::discovery::ggg_catalogue::matches(conn, address)?;
+    let recorded_body_count = recorded_body_count(conn, address)?;
     Ok(SystemSnapshot {
         address: address.into(),
         name,
@@ -887,10 +958,13 @@ pub fn get_system(path: &Path, address: &str) -> rusqlite::Result<SystemSnapshot
         last_visited_at,
         gas_observations,
         gas_catalogue,
+        recorded_body_count,
+        community: None,
+        community_bodies: Vec::new(),
     })
 }
 
-/// Issue #102: record (`Some(kind)`) or retract (`None`) the user's own Green
+/// Record (`Some(kind)`) or retract (`None`) the user's own Green
 /// Gas Giant observation of one exact body, refreshing that system's
 /// discovery facets in the same write transaction. Returns the system's
 /// observations after the change.
@@ -952,6 +1026,37 @@ fn system_discoveries(conn: &Connection, address: &str, overrides: &Overrides) -
         Ok(BodyMatch { body_id: row.get(0)?, body_name: row.get(1)?, facet: row.get(2)?, evidence: Vec::new() })
     })?;
     rows.collect()
+}
+
+impl GalacticPosition {
+    /// Spansh coordinates for a
+    /// system the journals never recorded, labelled `sourceEvent: "Spansh"`
+    /// and never written to `system_coordinates`. `observed_at` is Spansh's
+    /// date for the system, or when it was retrieved.
+    pub(crate) fn community(coords: [f64; 3], observed_at: String) -> Self {
+        Self {
+            x: coords[0],
+            y: coords[1],
+            z: coords[2],
+            source_event: "Spansh".into(),
+            observed_at,
+            journal_file: String::new(),
+            conflict_detected: false,
+        }
+    }
+}
+
+/// Which of these decimal addresses the journal catalogue knows.
+pub fn known_addresses(path: &Path, addresses: &[String]) -> rusqlite::Result<HashSet<String>> {
+    let conn = open(path)?;
+    let mut statement = conn.prepare("SELECT 1 FROM systems WHERE address=?1")?;
+    let mut known = HashSet::new();
+    for address in addresses {
+        if statement.exists([address])? {
+            known.insert(address.clone());
+        }
+    }
+    Ok(known)
 }
 
 /// The stored journal galactic position of one system, if any was recorded.
@@ -1227,6 +1332,105 @@ fn backfill_coordinates(
     }
     report.elapsed_ms = started.elapsed().as_millis() as u64;
     Ok(Some(report))
+}
+
+/// Bump to re-read already-imported journal bytes for body counts.
+const BODY_COUNT_VERSION: &str = "1";
+/// Larger values are not a real Elite system; such a record is ignored.
+const MAX_BODY_COUNT: u64 = 10_000;
+
+/// `(stars and planets, all found)` from `FSSDiscoveryScan.BodyCount` or
+/// `FSSAllBodiesFound.Count`; `None` for every other event or a bad count.
+fn body_count_event(event: &Value) -> Option<(u32, bool)> {
+    let (field, all_found) = match event_type(event) {
+        "FSSDiscoveryScan" => ("BodyCount", false),
+        "FSSAllBodiesFound" => ("Count", true),
+        _ => return None,
+    };
+    let count = event.get(field)?.as_u64().filter(|n| *n <= MAX_BODY_COUNT)?;
+    Some((count as u32, all_found))
+}
+
+/// Newest observation wins (a replay is a no-op); `all_found` is sticky.
+fn record_body_count(
+    tx: &Transaction<'_>,
+    address: &str,
+    count: u32,
+    all_found: bool,
+    observed_at: &str,
+) -> rusqlite::Result<()> {
+    let Some(time) = normalized_journal_utc(observed_at) else { return Ok(()) };
+    tx.execute(
+        "INSERT INTO system_body_counts(system_address,body_count,all_found,observed_at) VALUES(?1,?2,?3,?4)
+         ON CONFLICT(system_address) DO UPDATE SET
+           body_count = CASE WHEN excluded.observed_at > system_body_counts.observed_at
+               THEN excluded.body_count ELSE system_body_counts.body_count END,
+           all_found = max(system_body_counts.all_found, excluded.all_found),
+           observed_at = max(system_body_counts.observed_at, excluded.observed_at)",
+        params![address, count, all_found, time],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn recorded_body_count(conn: &Connection, address: &str) -> rusqlite::Result<Option<u32>> {
+    conn.query_row("SELECT body_count FROM system_body_counts WHERE system_address=?1", [address], |row| row.get(0))
+        .optional()
+}
+
+/// One-time, versioned body-count backfill for journals imported before
+/// Mirroring `backfill_coordinates`: only bytes before each
+/// file's stored cursor, read-only, inside the import transaction.
+fn backfill_body_counts(tx: &Transaction<'_>, journals: &[PathBuf]) -> Result<(), CatalogError> {
+    let version: Option<String> =
+        tx.query_row("SELECT value FROM settings WHERE key='body_count_version'", [], |row| row.get(0)).optional()?;
+    if version.as_deref() == Some(BODY_COUNT_VERSION) {
+        return Ok(());
+    }
+    let mut complete = true;
+    for file in journals {
+        let key = file.to_string_lossy().to_string();
+        let cursor: u64 = tx
+            .query_row("SELECT byte_offset FROM cursors WHERE file_path=?1", [&key], |row| row.get::<_, i64>(0))
+            .optional()?
+            .unwrap_or(0)
+            .max(0) as u64;
+        if cursor == 0 || replayed(tx, "body-counts-v1", file)? {
+            continue;
+        }
+        let done = replay_journal_prefix(tx, file, cursor, |reader| {
+            let mut line = Vec::new();
+            loop {
+                let record = bounded_line(reader, &mut line, false)?;
+                if !record.complete {
+                    break;
+                }
+                if record.oversized {
+                    continue;
+                }
+                let has = |needle: &[u8]| line.windows(needle.len()).any(|w| w == needle);
+                if !has(b"FSSDiscoveryScan") && !has(b"FSSAllBodiesFound") {
+                    continue;
+                }
+                let Some(event) = journal::parse_event(&line) else { continue };
+                // Both events carry SystemAddress; no session context is inferred here.
+                let (Some((count, all_found)), Some(address)) = (body_count_event(&event), decimal_address(&event))
+                else {
+                    continue;
+                };
+                record_body_count(tx, &address, count, all_found, event_text(&event, "timestamp").unwrap_or(""))?;
+            }
+            Ok(())
+        })?;
+        if done.is_none() {
+            complete = false;
+            continue;
+        }
+        mark_replayed(tx, "body-counts-v1", file)?;
+    }
+    if complete {
+        upsert_setting(tx, "body_count_version", BODY_COUNT_VERSION)?;
+    }
+    Ok(())
 }
 
 enum SystemAddress {
@@ -1579,7 +1783,7 @@ fn upsert_body(
         )?
         .execute(params![address, id, serde_json::to_string(&order)?])?;
     }
-    // Issue #178 (review R178 M1): whether this event changed the stored body.
+    // Whether this event changed the stored body.
     Ok(changed)
 }
 
@@ -1657,7 +1861,7 @@ fn update_flat_observation(scan: &mut Map<String, Value>, event: &Value, fields:
 /// Discoveries never borrow the latest Scan timestamp or change physical fields.
 /// Returns whether the observation changed the stored body, the body's stored
 /// kind and whether this is the body's FIRST completed surface mapping
-/// (Issue #178: only a first mapping of a planet or moon is live activity).
+/// (only a first mapping of a planet or moon is live activity).
 fn upsert_body_observation(
     tx: &Transaction<'_>,
     address: &str,
@@ -1692,7 +1896,7 @@ fn upsert_body_observation(
             update_observation_list(&mut scan, "SAAObservations", entry, &["BodyName"])
         }
         "SAAScanComplete" => {
-            // Issue #178 (review R-final H-1): only the FIRST completed mapping is
+            // Only the FIRST completed mapping is
             // new player activity; a repeat (even with a newer timestamp) is not.
             first_mapping = scan.get("MappedByPlayer") != Some(&Value::Bool(true));
             let updated = update_flat_observation(
@@ -1989,7 +2193,7 @@ fn import_journals_within(
             err.into()
         }
     })?;
-    // Issue #162 (F03): leaderboard inputs change when events are processed,
+    // Leaderboard inputs change when events are processed,
     // files are re-read or a versioned migration runs. Snapshot the migration
     // markers now; the record generation is bumped before commit if anything
     // changed, in this same transaction, so readers see both or neither.
@@ -2012,7 +2216,7 @@ fn import_journals_within(
         });
     })?;
     let versions_before = migration_versions(&tx)?;
-    // Issue #178: a versioned replay re-reads every journal from the start;
+    // A versioned replay re-reads every journal from the start;
     // nothing it reads is new player activity.
     let mut full_replay = false;
     // An existing catalog has already advanced its cursors past these event
@@ -2083,7 +2287,7 @@ fn import_journals_within(
             detail: "Summarizing journal-scanned systems",
         });
     })?;
-    // Issue #162: filtered Galactic Records pages use dedicated rank indexes,
+    // Filtered Galactic Records pages use dedicated rank indexes,
     // built once here (never at startup) with an indeterminate progress stage.
     crate::records::ensure_rank_indexes(&tx, &mut || {
         report(CatalogProgress {
@@ -2107,6 +2311,7 @@ fn import_journals_within(
         });
     }
     let coordinate_backfill = backfill_coordinates(&tx, &filenames)?;
+    backfill_body_counts(&tx, &filenames)?;
     let mut coordinate_updates = 0usize;
     let mut invalid_coordinates = 0usize;
     let mut current_location_time: Option<String> = tx.query_row(
@@ -2285,7 +2490,7 @@ fn import_journals_within(
                             "Unknown"
                         };
                         let body_name = event_text(&event, "BodyName").unwrap_or("");
-                        // #199: report newly catalogued physical bodies, not mapping or re-scans.
+                        // Report newly catalogued physical bodies, not mapping or re-scans.
                         let discovery = if kind == "Scan" && !restarted && !full_replay {
                             let candidate = if body_kind == "Planet" {
                                 eligible_planet_scan(&event, &address, id)
@@ -2331,6 +2536,14 @@ fn import_journals_within(
                     } else {
                         skipped_identity += 1;
                     }
+                } else if let Some((count, all_found)) = body_count_event(&event) {
+                    // The honk's body count tells whether the
+                    // journal knows every star and planet of the system.
+                    if let Some((address, _)) = context.resolve(&event) {
+                        record_body_count(&tx, &address, count, all_found, event_time)?;
+                    } else {
+                        skipped_identity += 1;
+                    }
                 } else if matches!(kind, "FSSBodySignals" | "SAASignalsFound" | "SAAScanComplete" | "ScanOrganic") {
                     let id = if kind == "ScanOrganic" {
                         journal_number(&event, "Body")
@@ -2341,7 +2554,7 @@ fn import_journals_within(
                         upsert_system(&tx, &address, &system_name, event_time)?;
                         let (stored_change, stored_kind, first_mapping) =
                             upsert_body_observation(&tx, &address, id, &event)?;
-                        // Issue #178: a completed surface mapping of a stored planet or
+                        // A completed surface mapping of a stored planet or
                         // moon is live activity like its Scan (same safeguards).
                         if kind == "SAAScanComplete"
                             && stored_change
@@ -4297,6 +4510,73 @@ mod tests {
     }
 
     #[test]
+    fn fss_body_counts_are_recorded_newest_first_with_sticky_all_found() {
+        let (root, journal_dir, db) = temp_journal_root("body-counts");
+        initialize(&db).unwrap();
+        put_setting(&db, "journal_directory", &journal_dir.to_string_lossy()).unwrap();
+        let big = "18446744073709551610";
+        let events = [
+            r#"{"timestamp":"2026-12-13T23:13:52Z","event":"FSDJump","StarSystem":"Preae Chraei NA-A d16","SystemAddress":558840683651,"StarPos":[1,2,3]}"#,
+            r#"{"timestamp":"2026-12-13T23:13:58Z","event":"FSSDiscoveryScan","Progress":0.4,"BodyCount":10,"NonBodyCount":3,"SystemName":"Preae Chraei NA-A d16","SystemAddress":558840683651}"#,
+            r#"{"timestamp":"2026-12-13T23:15:56Z","event":"FSSAllBodiesFound","SystemName":"Preae Chraei NA-A d16","SystemAddress":558840683651,"Count":10}"#,
+            // Older honk (another file order), a bad count and a 64-bit address.
+            r#"{"timestamp":"2026-12-01T00:00:00Z","event":"FSSDiscoveryScan","BodyCount":7,"SystemAddress":558840683651}"#,
+            r#"{"timestamp":"2026-12-14T00:00:00Z","event":"FSSDiscoveryScan","BodyCount":"many","SystemAddress":558840683651}"#,
+            r#"{"timestamp":"2026-12-14T00:01:00Z","event":"FSSDiscoveryScan","BodyCount":4,"SystemAddress":18446744073709551610}"#,
+        ];
+        std::fs::write(journal_dir.join("Journal.2026-12-13T230000.01.log"), events.join("\n") + "\n").unwrap();
+        let report = import_journals(&db).unwrap();
+        assert_eq!(report.processed_events, events.len());
+        let conn = open(&db).unwrap();
+        let row: (u32, i64, String) = conn
+            .query_row(
+                "SELECT body_count,all_found,observed_at FROM system_body_counts WHERE system_address='558840683651'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!((row.0, row.1), (10, 1), "newest count kept; all-found sticky; older and malformed ignored");
+        assert!(row.2.starts_with("2026-12-13T23:15:56"));
+        assert_eq!(recorded_body_count(&conn, big).unwrap(), Some(4), "exact 64-bit address");
+        assert_eq!(recorded_body_count(&conn, "1").unwrap(), None);
+        let snapshot = get_system(&db, "558840683651").unwrap();
+        assert_eq!(snapshot.recorded_body_count, Some(10));
+        assert!(snapshot.community.is_none());
+        let json = serde_json::to_value(&snapshot).unwrap();
+        assert_eq!(json["recordedBodyCount"], 10);
+        assert!(json.get("community").is_none(), "absent unless community data is enabled");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn body_counts_backfill_once_from_already_imported_journals() {
+        let (root, journal_dir, db) = temp_journal_root("body-counts-backfill");
+        initialize(&db).unwrap();
+        put_setting(&db, "journal_directory", &journal_dir.to_string_lossy()).unwrap();
+        let events = [
+            r#"{"timestamp":"2026-12-09T22:46:00Z","event":"FSDJump","StarSystem":"Oumbavsky WA-C d14-0","SystemAddress":9370295291,"StarPos":[1,2,3]}"#,
+            r#"{"timestamp":"2026-12-09T22:46:10Z","event":"FSSDiscoveryScan","BodyCount":14,"SystemAddress":9370295291}"#,
+        ];
+        std::fs::write(journal_dir.join("Journal.2026-12-09T220000.01.log"), events.join("\n") + "\n").unwrap();
+        import_journals(&db).unwrap();
+        // Simulate a catalogue imported before body counts were stored: cursor at EOF, no counts.
+        open(&db)
+            .unwrap()
+            .execute_batch(
+                "DELETE FROM system_body_counts; DELETE FROM settings WHERE key='body_count_version';
+                 DELETE FROM journal_replays WHERE migration='body-counts-v1';",
+            )
+            .unwrap();
+        let migrated = import_journals(&db).unwrap();
+        assert_eq!(migrated.processed_events, 0, "no full replay");
+        assert!(migrated.catalog_migration_changed);
+        assert_eq!(recorded_body_count(&open(&db).unwrap(), "9370295291").unwrap(), Some(14));
+        let again = import_journals(&db).unwrap();
+        assert!(!again.catalog_migration_changed, "runs once");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn populated_pre_coordinate_catalog_is_backfilled_once_without_touching_bodies() {
         use std::io::Write;
         let (root, journal_dir, db) = temp_journal_root("coords-migrate");
@@ -4506,7 +4786,7 @@ mod tests {
         let _ = std::fs::remove_file(db.with_extension("db-shm"));
     }
 
-    // ---- Issue #83: journal-import tests are hermetic ----
+    // ---- Journal-import tests are hermetic ----
 
     /// Marker the parent regression test sets so the child run can prove it
     /// really executed under a conflicting `ORRERY_JOURNAL_DIR`.
@@ -4592,7 +4872,7 @@ mod tests {
         assert_eq!(std::fs::read_dir(&decoy).unwrap().count(), 1, "no files may be created beside the decoy journal");
         let _ = std::fs::remove_dir_all(decoy);
     }
-    /// Issue #162 F03: leaderboard pages carry the record generation of their
+    /// Leaderboard pages carry the record generation of their
     /// snapshot; it advances in the import transaction only when inputs change.
     #[test]
     fn record_generation_advances_only_with_changed_inputs() {
@@ -4869,7 +5149,7 @@ mod tests {
         assert_eq!(page.items.iter().map(|i| i.address.as_str()).collect::<Vec<_>>(), ["1001"]);
     }
 
-    /// Issue #178: the report names the latest eligible planet/moon Scan read
+    /// The report names the latest eligible planet/moon Scan read
     /// from APPENDED lines, in ingestion order; never from a versioned replay,
     /// a re-read file, a star/belt/barycentre, or a Scan without its own
     /// SystemAddress. The 64-bit address stays exact decimal text.

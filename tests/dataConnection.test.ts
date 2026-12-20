@@ -19,16 +19,18 @@ const native = read('../src-tauri/src/main.rs');
 test('the main workspace starts only after native configuration, and browser demo bypasses startup', () => {
   assert.match(read('../src/main.tsx'), /<DataConnectionStartup render=\{initialConnection => <App initialConnection=\{initialConnection\}/);
   assert.match(startup, /if \(!desktop \|\| connection\?\.configured\) return render\(connection\);/);
-  assert.match(app, /window\.setInterval\(\(\) => void refresh\(\), 6000\)/);
+  assert.match(app, /window\.setInterval\(\(\) => void refresh\(\{ quiet: true \}\), JOURNAL_FALLBACK_REFRESH_MS\)/);
   assert.match(app, /if \(!desktop \|\| connectionBusy\.current\) return Promise\.resolve\(false\)/);
   const setup = native.match(/\.setup\(move \|app\| \{([\s\S]*?)\}\)\s*\.on_window_event/)?.[1] ?? '';
-  assert.match(setup, /let storage = DataStorage::new[\s\S]*?app\.manage\(AppState \{[\s\S]*?\.build\(\)\?/);
+  // The storage is shared (Arc) with the journal watch.
+  assert.match(setup, /let storage = Arc::new\(DataStorage::new[\s\S]*?app\.manage\(AppState \{[\s\S]*?\.build\(\)\?/);
   assert.doesNotMatch(native, /catalog::initialize|create_dir_all/);
 });
 
 test('every catalog IPC command uses the native readiness and relocation gate', () => {
   for (const command of ['search_systems', 'get_system', 'list_record_metrics', 'list_record_planet_classes',
-    'get_record_leaderboard_page', 'get_system_record_badges', 'current_system_address', 'get_background_tasks', 'refresh_catalog']) {
+    'get_record_leaderboard_page', 'get_system_record_badges', 'current_system_address', 'get_background_tasks', 'refresh_catalog',
+    'community_data_settings', 'import_community_data', 'fetch_community_data', 'search_community_systems', 'stored_community_systems', 'community_data_location', 'clear_community_data']) {
     const body = native.split(`fn ${command}(`)[1]?.split('#[tauri::command]')[0];
     assert.ok(body?.includes('with_catalog('), command);
   }
@@ -41,7 +43,9 @@ test('the shared connection dialog distinguishes create, open, and migrate', () 
   assert.match(startup, /Migrate catalog & save/);
   assert.match(startup, /The original will be kept for recovery/);
   assert.match(startup, /browseDataFolder\(value\)/);
-  assert.match(startup, /showModal\(\)/);
+  // The form is embedded in Settings > Data & storage; a connection change can neither be closed nor navigated away from while it runs.
+  assert.match(startup, /export function ConnectionForm\(/);
+  assert.doesNotMatch(startup, /DataConnectionDialog/);
   assert.match(startup, /await cancelDataConnectionChange\(\)/);
 });
 
@@ -160,6 +164,41 @@ test('retry presents startup progress instead of the previous recovery alert', (
   assert.match(render, /setProgress\(null\);\s*setElapsed\(0\);\s*setChecking\(true\);\s*setRetry/);
   assert.match(render, /\{checking \? <section[\s\S]*?Updating your exploration catalog[\s\S]*?<StartupProgressView[^>]*\/>\s*<\/section> : connection && recovery/);
   assert.match(render, /onRetry=\{retryConnection\}/);
-  const recovery = startup.slice(startup.indexOf('function StartupRecoveryPanel'), startup.indexOf('export function DataConnectionDialog'));
+  const recovery = startup.slice(startup.indexOf('function StartupRecoveryPanel'), startup.indexOf('/** The connection form'));
   assert.doesNotMatch(recovery, /StartupProgressView/);
+});
+
+test('the automatic journal check changes nothing in the masthead; a manual refresh turns the icon only', () => {
+  const masthead = read('../src/ui/Masthead.tsx');
+  const css = read('../src/ui/style.css');
+  // Only a refresh the player asked for shows progress; the timer's refresh is quiet.
+  assert.match(app, /if \(!options\.quiet\) showRefreshProgress\(task\);/);
+  assert.match(app, /if \(!options\.quiet\) showRefreshProgress\(refreshInFlightRef\.current\);/, 'a click during an automatic check shows its progress');
+  assert.equal((app.match(/setLoading\(true\)/g) ?? []).length, 1, 'progress is set in one place');
+  // The button keeps its label, width and enabled state while busy.
+  assert.match(masthead, /className="text-button catalog-refresh" type="button" aria-busy=\{status\.loading\}/);
+  assert.match(masthead, /<RefreshIcon \/><span>Refresh<\/span><\/button>/);
+  assert.doesNotMatch(masthead, /Refreshing/);
+  assert.match(css, /\.catalog-refresh\[aria-busy="true"\] \.ob-icon \{ animation: ob-refresh-turn/);
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{ \.catalog-refresh\[aria-busy="true"\] \.ob-icon \{ animation: none; \} \}/);
+});
+
+test('The native journal watch drives quiet refreshes; the timer is only a fallback', async () => {
+  const { JOURNAL_CHANGED_EVENT, JOURNAL_FALLBACK_REFRESH_MS } = await import('../src/domain/types.ts');
+  assert.equal(JOURNAL_CHANGED_EVENT, 'journal-changed');
+  assert.equal(JOURNAL_FALLBACK_REFRESH_MS, 30_000);
+  // Rust and TypeScript name the same event.
+  assert.match(native, /pub\(crate\) const EVENT: &str = "journal-changed";/);
+  assert.match(native, /journal_watch::spawn\(/);
+  assert.match(native, /let _ = events\.emit\(journal_watch::EVENT, \(\)\);/);
+  // The watch never runs while the data connection changes, and stops with the window.
+  assert.match(native, /if storage\.is_changing\(\) \{\s*return None;/);
+  assert.match(native, /state\.journal_watch_stop\.store\(true/);
+  const service = read('../src/services/catalog.ts');
+  assert.match(service, /return listen\(JOURNAL_CHANGED_EVENT, \(\) => onChange\(\)\);/);
+  // Each report runs the quiet import; a report during an import queues exactly one more after it.
+  assert.match(app, /if \(!inFlight\) \{ void refresh\(\{ quiet: true \}\); return; \}/);
+  assert.match(app, /if \(queued\) return;\s*queued = true;\s*void inFlight\.finally\(\(\) => \{ queued = false; if \(active\) void refresh\(\{ quiet: true \}\); \}\);/);
+  assert.match(app, /return \(\) => \{ active = false; unlisten\?\.\(\); window\.clearInterval\(interval\); \};/);
+  assert.doesNotMatch(app, /setInterval\([^)]*6000\)/);
 });

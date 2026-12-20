@@ -26,7 +26,7 @@ import { prepareSceneAsync } from './scenePreparation.ts';
  */
 export const GALACTIC_SKY_RENDER_VERSION = `galactic-sky-${GALACTIC_SKY_MODEL_VERSION}-precision1`;
 
-/** Issue #106: preserve display RGB and transmittance through diffuse/composite bakes.
+/** Preserve display RGB and transmittance through diffuse/composite bakes.
  * WebGL2 half-float color attachments require a supported color-buffer extension.
  * Keep the existing byte target on unsupported devices and for a blank sky. */
 export function galacticSkyCubeType(needsPrecision: boolean, halfFloatRenderable: boolean) {

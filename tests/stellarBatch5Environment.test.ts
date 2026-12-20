@@ -19,7 +19,7 @@ const POOLS: Record<typeof CODES[number], readonly EvolvedMorphology[]> = {
 const NEW_KINDS = ['sparse-outflow', 'molecular-atmosphere', 'molecular-dust', 'supergiant-plumes', 'plumes-dust'] as const;
 const recipe = (StarType: string, id = 1, young = false, evolved = true, address = ADDRESS) =>
   stellarRecipe({ id, name: 'x', kind: 'Star', scan: { StarType, SurfaceTemperature: 3600, RotationPeriod: 9e7, AxialTilt: 0.2 } }, address, false, young, evolved)!;
-const volumesOf = (group: THREE.Object3D) => { const out: THREE.Mesh[] = []; group.traverse(o => { if (o instanceof THREE.Mesh && (o.material as THREE.Material).customProgramCacheKey() === VOLUME_VERSION) out.push(o); }); return out; };
+const volumesOf = (group: THREE.Object3D) => { const out: THREE.Mesh[] = []; group.traverse(o => { if (o instanceof THREE.Mesh && (o.material as THREE.Material).customProgramCacheKey().startsWith(VOLUME_VERSION + ':')) out.push(o); }); return out; };
 const fakeShader = (material: THREE.Material) => {
   const shader = { uniforms: {} as Record<string, { value: unknown }>, vertexShader: '#include <common>\n#include <begin_vertex>', fragmentShader: '#include <common>\n#include <opaque_fragment>' };
   material.onBeforeCompile(shader as never, null as never);
@@ -107,7 +107,7 @@ test('one depth-safe volume per drawn layer: REAL-size visible, LOD, attached fi
     effects.setEnvironmentFit(fitYoungEnvironment(env, 2.0, 'companion'));
     assert.ok(frame.visible); assert.equal(frame.scale.x, 1, 'attached: trimmed, never compressed');
     effects.setEnvironmentFit(fitYoungEnvironment(env, 1.2, 'companion'));
-    assert.equal(frame.visible, false, 'no-room hides it in the orrery');
+    assert.equal(frame.visible, true, 'item 13: attached layers stay as a soft limb (never withheld)');
     let freed = 0; const owned = new Set<{ addEventListener: (e: string, f: () => void) => void }>();
     for (const mesh of volumesOf(effects.group)) { owned.add(mesh.material as never); owned.add(mesh.geometry as never); }
     for (const o of owned) o.addEventListener('dispose', () => freed++);

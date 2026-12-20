@@ -4,6 +4,7 @@ import { coordinateSummary } from '../domain/galacticCoordinates.ts';
 import { copyText } from './clipboard.ts';
 import type { SystemSnapshot } from '../domain/types.ts';
 import { RecordsIcon } from './icons.tsx';
+import { SystemCommunitySummary, type CommunityFetchControl } from './CommunityDataView.tsx';
 
 function ly(value: number): string {
   return value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ly';
@@ -24,7 +25,7 @@ function CopyButton({ text, label }: { text: string; label: string }) {
 }
 
 /**
- * Issue #162 (UI-07): the journal StarPos (recorded) and the distances
+ * The journal StarPos (recorded) and the distances
  * derived from it, from the existing validated coordinate context.
  */
 function GalacticPosition({ system, synthetic }: { system: SystemSnapshot; synthetic: boolean }) {
@@ -35,14 +36,16 @@ function GalacticPosition({ system, synthetic }: { system: SystemSnapshot; synth
         : summary.status === 'not-recorded' ? 'Not recorded: no valid StarPos in your journals for this system.'
         : 'Unavailable: the recorded StarPos failed validation.'}</dd></div>;
   }
+  // A community-only system's position is Spansh's, never a journal StarPos.
+  const fromSpansh = summary.sourceEvent === 'Spansh';
   return <>
-    <div><dt>StarPos (recorded)</dt><dd data-coordinates={summary.status}>
+    <div><dt>{fromSpansh ? 'Position (from Spansh)' : 'StarPos (recorded)'}</dt><dd data-coordinates={summary.status} data-coordinates-source={fromSpansh ? 'spansh' : 'journal'}>
       <span className="overview-coordinates mono">
         <span>X {coordinate(summary.x)}</span><span>Y {coordinate(summary.y)}</span><span>Z {coordinate(summary.z)}</span>
         <span className="overview-unit">ly</span>
       </span>
       <span className="overview-copy-row">
-        <span className="overview-provenance">{summary.sourceEvent} · {summary.observedAt.slice(0, 10)}</span>
+        <span className="overview-provenance">{fromSpansh ? 'Spansh, not your journals' : summary.sourceEvent} · {summary.observedAt.slice(0, 10)}</span>
         <CopyButton text={summary.triplet} label="Copy full-precision StarPos X, Y, Z" />
       </span>
     </dd></div>
@@ -78,32 +81,37 @@ type Props = {
   unscannedReferences: number;
   recordsOpen: boolean;
   onToggleRecords: () => void;
+  /** The Spansh request state and Refresh for this system. */
+  communityFetch?: CommunityFetchControl;
 };
 
 /**
- * Issue #162: compact system overview. The name and a one-line count summary
+ * Compact system overview. The name and a one-line count summary
  * lead; recorded dates follow as a two-row list; the exact SystemAddress and
  * provenance notes sit in an expandable details section. Synthetic demo
  * systems and incomplete journal coverage stay visibly labelled.
  */
-export function SystemOverview({ system, counts, synthetic, unscannedReferences, recordsOpen, onToggleRecords }: Props) {
-  return <section className="system-overview" aria-label="System overview">
-    <div className={'overview-source' + (synthetic ? ' synthetic' : '')}>
-      {synthetic ? 'Synthetic test system · not journal data' : 'Elite Dangerous journal'}
+export function SystemOverview({ system, counts, synthetic, unscannedReferences, recordsOpen, onToggleRecords, communityFetch }: Props) {
+  // A system the journals never recorded, opened from Spansh.
+  const communityOnly = system.community?.communityOnlySystem === true;
+  return <section className="system-overview" aria-label="System overview" data-community-only-system={communityOnly ? 'true' : undefined}>
+    <div className={'overview-source' + (synthetic ? ' synthetic' : '') + (communityOnly ? ' community' : '')}>
+      {synthetic ? 'Synthetic test system · not journal data' : communityOnly ? '◇ Spansh community data · not in your journals' : 'Elite Dangerous journal'}
     </div>
     <h2 className="overview-name" title={system.name}>{system.name}</h2>
-    <p className="overview-counts" aria-label={plural(counts.stars, 'star', 'stars') + ', ' + plural(counts.planets, 'planet', 'planets') + ', ' + plural(counts.moons, 'moon', 'moons')}>
+    {!communityOnly && <p className="overview-counts" aria-label={plural(counts.stars, 'star', 'stars') + ', ' + plural(counts.planets, 'planet', 'planets') + ', ' + plural(counts.moons, 'moon', 'moons')}>
       <span><strong>{counts.stars}</strong> {counts.stars === 1 ? 'star' : 'stars'}</span>
       <span className="overview-dot" aria-hidden="true">·</span>
       <span><strong>{counts.planets}</strong> {counts.planets === 1 ? 'planet' : 'planets'}</span>
       <span className="overview-dot" aria-hidden="true">·</span>
       <span><strong>{counts.moons}</strong> {counts.moons === 1 ? 'moon' : 'moons'}</span>
-    </p>
+    </p>}
     {unscannedReferences > 0 && <p className="overview-coverage" data-coverage="incomplete">
       <span className="status-glyph" aria-hidden="true">◇</span>
       {plural(unscannedReferences, 'body is', 'bodies are')} referenced by recorded orbits but not scanned
     </p>}
-    <dl className="overview-dates" aria-label="Journal exploration history">
+    <SystemCommunitySummary system={system} fetch={communityFetch} />
+    {!communityOnly && <dl className="overview-dates" aria-label="Journal exploration history">
       <div>
         <dt data-tooltip="Earliest valid body Scan event in your available local journals, in UTC. Not necessarily your first visit or the first discovery in Elite Dangerous.">First recorded scan</dt>
         <dd><time dateTime={system.firstScanAt ?? undefined}>{journalDateLabel(system.firstScanAt)}</time></dd>
@@ -112,7 +120,7 @@ export function SystemOverview({ system, counts, synthetic, unscannedReferences,
         <dt data-tooltip="Latest valid Location or FSDJump event in your available local journals, in UTC. Scan and signal observations do not count as visits.">Last recorded visit</dt>
         <dd><time dateTime={system.lastVisitedAt ?? undefined}>{journalDateLabel(system.lastVisitedAt)}</time></dd>
       </div>
-    </dl>
+    </dl>}
     <details className="overview-details">
       <summary><span className="disclosure-caret" aria-hidden="true"></span>System details</summary>
       <dl>
@@ -120,8 +128,12 @@ export function SystemOverview({ system, counts, synthetic, unscannedReferences,
           <span data-system-address>{system.address}</span>
           <CopyButton text={system.address} label="Copy exact system address" /></dd></div>
         <GalacticPosition system={system} synthetic={synthetic} />
+        {system.recordedBodyCount !== undefined && <div data-recorded-body-count>
+          <dt data-tooltip="Stars and planets in the system according to your latest FSS discovery scan (honk). Barycentres and belt clusters are not counted.">FSS body count</dt>
+          <dd>{system.recordedBodyCount}</dd></div>}
         <div><dt>Source</dt><dd>{synthetic
           ? 'Intentionally fake test input for appearance coverage; never a journal observation or catalog entry.'
+          : communityOnly ? 'Spansh community data (player uploads via EDDN); none of it is from your journals, and nothing here counts toward your records or discoveries.'
           : 'Merged from Scan, Location and FSDJump events in your local journals. Dates are UTC calendar days.'}</dd></div>
       </dl>
     </details>

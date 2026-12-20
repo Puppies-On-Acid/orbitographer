@@ -4,6 +4,17 @@ import type { AtmosphereShell } from './atmosphereMaterial.ts';
 /** Bound the lists shared by the shell's two draws. */
 const MAX_OCCLUDERS = 8;
 const SHELL_ORDER = 2;
+/** Width of the grazing band of a background gas shell (in squared impact
+ * parameter, shell radius = 1) over which the depth-ranked transmission draw
+ * fades from its spectral fit to the shell's mean transmission. */
+const SPECTRAL_EDGE = { scale: 0.4, min: 0.005, max: 0.12 } as const;
+
+/** Squared impact parameter (shell radius = 1) inside which a nearer gas
+ * layer applies its full spectral transmission over this shell. Mirrors the
+ * `edge` term of `atmoDepthOverlap`; `solidFraction` = solid / shell radius. */
+export function spectralCore(solidFraction: number): number {
+  return 1 - Math.min(SPECTRAL_EDGE.max, Math.max(SPECTRAL_EDGE.min, SPECTRAL_EDGE.scale * (1 - solidFraction)));
+}
 
 export type OverlapBody = {
   sphere: THREE.Vector4;
@@ -51,7 +62,7 @@ bool atmoDepthOverlap( vec3 q, vec3 ray, float eyeDistance, out float limit, out
     float solid = atmoNeighborSolids[i] / bounds.w;
     // Fade the spectral fit in across thin grazing gas. A solid overlap
     // uses all channels, while a vanishing background limb blends smoothly.
-    float edge = clamp( 0.4 * ( 1.0 - solid ), 0.005, 0.12 );
+    float edge = clamp( ${SPECTRAL_EDGE.scale} * ( 1.0 - solid ), ${SPECTRAL_EDGE.min}, ${SPECTRAL_EDGE.max} );
     spectralWeight = max( spectralWeight, 1.0 - smoothstep( 1.0 - edge, 1.0, b2 ) );
     float solidChord2 = solid * solid - b2;
     if ( solidChord2 <= 0.0 ) continue;

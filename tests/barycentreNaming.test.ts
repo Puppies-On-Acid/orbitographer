@@ -1,4 +1,4 @@
-// Issue #178 C: meaningful barycentre designations and group framing.
+// Meaningful barycentre designations and group framing.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -25,7 +25,7 @@ const nested = buildHierarchy(snapshot([
   body(7, SYSTEM + ' A Belt Cluster 1', 'Unknown', [{ Null: 1 }, { Null: 4 }])
 ]));
 
-test('#178 C: a binary barycentre is named after its components; circumbinary bodies only orbit it', () => {
+test('A binary barycentre is named after its components; circumbinary bodies only orbit it', () => {
   const pair = at(nested, 1);
   assert.equal(pair.short, 'A + B Barycentre');
   assert.deepEqual(pair.components, [2, 3]);
@@ -34,14 +34,14 @@ test('#178 C: a binary barycentre is named after its components; circumbinary bo
     'the belt cluster is never a component or listed member');
 });
 
-test('#178 C: nested barycentres appear in parentheses; the journal name is unchanged', () => {
+test('Nested barycentres appear in parentheses; the journal name is unchanged', () => {
   assert.equal(at(nested, 4).short, '(A + B) + C Barycentre');
   assert.equal(nested.nodes.get(4)!.name, 'Unknown body', 'display text only');
   assert.equal(at(nested, 2).short, 'A', 'ordinary bodies keep their system-relative name');
   assert.equal(at(nested, 6).full, SYSTEM + ' AB 1');
 });
 
-test('#178 C: a circumbinary planet pair orbits the stellar pair; it is not a component', async () => {
+test('A circumbinary planet pair orbits the stellar pair; it is not a component', async () => {
   const tree = buildHierarchy(snapshot([
     body(1, 'Unknown body', 'Barycentre'),
     body(2, SYSTEM + ' A', 'Star', [{ Null: 1 }], { StarType: 'K' }),
@@ -59,7 +59,7 @@ test('#178 C: a circumbinary planet pair orbits the stellar pair; it is not a co
   assert.equal(facts.find(row => row.label === 'Parent')?.value, 'AB 1 + AB 2 Barycentre');
 });
 
-test('#178 C: planet pairs, missing members and empty barycentres are disclosed, never invented', () => {
+test('Planet pairs, missing members and empty barycentres are disclosed, never invented', () => {
   const tree = buildHierarchy(snapshot([
     body(0, SYSTEM + ' A', 'Star', [], { StarType: 'G' }),
     body(10, 'Unknown body', 'Barycentre', [{ Star: 0 }]),
@@ -77,7 +77,7 @@ test('#178 C: planet pairs, missing members and empty barycentres are disclosed,
   assert.equal(at(tree, 30).short, 'Barycentre 30', 'neutral designation without known members');
 });
 
-test('#178 C: many components stay concise; the full text keeps every name', () => {
+test('Many components stay concise; the full text keeps every name', () => {
   const bodies = [body(9, 'Unknown body', 'Barycentre')];
   for (let i = 0; i < 6; i++) bodies.push(body(i + 1, SYSTEM + ' ' + 'ABCDEF'[i], 'Star', [{ Null: 9 }], { StarType: 'M' }));
   const tree = buildHierarchy(snapshot(bodies));
@@ -85,13 +85,13 @@ test('#178 C: many components stay concise; the full text keeps every name', () 
   assert.match(at(tree, 9).full, /Synthetic AB-C d1 F/);
 });
 
-test('#178 C: group members include nested bodies, never barycentres or belt clusters', () => {
+test('Group members include nested bodies, never barycentres or belt clusters', () => {
   assert.deepEqual(barycentreMemberBodies(nested, 4), [2, 3, 6, 5]);
   assert.deepEqual(barycentreMemberBodies(nested, 1), [2, 3, 6]);
   assert.deepEqual(barycentreMemberBodies(nested, 99), []);
 });
 
-test('#178 C: group framing fits displayed extents; nothing is framed without positions', () => {
+test('Group framing fits displayed extents; nothing is framed without positions', () => {
   assert.equal(groupFrame([]), null);
   assert.equal(groupFrame([{ x: NaN, y: 0, z: 0, extent: 1 }]), null);
   const frame = groupFrame([{ x: -10, y: 0, z: 0, extent: 1 }, { x: 10, y: 0, z: 0, extent: 3 }])!;
@@ -106,7 +106,7 @@ test('#178 C: group framing fits displayed extents; nothing is framed without po
   assert.ok(groupCameraDistance(10, 48, 0.5) > groupCameraDistance(10, 48, 2), 'a narrow viewport backs off');
 });
 
-test('#178 C: panes, labels and history use the designation; focus frames the group', () => {
+test('Panes, labels and history use the designation; focus frames the group', () => {
   const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
   assert.match(read('../src/ui/BodyHierarchy.tsx'), /const shortLabel = designation\.short;/);
   const app = read('../src/ui/App.tsx');
@@ -120,7 +120,7 @@ test('#178 C: panes, labels and history use the designation; focus frames the gr
   assert.match(scene, /name: mapEntry \? systemMapLabel\(node, tree\.name, tree\)\s*: node\.kind === 'Barycentre' \? bodyDesignation\(tree, node\)\.short/);
 });
 
-test('#178 C: orbit-resolution notices name a barycentre ancestor by its members', async () => {
+test('Orbit-resolution notices name a barycentre ancestor by its members', async () => {
   const { orbitResolution } = await import('../src/domain/orbitResolution.ts');
   const { systemAnchorId } = await import('../src/domain/hierarchy.ts');
   const full = { SemiMajorAxis: 4e8, Eccentricity: 0.01, OrbitalInclination: 0, Periapsis: 0, OrbitalPeriod: 1e6,

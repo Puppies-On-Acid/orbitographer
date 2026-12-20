@@ -101,7 +101,7 @@ test('quick (preview) jobs run before full jobs of the same priority, never abov
 });
 
 
-test('Issue #148: experimental cap is opt-in, bounded by the global focus/hardware policy', () => {
+test('Experimental cap is opt-in, bounded by the global focus/hardware policy', () => {
   for (const invalid of [undefined, null, '', '2', '0', '5', '3.5', 4, ' 4 ']) {
     assert.equal(experimentalTerrestrialCap(invalid), 2);
   }
@@ -118,7 +118,7 @@ test('Issue #148: experimental cap is opt-in, bounded by the global focus/hardwa
   assert.equal(terrestrialLimitFor(4), 3);
 });
 
-test('Issue #148: cap 2/3/4 limits actual dispatch, shares global slots and preserves selected-body rank', async () => {
+test('Cap 2/3/4 limits actual dispatch, shares global slots and preserves selected-body rank', async () => {
   setBakeConcurrencyForTests(4);
   try {
     for (const cap of [2, 3, 4] as const) {
@@ -153,7 +153,7 @@ test('Issue #148: cap 2/3/4 limits actual dispatch, shares global slots and pres
 });
 
 
-test('Issue #148: production policy reserves a fourth slot and leaves smaller and unfocused systems unchanged', () => {
+test('Production policy reserves a fourth slot and leaves smaller and unfocused systems unchanged', () => {
   for (const [threads, focus, expected] of [
     [undefined, true, 1], [4, true, 1], [7, true, 1], [8, true, 2],
     [15, true, 2], [16, true, 2], [31, true, 2], [32, true, 3],
@@ -165,7 +165,7 @@ test('Issue #148: production policy reserves a fourth slot and leaves smaller an
   }
 });
 
-test('Issue #148: default dispatch holds the fourth slot open for other kinds', async () => {
+test('Default dispatch holds the fourth slot open for other kinds', async () => {
   setBakeConcurrencyForTests(4);
   setTerrestrialCapForTests(null);
   try {
@@ -186,7 +186,7 @@ test('Issue #148: default dispatch holds the fourth slot open for other kinds', 
   } finally { setBakeConcurrencyForTests(null); }
 });
 
-test('Issue #149: Low clear reaches idle and busy terrestrial workers without replacing their reply handlers or touching gas jobs', async () => {
+test('Low clear reaches idle and busy terrestrial workers without replacing their reply handlers or touching gas jobs', async () => {
   setBakeConcurrencyForTests(3);
   try {
     const idleJob = scheduleBake(job('clear-idle', BAKE_PRIORITY.scene, 'terrestrial'));

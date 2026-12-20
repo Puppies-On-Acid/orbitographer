@@ -48,7 +48,8 @@ export default function BinaryReview() {
   const utcMs = EPOCH + phase * period * 1000;
   const [nonce, setNonce] = useState(0);
   // A system switch restarts the orrery clock: re-seek and re-frame after it.
-  useEffect(() => { const t = window.setTimeout(() => setNonce(v => v + 1), 450); return () => window.clearTimeout(t); }, [index, linear, realSize]);
+  // A new phase is a new UTC, so it re-seeks the orrery like a system or scale change.
+  useEffect(() => { const t = window.setTimeout(() => setNonce(v => v + 1), 450); return () => window.clearTimeout(t); }, [index, linear, realSize, phase]);
   const seek = useMemo(() => ({ utcMs, revision: 1 + nonce }), [utcMs, nonce]);
   const [viewToken, setViewToken] = useState(0);
   useEffect(() => { const t = window.setTimeout(() => setViewToken(v => v + 1), 650); return () => window.clearTimeout(t); }, [index, linear, realSize, view, nonce, phase]);

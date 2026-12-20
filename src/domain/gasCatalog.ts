@@ -21,7 +21,13 @@ export const GAS_PROFILES = {
   slate: { palette:[[54,43,38],[111,121,127],[193,206,205]], salt:8089, storms:12, width:0.16, aspect:0.55, twist:4.4, warp:0.14, jets:10, filaments:215, mode:'belts', hood:[72,80,88], hoodStrength:0.3 },
   helium: { palette:[[86,74,58],[166,154,122],[224,220,194]], salt:9103, storms:3, width:0.27, aspect:0.6, twist:2.6, warp:0.055, jets:6, filaments:180, mode:'strata', hood:[150,146,130], hoodStrength:0.2 },
   heliumRich: { palette:[[61,77,91],[127,154,169],[207,220,220]], salt:10111, storms:5, width:0.21, aspect:0.5, twist:3.2, warp:0.08, jets:8, filaments:200, mode:'veils', hood:[100,118,132], hoodStrength:0.22 },
-  steam: { palette:[[62,92,106],[144,181,190],[227,238,230]], salt:11113, storms:8, width:0.22, aspect:0.8, twist:3.2, warp:0.17, jets:8, filaments:230, mode:'decks', hood:[210,228,236], hoodStrength:0.35 }
+  steam: { palette:[[62,92,106],[144,181,190],[227,238,230]], salt:11113, storms:8, width:0.22, aspect:0.8, twist:3.2, warp:0.17, jets:8, filaments:230, mode:'decks', hood:[210,228,236], hoodStrength:0.35 },
+  // Independent ULTRACOOL cloud-structure studies (L/T/Y), not gas-giant classes.
+  // Palettes are display albedo of the condensate decks: L iron/silicate (dusky red-brown), T deep
+  // silicates with Na2S/KCl and methane absorption (muted violet-grey), Y water/ammonia (cool grey).
+  ultracoolL: { palette:[[58,34,26],[128,80,58],[190,136,102]], salt:12119, storms:7, width:0.24, aspect:0.6, twist:3.4, warp:0.2, jets:6, filaments:210, mode:'billows', hood:[70,44,34], hoodStrength:0.15 },
+  ultracoolT: { palette:[[38,30,46],[90,74,100],[152,130,156]], salt:13127, storms:5, width:0.22, aspect:0.6, twist:3.0, warp:0.16, jets:8, filaments:220, mode:'belts', hood:[54,44,64], hoodStrength:0.15 },
+  ultracoolY: { palette:[[40,44,52],[100,108,120],[170,178,190]], salt:14143, storms:3, width:0.2, aspect:0.6, twist:2.6, warp:0.12, jets:10, filaments:200, mode:'veils', hood:[60,66,76], hoodStrength:0.15 }
 } satisfies Record<string, GasProfile>;
 export type GasStudy = keyof typeof GAS_PROFILES;
 export const GAS_STUDIES = Object.keys(GAS_PROFILES) as GasStudy[];

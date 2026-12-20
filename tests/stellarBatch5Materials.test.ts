@@ -64,7 +64,9 @@ test('recipes: exact family, own texture namespace, facts preserved, identity-se
   const m = stellarRecipe(star('M_RedGiant', { SurfaceTemperature: 3500 }), ADDRESS)!.color;
   const rsg = stellarRecipe(star('M_RedSuperGiant', { SurfaceTemperature: 3500 }), ADDRESS)!.color;
   assert.ok(((k >> 8) & 255) > ((m >> 8) & 255), 'K giant golden-orange, M giant redder');
-  assert.ok(((rsg >> 8) & 255) < ((m >> 8) & 255), 'red supergiant deeper crimson than the M giant at equal T');
+  // Colour follows the recorded temperature, so an
+  // equal recorded T gives an equal colour whatever the class (formerly: RSG deeper crimson).
+  assert.equal(rsg, m, 'equal recorded temperature, equal colour');
 });
 
 test('photospheres: seamless, deterministic, opaque, variant- and code-distinct', () => {

@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import { BackgroundActivity } from './BackgroundActivity.tsx';
 import type { DiscoveryOverrides } from '../domain/discoveryPreferences.ts';
 import { SystemPicker } from './SystemPicker.tsx';
+import { SpanshSearch } from './CommunityDataView.tsx';
+import type { GalacticPositionRecord } from '../domain/galacticCoordinates.ts';
 import {
   BackIcon, ForwardIcon, LayoutIcon, LocateIcon, RefreshIcon, SettingsIcon
 } from './icons.tsx';
@@ -18,8 +20,12 @@ type Props = {
     activeAddress: string; activeName: string; catalogRevision: number; onSelect: (address: string) => void;
     discoveryThresholds: DiscoveryOverrides; onDiscoveryThresholds: (next: DiscoveryOverrides) => void;
   };
+  /** The separate Spansh search; present only while community data is on. */
+  spansh?: { viewing: { address: string; galacticPosition?: GalacticPositionRecord | null }; onOpen: (address: string) => void };
   toast: { error: string | null; notice: string | null; loading: boolean; onRetry: () => void; onDismiss: () => void };
-  status: { totalSystemCount: number | null; loading: boolean; onRefresh: () => void; onSettings: () => void };
+  status: { totalSystemCount: number | null; loading: boolean; onRefresh: () => void };
+  /** The single Settings button at the far right of the top bar. */
+  settings: { open: boolean; onToggle: () => void; buttonRef: RefObject<HTMLButtonElement | null> };
   layout: {
     leftOpen: boolean; rightOpen: boolean; focusMode: boolean;
     onToggleLeft: () => void; onToggleRight: () => void; onFocusMode: () => void; onReset: () => void;
@@ -27,13 +33,13 @@ type Props = {
 };
 
 /**
- * Issue #162 masthead: wordmark, navigation (Back / Forward / Current
+ * Wordmark, navigation (Back / Forward / Current
  * system), global system search with the Contents Filter, and the
- * application status cluster (activity, journal connection, settings, catalog
- * count and manual refresh). Everything here stays available when either or
+ * application status cluster (activity, journal connection, catalog count and
+ * manual refresh) and, at the far right, the Settings button. Everything here stays available when either or
  * both side panels are collapsed.
  */
-export function Masthead({ desktop, history, current, picker, toast, status, layout }: Props) {
+export function Masthead({ desktop, history, current, picker, spansh, toast, status, settings, layout }: Props) {
   const { error, notice } = toast;
   return <header className="masthead">
     <div className="brand" aria-label="Orbitographer — The Living Atlas of Distant Worlds">
@@ -59,7 +65,8 @@ export function Masthead({ desktop, history, current, picker, toast, status, lay
       <SystemPicker desktop={desktop} activeAddress={picker.activeAddress}
         activeName={picker.activeName} catalogRevision={picker.catalogRevision}
         onSelect={picker.onSelect} discoveryThresholds={picker.discoveryThresholds}
-        onDiscoveryThresholds={picker.onDiscoveryThresholds}/>
+        onDiscoveryThresholds={picker.onDiscoveryThresholds}
+        actions={desktop && spansh ? <SpanshSearch viewing={spansh.viewing} onOpen={spansh.onOpen}/> : undefined}/>
     </nav>
     <div className="head-actions">
       {(error || notice) && <div className={'journal-toast' + (error ? ' journal-toast-error' : '')}
@@ -80,18 +87,20 @@ export function Masthead({ desktop, history, current, picker, toast, status, lay
             data-tooltip={desktop ? 'Reading your local Elite Dangerous journal folder' : 'Browser demo: no journal access'}>
             <span className="signal-dot" aria-hidden="true"></span>{desktop ? 'Local journals' : 'Browser demo'}
           </span>
-          <button className="tool-button" type="button" onClick={status.onSettings}
-            aria-label="Journal & Database Connection" data-tooltip="Journal & database connection settings"><SettingsIcon /></button>
         </div>
         <div className="head-status-row head-status-secondary">
           <span className="catalog-count" data-tooltip="Systems indexed in your local catalog">
             {(status.totalSystemCount ?? 0).toLocaleString()} systems
           </span>
-          {desktop && <button className="text-button catalog-refresh" type="button" disabled={status.loading}
+          {/* The label and size never change; progress is the icon turning (aria-busy). */}
+          {desktop && <button className="text-button catalog-refresh" type="button" aria-busy={status.loading}
             aria-label="Refresh journals" data-tooltip="Read new journal entries now (also runs automatically)"
-            onClick={status.onRefresh}><RefreshIcon /><span>{status.loading ? 'Refreshing…' : 'Refresh'}</span></button>}
+            onClick={status.onRefresh}><RefreshIcon /><span>Refresh</span></button>}
         </div>
       </div>
+      <button ref={settings.buttonRef} type="button" className="settings-button" aria-label="Settings"
+        aria-expanded={settings.open} aria-controls="settingsPanel" data-tooltip="Settings"
+        onClick={settings.onToggle}><span className="settings-button-glyph" aria-hidden="true"><SettingsIcon /></span><span className="settings-button-label">Settings</span></button>
     </div>
   </header>;
 }

@@ -88,7 +88,8 @@ test('Wolf–Rayet: five exact codes, own namespace, temperature-led blue-white,
     const effects = createStellarEffects(recipe);
     assert.equal(effects.extent, WOLF_RAYET_WIND_EXTENT);
     const winds: InstanceType<typeof THREE.Mesh>[] = [];
-    effects.group.traverse(o => { if (o instanceof THREE.Mesh) winds.push(o); });
+    // Third pass B2: the display glow billboard is not a shell; exclude it here.
+    effects.group.traverse(o => { if (o instanceof THREE.Mesh && !(o.material as InstanceType<typeof THREE.Material>).customProgramCacheKey().startsWith('stellar-glow')) winds.push(o); });
     assert.equal(winds.length, 1, 'one ray-marched wind volume: no nested shells, no generic corona');
     for (const mesh of winds) {
       const m = mesh.material as InstanceType<typeof THREE.MeshBasicMaterial>;
@@ -117,7 +118,9 @@ test('Wolf–Rayet: five exact codes, own namespace, temperature-led blue-white,
   // M5 Package C: the fine-grained winds sample more densely when large on screen (36); LOD below unchanged.
   assert.equal(wind.uniforms.volSteps.value, 36); wind.update(cam, 1, 8, 1.7e12); assert.equal(wind.uniforms.volSteps.value, 8, 'step LOD');
   cam.position.set(0, 0, 1.5); cam.updateMatrixWorld(); wind.update(cam, 1, 400, 1.7e12);
-  assert.equal(wind.material.side, THREE.BackSide, 'camera inside the wind volume still renders it');
+  // One DoubleSide program; inside the volume only back faces march (no program switch).
+  assert.equal(wind.material.side, THREE.DoubleSide);
+  assert.equal(wind.uniforms.volInsideView.value, 1, 'camera inside the wind volume still renders it');
   wind.dispose();
   const hot = stellarRecipe(star('WO', { SurfaceTemperature: 150000 }), ADDRESS)!.color, cooler = stellarRecipe(star('WO', { SurfaceTemperature: 30000 }), ADDRESS)!.color;
   assert.notEqual(hot, cooler, 'temperature-led');

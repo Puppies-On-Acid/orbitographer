@@ -63,6 +63,13 @@ pub struct ActiveCatalog {
     _lease: File,
 }
 
+impl ActiveCatalog {
+    /// The journal folder in use (other data may not be placed inside it).
+    pub fn journal(&self) -> &Path {
+        &self.journal
+    }
+}
+
 struct RecoveryState {
     saved_journal: PathBuf,
     info: StartupRecovery,

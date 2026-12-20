@@ -1,6 +1,11 @@
 import * as THREE from 'three';
+import { OPAQUE_SPHERES_GLSL, opaqueSphereUniforms, prepareOpaqueSpheres, STELLAR_DITHER_GLSL } from './stellarGlow.ts';
 
-export const VOLUME_VERSION = 'stellar-volume-8';
+// stellar-volume-13: no per-pixel jitter (it left a regular
+// cross-hatch with no resolve pass); a CONTINUOUS step count (no contour bands where the integer
+// count jumped); absorption only along rays that cover the star (never darker than the sky).
+// stellar-volume-17 (ninth pass): the march ends at the first other displayed opaque body (shared opaque spheres).
+export const VOLUME_VERSION = 'stellar-volume-17';
 /** Upper bound on ray-march samples per pixel (GLSL loop bound). Only the
  * fine-grained winds use more than 28 (close views; see `volumeSteps`). */
 export const VOLUME_MAX_STEPS = 36;
@@ -13,7 +18,7 @@ const WIND_KINDS: ReadonlySet<VolumeKind> = new Set(['wind', 'radiative-wind', '
  * where their clumps would otherwise be undersampled (grain/"pixel stepping").
  */
 export function volumeSteps(kind: VolumeKind, projectedPixels: number): number {
-  const base = projectedPixels < 12 ? 8 : projectedPixels < 60 ? 14 : projectedPixels < 160 ? 20 : 28;
+  const base = projectedPixels < 12 ? 8 : projectedPixels < 60 ? 16 : projectedPixels < 160 ? 24 : 30;
   return WIND_KINDS.has(kind) && projectedPixels >= 160 ? VOLUME_MAX_STEPS : base;
 }
 
@@ -33,13 +38,15 @@ export const WIND_TERM_MEANS = Object.freeze({ wrClump: 0.769, wrFilament: 1.233
  */
 export const O_WIND_BRIGHTNESS_CALIBRATION = 0.78;
 
-/** Density models; uniform branch inside one shader. */
+/** Density models; selected per program at compile time (VOL_KIND_F). */
 export const VOLUME_KIND = {
   wind: 0, 'thin-dust': 1, 'detached-shell': 2, 'dusty-envelope': 3, 'dust-puffs': 4, 'ejecta-nebula': 5, 'dust-arcs': 6,
   'extended-atmosphere': 7, 'radiative-wind': 8, 'atmospheric-haze': 9,
   // Cool giants; the dust/no-dust variants share a density model (volClump).
   'sparse-outflow': 10, 'molecular-atmosphere': 11, 'molecular-dust': 11, 'supergiant-plumes': 12, 'plumes-dust': 12,
-  'o-wind': 13
+  'o-wind': 13,
+  // Classical Be-like decretion disk (conditional, Hot & compact).
+  'decretion-disk': 14
 } as const;
 export type VolumeKind = keyof typeof VOLUME_KIND;
 
@@ -152,25 +159,48 @@ export function createVolume(spec: VolumeSpec) {
     volKind: { value: VOLUME_KIND[spec.kind] }, volOuter: { value: spec.outer }, volInner: { value: spec.inner },
     volStar: { value: 1 }, volSteps: { value: 24 }, volDensity: { value: spec.density }, volSeed: { value: (spec.seed % 997) / 13.7 },
     volCycle: { value: 0 }, volClump: { value: spec.clump }, volFilament: { value: spec.filament }, volTurb: { value: spec.turbulence },
-    volAniso: { value: spec.anisotropy }, volLimit: { value: 1e6 }, volVeil: { value: 1 }, volCameraFade: { value: 1 }, volEmission: { value: spec.emission },
+    volAniso: { value: spec.anisotropy }, volLimit: { value: 1e6 }, volVeil: { value: 1 }, volCameraFade: { value: 1 }, volInsideView: { value: 0 }, volEmission: { value: spec.emission },
     volSmooth: { value: WIND_KINDS.has(spec.kind) ? 1 : 0 }, volPixels: { value: 100 },
     volExtinction: { value: spec.extinction }, volCamera: { value: new THREE.Vector3(0, 0, 10) },
     volAxis: { value: new THREE.Vector3(0, 1, 0) }, volSide: { value: new THREE.Vector3(1, 0, 0) },
     volColorA: { value: new THREE.Color(spec.colorInner) }, volColorB: { value: new THREE.Color(spec.colorOuter) },
-    volNoiseTex: { value: volumeNoiseTexture() }
+    volNoiseTex: { value: volumeNoiseTexture() },
+    // Retarded-time clump advection, CIR spirals and
+    // magnetic confinement. All zero = the accepted M5 O-wind behaviour.
+    volFlow: { value: new THREE.Vector4(0, 0, 0, 0) },   // flow time mod period (R/vinf units), v0 fraction, enabled, clump time scale
+    volCir: { value: new THREE.Vector4(0, 0, 0, 0.35) }, // count, spin phase (rad), spin per tau unit (rad), arm width
+    volCirAz: { value: new THREE.Vector4(0, 0, 0, 0) },
+    volConfine: { value: new THREE.Vector4(0, 0, 0, 0) }, // Alfven radius (R*), obliquity, magnetic phase, enabled
+    volDisk: { value: new THREE.Vector4(3, 0.04, 8, 0) },  // density index, opening, outer radius, one-armed phase
+    // Up to two ejection blobs (direction, radius
+    // above the photosphere) + (size, density, dust fraction, active), Mira-like outward shocks
+    // (phase, amplitude, wavenumber, enabled), and a one-sample radial dust self-shadow switch.
+    volEject: { value: [new THREE.Vector4(), new THREE.Vector4()] },
+    volEjectShape: { value: [new THREE.Vector4(), new THREE.Vector4()] },
+    volPulse: { value: new THREE.Vector4(0, 0, 6, 0) },
+    volShadow: { value: spec.kind === 'thin-dust' || spec.kind === 'detached-shell' || spec.kind === 'dusty-envelope' || spec.kind === 'dust-puffs' ? 1 : 0 },
+    // Ninth pass: the shared displayed opaque bodies (the march ends at the first one; stellarGlow.ts).
+    ...opaqueSphereUniforms
   };
   const material = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, depthTest: true, depthWrite: false,
-    side: THREE.FrontSide, toneMapped: false, blending: THREE.CustomBlending,
+    side: THREE.DoubleSide, toneMapped: false, blending: THREE.CustomBlending,
     blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor });
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, uniforms);
-    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 volLocal;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvolLocal = position;');
+    // Fourth pass A4: dithered after tone mapping and sRGB encoding (STELLAR_DITHER_GLSL).
+    shader.fragmentShader = shader.fragmentShader.replace('#include <dithering_fragment>', 'gl_FragColor.rgb = stellarDither(gl_FragColor.rgb);');
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 volLocal, volView, volSelfView;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvolLocal = position; volView = (modelViewMatrix * vec4(position, 1.0)).xyz; volSelfView = (modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;');
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>
-      varying vec3 volLocal;
+      ${STELLAR_DITHER_GLSL}
+      ${OPAQUE_SPHERES_GLSL}
+      varying vec3 volLocal, volView, volSelfView;
       uniform float volKind, volOuter, volInner, volStar, volSteps, volDensity, volSeed, volCycle, volClump, volFilament, volTurb, volAniso,
-        volLimit, volVeil, volCameraFade, volEmission, volExtinction, volSmooth, volPixels;
+        volLimit, volVeil, volCameraFade, volEmission, volExtinction, volSmooth, volPixels, volInsideView;
       uniform vec3 volCamera, volAxis, volSide, volColorA, volColorB;
+      uniform vec4 volFlow, volCir, volCirAz, volConfine, volDisk, volPulse;
+      uniform vec4 volEject[2], volEjectShape[2];
+      uniform float volShadow;
       ${GLSL_NOISE}
       // Ray step of the current pixel (local units), set before the march.
       float volDtNow = 0.1;
@@ -196,28 +226,60 @@ export function createVolume(spec: VolumeSpec) {
       // Ragged outer boundary: the fade radius varies with direction, so the
       // silhouette never reads as a circle.
       float volEdge(float field, float lo) { return volOuter * (lo + (0.97 - lo) * field); }
+      // Ejection blobs: dense, asymmetric, expanding; dust boosts their opacity (obscuration
+      // depends on the line of sight because the march integrates through them).
+      float volEjecta(vec3 p) {
+        float rho = 0.0;
+        for (int k = 0; k < 2; k++) {
+          vec4 e = volEject[k], s = volEjectShape[k];
+          if (s.w < 0.5) continue;
+          vec3 c = e.xyz * volStar * (1.0 + e.w);
+          vec3 q = p - c;
+          float d2 = dot(q, q) / (s.x * s.x * volStar * volStar);
+          if (d2 > 9.0) continue;
+          float lumpy = 0.6 + 0.8 * volN(p * 2.3 + float(k) * 7.0 + volSeed);
+          rho += s.y * exp(-d2) * lumpy * (1.0 + 3.0 * s.z);
+        }
+        return rho;
+      }
       // Cheap gates run first so empty space skips the expensive clumps.
       float volDensityAt(vec3 p, float r, vec3 dir) {
         float rho = 0.0;
         float axial = dot(dir, volAxis);
         vec4 fields = volDirFields(dir);
-        if (volKind < 0.5) {
+        if (VOL_KIND_F < 0.5) {
           // Wolf–Rayet wind: rho ~ r^-2 from the pseudo-photosphere, broken
           // into seeded directional plumes, drifting clumps and radial
           // streaks; continuous in radius (no shells).
-          float start = smoothstep(volStar * 0.99, volStar * 1.06, r);
+          // Issue #105 item 16: no hard sphere. The wind starts AT the pseudo-photosphere and its
+          // density follows continuity rho ~ 1 / (r^2 v(r)) with a beta velocity law (volDisk.x), so
+          // it is brightest next to the star and thins outward; per-code outer softness (volDisk.y).
+          float start = smoothstep(volStar * 0.985, volStar * 1.005, r);
+          float accel = max(pow(max(1.0 - 0.985 * volStar / r, 0.0), max(volDisk.x, 0.5)), 0.06);
           // edge0 < edge1 always (smoothstep is undefined otherwise; D3D drew wedges).
-          float fade = 1.0 - smoothstep(volStar * 1.2, max(volEdge(fields.y, 0.45), volStar * 1.7), r);
+          float fade = 1.0 - smoothstep(volStar * (1.1 + 0.2 * (1.0 - volDisk.y)), max(volEdge(fields.y, 0.45), volStar * (1.6 + volDisk.y)), r);
           float pl = mix(1.0, 0.2 + fields.x * 1.6, volAniso) * (1.0 + 0.3 * volAniso * (axial * axial * 1.5 - 0.5));
           if (start * fade * pl < 0.02) return 0.0;
           float freq = 2.0 + volClump * 3.0;
           float clumps = volDrift(p, dir, freq, 0.0);
+          if (volFlow.z > 0.5) {
+            // Issue #105: Wolf-Rayet clumps labelled by launch time (retarded-time transport).
+            float x = r / volStar, b = 1.0 - volFlow.y;
+            float tau = (x - 1.0) + b * log(max((x - b) / (1.0 - b), 1e-4));
+            clumps = volFbm2Any(dir * freq * 1.6 + vec3(0.0, (volFlow.x - tau) * volFlow.w, 0.0) + volSeed);
+            if (volCir.x > 0.5) {
+              float az = atan(dot(dir, cross(volAxis, volSide)), dot(dir, volSide));
+              float dd = az - (volCirAz.x + volCir.y - volCir.z * tau);
+              dd = dd - 6.2831853 * floor(dd / 6.2831853 + 0.5);
+              clumps *= 1.0 + 0.8 * exp(-dd * dd / (volCir.w * volCir.w));
+            }
+          }
           // Unresolved clumps/filaments fade to their mean (no grain, same brightness).
           float cl = mix(1.0, mix(${WIND_TERM_MEANS.wrClump.toFixed(3)}, smoothstep(0.3, 0.8, clumps) * 2.0, volResolve(1.0 / freq, r)), volClump);
           float fil = 1.0 - abs(volN(dir * 11.0 + volSeed + r * 0.35) * 2.0 - 1.0);
           float fl = mix(1.0, mix(${WIND_TERM_MEANS.wrFilament.toFixed(3)}, 0.2 + fil * fil * 1.8, volResolve(r / 11.0, r)), volFilament);
-          rho = start * fade * pl * cl * fl / (r * r);
-        } else if (volKind < 4.5) {
+          rho = start * fade * pl * cl * fl / (r * r * accel) * 0.35;
+        } else if (VOL_KIND_F < 4.5) {
           // Circumstellar dust (illustrative). Every radial profile is taken
           // on a domain-warped radius, so no boundary is ever a sphere.
           float lo = max(volInner, volStar * 1.1);
@@ -229,20 +291,20 @@ export function createVolume(spec: VolumeSpec) {
           float fall = 1.0 - smoothstep(edge * 0.5, edge, rq);
           // Large-scale directional asymmetry: some sectors nearly empty.
           float sec = mix(1.0 - volAniso, 1.0 + volAniso * 0.4, fields.z);
-          if (volKind > 1.5 && volKind < 2.5) rise = 1.0;
+          if (VOL_KIND_F > 1.5 && VOL_KIND_F < 2.5) rise = 1.0;
           if (rise * fall * sec < 0.02) return 0.0;
           float clumps = volDrift(q, dir, 1.3 + volClump * 1.6, 0.0);
-          if (volKind < 1.5) {
+          if (VOL_KIND_F < 1.5) {
             // Thin dust: a few sparse, uneven wisps thinning outward.
             rho = rise * fall * smoothstep(0.55, 0.85, clumps) * sec * pow(lo / rq, 1.5);
-          } else if (volKind < 2.5) {
+          } else if (VOL_KIND_F < 2.5) {
             // Detached shell: one rippled, broken band of arcs and wisps
             // (variable radius and width), plus a faint interior trickle.
             float mid = mix(volInner, volOuter, 0.45) * (0.85 + 0.3 * fields.w);
             float width = (volOuter - volInner) * (0.06 + 0.2 * fields.x);
             float band = exp(-pow((rq - mid) / width, 2.0));
             rho = band * smoothstep(0.4, 0.76, clumps) * sec + smoothstep(lo * 0.85, lo * 1.3, rq) * fall * 0.02 * (lo * lo) / (rq * rq);
-          } else if (volKind < 3.5) {
+          } else if (VOL_KIND_F < 3.5) {
             // Dusty envelope: centrally condensed, clumpy soot with gaps.
             rho = rise * fall * (0.06 + smoothstep(0.4, 0.78, clumps) * 1.8) * sec * (lo * lo) / (rq * rq);
           } else {
@@ -251,7 +313,7 @@ export function createVolume(spec: VolumeSpec) {
           }
           // Soft wisps (low-frequency ridges), not fine worm-like texture.
           rho *= 1.0 + volFilament * (smoothstep(0.55, 0.95, 1.0 - abs(volNoise(q * 1.7 + volSeed) * 2.0 - 1.0)) - 0.4);
-        } else if (volKind < 5.5) {
+        } else if (VOL_KIND_F < 5.5) {
           // Wolf–Rayet ejecta nebula (illustrative, compressed): a thick,
           // torn, filamentary emission region — ridged knots and strands on
           // a strongly warped radius, lopsided by direction, open in places.
@@ -273,7 +335,7 @@ export function createVolume(spec: VolumeSpec) {
           vec3 lean = normalize(vec3(sin(volSeed * 3.1), cos(volSeed * 1.7) * 0.6, cos(volSeed * 2.3)));
           float side = 0.3 + 0.7 * smoothstep(-0.7, 0.8, dot(dir, lean));
           rho = band * (strands * 2.0 + knots * volClump * 0.6) * mix(1.0 - volAniso, 1.0, sector) * side;
-        } else if (volKind < 6.5) {
+        } else if (VOL_KIND_F < 6.5) {
           // WC dust arcs (illustrative; no companion recorded or inferred):
           // two partial, clumpy arcs near the recorded equatorial plane whose
           // radius, thickness and height wander with angle — never full rings.
@@ -294,7 +356,7 @@ export function createVolume(spec: VolumeSpec) {
             rho += arc * arcWindow * (0.25 + smoothstep(0.35, 0.75, volDrift(q * 1.4, dir, 1.6, fk * 5.0)) * 1.3);
           }
           rho *= 1.0 - smoothstep(edge * 0.85, edge, length(p));
-        } else if (volKind < 7.5) {
+        } else if (VOL_KIND_F < 7.5) {
           // A-supergiant extended atmosphere (illustrative): density falls
           // exponentially with height above the photosphere (schematic scale
           // height), modulated by a few broad, slowly drifting low-contrast
@@ -307,13 +369,16 @@ export function createVolume(spec: VolumeSpec) {
           if (fade < 0.01) return 0.0;
           float broad = volDrift(p * 0.7, dir, 0.8, 0.0);
           rho = smoothstep(0.0, 0.06, x) * exp(-x * 3.5) * fade * (0.65 + 0.7 * broad) * mix(1.0, 0.7 + 0.6 * fields.x, volAniso);
-        } else if (volKind < 8.5) {
+        } else if (VOL_KIND_F < 8.5) {
           // B-supergiant radiatively driven wind (illustrative): continuity
           // rho ~ 1/(r^2 v) with a softened beta-law velocity, broken into
           // many small, sparse clumps drifting outward plus faint radial
           // streaks. Thinner and finer than a Wolf–Rayet wind; no shells or
           // spirals.
-          float start = smoothstep(volStar * 0.995, volStar * 1.08, r);
+          // Fourth pass A3: the wind is densest AT its base (continuity), so its projection falls off
+          // monotonically from the limb. The former 1.0-1.08 R density ramp put the densest gas above
+          // the photosphere and projected a bright ring just outside the limb (a "bullseye").
+          float start = smoothstep(volStar * 0.995, volStar * 1.012, r);
           float fade = 1.0 - smoothstep(volStar * 1.3, max(volEdge(fields.y, 0.78), volStar * 1.8), r);
           if (start * fade < 0.02) return 0.0;
           float v = 0.2 + 0.8 * max(0.0, 1.0 - volStar / r);
@@ -324,7 +389,7 @@ export function createVolume(spec: VolumeSpec) {
           float fl = mix(1.0, mix(${WIND_TERM_MEANS.bStreak.toFixed(3)}, 0.35 + streak * streak * 1.3, volResolve(r / 13.0, r)), volFilament);
           float pl = mix(1.0, 0.55 + fields.x * 0.9, volAniso);
           rho = start * fade * cl * fl * pl * (volStar * volStar) / (r * r * v) * 0.3;
-        } else if (volKind < 9.5) {
+        } else if (VOL_KIND_F < 9.5) {
           // F-supergiant (illustrative): weak warm haze with a short scale
           // height, plus a few sparse, faint outflow wisps in some
           // directions only.
@@ -336,7 +401,7 @@ export function createVolume(spec: VolumeSpec) {
           float wisps = smoothstep(0.62, 0.9, volDrift(q, dir, 1.8, 3.0)) * smoothstep(0.55, 0.85, fields.x)
             * smoothstep(0.03, 0.18, x) * exp(-x * 1.8);
           rho = (haze + wisps * volFilament * 1.4) * (1.0 - smoothstep(0.7, 1.0, x));
-        } else if (volKind < 10.5) {
+        } else if (VOL_KIND_F < 10.5) {
           // K-giant sparse outflow (illustrative): a few faint, diffuse
           // streamers leaving the chromosphere in some directions only, with a
           // soft start (the chromosphere itself is the photosphere's faint
@@ -350,7 +415,7 @@ export function createVolume(spec: VolumeSpec) {
           float edge = volEdge(fields.y, 0.6);
           rho = smoothstep(0.02, 0.25, hgt) * exp(-hgt * 1.6) * sectors * smoothstep(0.45, 0.85, flow) * mix(1.0, streak * streak * 1.6, volFilament)
             * (1.0 - smoothstep(edge * 0.7, edge, r));
-        } else if (volKind < 11.5) {
+        } else if (VOL_KIND_F < 11.5) {
           // M-giant extended molecular atmosphere (illustrative): a low,
           // patchy oxygen-rich layer with a short scale height and a ragged
           // top, plus (dust variant only, volClump > 0) subdued, irregular
@@ -368,7 +433,7 @@ export function createVolume(spec: VolumeSpec) {
             dust = band * puffs * mix(0.1, 1.0, fields.z) * volClump * 1.6 / (1.0 + hgt);
           }
           rho = mol + dust;
-        } else if (volKind < 12.5) {
+        } else if (VOL_KIND_F < 12.5) {
           // Red-supergiant plumes (illustrative): an extended, strongly
           // asymmetric atmosphere whose height varies with direction (a few
           // large plumes reaching far out, low elsewhere), clumpy and slowly
@@ -389,29 +454,95 @@ export function createVolume(spec: VolumeSpec) {
             dust = band * clumps * smoothstep(0.3, 0.8, fields.z) * volClump * 1.8 / (1.0 + hgt);
           }
           rho = atm + dust;
+        } else if (VOL_KIND_F > 13.5) {
+          // Issue #105 decretion disk (illustrative, conditional): thin flaring equatorial gas
+          // disk, rho ~ r^-n exp(-z^2 / 2H^2), H/r = h0 (r/R)^0.5, Keplerian differential
+          // rotation drawn as a bounded two-phase sheared texture (no unbounded shear), and a
+          // slowly precessing one-armed density wave. Outward-drifting, distinct from accretion.
+          float z = dot(p, volAxis);
+          vec3 inPlane = p - volAxis * z;
+          float rc = length(inPlane);
+          if (rc < volStar * 1.01 || rc > volDisk.z) return 0.0;
+          float h = volDisk.y * rc * sqrt(rc / volStar);
+          float vertical = exp(-0.5 * z * z / (h * h));
+          if (vertical < 0.01) return 0.0;
+          float phi = atan(dot(inPlane, cross(volAxis, volSide)), dot(inPlane, volSide));
+          float kep = pow(volStar / rc, 1.5);
+          float sa = phi - kep * volCycle * 6.2831853, sb = phi - kep * fract(volCycle + 0.5) * 6.2831853;
+          float ta = volN(vec3(cos(sa) * rc * 2.0, sin(sa) * rc * 2.0, z * 6.0) + volSeed);
+          float tb = volN(vec3(cos(sb) * rc * 2.0, sin(sb) * rc * 2.0, z * 6.0) + volSeed + 17.0);
+          float tex = mix(ta, tb, abs(volCycle - 0.5) * 2.0);
+          float arm = 1.0 + 0.35 * cos(phi - volDisk.w);
+          float outer = 1.0 - smoothstep(volDisk.z * 0.7, volDisk.z, rc);
+          rho = pow(volStar / rc, volDisk.x) * vertical * outer * arm * (0.7 + 0.6 * tex) * 4.0;
         } else {
           // O-star radiation-driven wind (illustrative): continuity with a
           // beta-law velocity, broken into very fine, sparse clumps flowing
           // outward with faint radial streaks and a mild large-scale
           // directional variation. Mostly transparent; thinner and finer than
           // the Wolf-Rayet wind, without the B-supergiant wind's soft clumps.
-          float start = smoothstep(volStar * 0.995, volStar * 1.05, r);
+          // Fourth pass A3: densest at the base (no ring above the limb), as for the B wind.
+          float start = smoothstep(volStar * 0.995, volStar * 1.012, r);
           float fade = 1.0 - smoothstep(volStar * 1.25, max(volEdge(fields.y, 0.72), volStar * 1.8), r);
           if (start * fade < 0.02) return 0.0;
           float v = 0.15 + 0.85 * max(0.0, 1.0 - volStar / r);
           float freq = 7.0 + volClump * 5.0;
           float clumps = volDrift(p, dir, freq, 5.0);
+          float cir = 1.0, confine = 1.0;
+          if (volFlow.z > 0.5) {
+            // Issue #105: a parcel at r left the surface at the retarded time t - tau(r)
+            // (exact beta = 1 travel time, R/vinf units). Clumps are labelled by launch
+            // time, so they travel outward at the local wind speed with no history.
+            float x = r / volStar, b = 1.0 - volFlow.y;
+            float tau = (x - 1.0) + b * log(max((x - b) / (1.0 - b), 1e-4));
+            float launch = volFlow.x - tau;
+            clumps = volFbm2Any(dir * freq + vec3(launch * volFlow.w, 0.0, 0.0) + volSeed + 5.0);
+            // CIRs: the launch pattern rotates with the star; each parcel keeps its azimuth,
+            // so the enhancement winds into a spiral. Material never corotates rigidly.
+            if (volCir.x > 0.5) {
+              float az = atan(dot(dir, cross(volAxis, volSide)), dot(dir, volSide));
+              float lat = 1.0 - abs(dot(dir, volAxis));
+              float arms = 0.0;
+              for (int k = 0; k < 4; k++) {
+                if (float(k) >= volCir.x) break;
+                float d = az - (volCirAz[k] + volCir.y - volCir.z * tau);
+                d = d - 6.2831853 * floor(d / 6.2831853 + 0.5);
+                arms += exp(-d * d / (volCir.w * volCir.w));
+              }
+              cir = 1.0 + 1.6 * arms * lat * lat;
+            }
+            // Magnetic confinement: closed loops channel material toward the magnetic
+            // equator inside the Alfven radius (dynamical/centrifugal magnetosphere proxy).
+            if (volConfine.w > 0.5) {
+              float ca = cos(volConfine.z), sa = sin(volConfine.z);
+              vec3 tiltAxis = normalize(volAxis * cos(volConfine.y) + (volSide * ca + cross(volAxis, volSide) * sa) * sin(volConfine.y));
+              float mz = dot(dir, tiltAxis);
+              float inside = 1.0 - smoothstep(volConfine.x * 0.8, volConfine.x * 1.1, x);
+              confine = mix(1.0, (0.25 + 3.5 * exp(-mz * mz / 0.03)), inside);
+            }
+          }
           // Very fine clumps: undersampled by the march at a distance or as a
           // whole-screen close-up; they fade to their mean instead of grain.
           float cl = mix(1.0, mix(${WIND_TERM_MEANS.oClump.toFixed(3)}, smoothstep(0.5, 0.88, clumps) * 2.8, volResolve(1.0 / freq, r)), volClump);
           float streak = 1.0 - abs(volN(dir * 17.0 + volSeed + r * 0.15) * 2.0 - 1.0);
           float fl = mix(1.0, mix(${WIND_TERM_MEANS.oStreak.toFixed(3)}, 0.3 + streak * streak * 1.4, volResolve(r / 17.0, r)), volFilament);
           float pl = mix(1.0, 0.6 + fields.x * 0.8, volAniso);
-          rho = start * fade * cl * fl * pl * (volStar * volStar) / (r * r * v) * 0.3 * ${O_WIND_BRIGHTNESS_CALIBRATION.toFixed(3)};
+          rho = start * fade * cl * fl * pl * cir * confine * (volStar * volStar) / (r * r * v) * 0.3 * ${O_WIND_BRIGHTNESS_CALIBRATION.toFixed(3)};
         }
-        return rho;
+        // Mira-like pulsation shocks travel outward through attached atmospheres.
+        if (volPulse.w > 0.5) rho *= 1.0 + volPulse.y * max(0.0, sin(6.2831853 * volPulse.x - (r / volStar - 1.0) * volPulse.z));
+        return rho + volEjecta(p);
       }`)
       .replace('#include <opaque_fragment>', `
+        // Issue #105 item 2: ONE program for outside and inside views (DoubleSide). Outside, only
+        // front faces march; inside, only back faces (formerly a FrontSide/BackSide material
+        // switch, a new program variant compiled on first zoom into a volume).
+        // Fifth pass B5: choose the face by GEOMETRY (entry vs exit point of the camera ray), not
+        // gl_FrontFacing: three.js draws a double-sided transparent mesh's back faces in a separate pass
+        // with the winding flipped, so gl_FrontFacing was true in both passes and every fragment was
+        // discarded once the camera was inside (dust cocoons and winds vanished when zooming in).
+        bool volEntryFace = dot(volLocal - volCamera, volLocal) < 0.0;
+        if (volEntryFace == (volInsideView > 0.5)) discard;
         // M5 Package C: march from the ENTRY point on the bounding sphere (the
         // rasterised surface point), not from the camera. In REAL distance +
         // REAL size the camera can be ~1e3-1e7 local units away and float32
@@ -425,44 +556,105 @@ export function createVolume(spec: VolumeSpec) {
         // Stop at the opaque photosphere (radius volStar in local units).
         float cStar = dot(rayO, rayO) - volStar * volStar, dStar = bb * bb - cStar;
         if (dStar > 0.0) { float ts = -bb - sqrt(dStar); if (ts > 0.0) t1 = min(t1, ts); }
+        // Ninth pass: and at the first OTHER displayed body (shared opaque spheres, view space, from the same origin;
+        // the own star is skipped). A companion inside the bound got this volume's light from behind it added on top.
+        float volOcc = opaqueSphereHit(dot(volCamera, volCamera) < volOuter * volOuter ? vec3(0.0) : volView, normalize(volView), volSelfView)
+          * length(volLocal - volCamera) / max(length(volView), 1e-30);
+        bool volOccluded = volOcc < t1;
+        t1 = min(t1, volOcc);
         if (t1 <= t0) discard;
         // Steps scale with the chord through the volume: short edge rays
         // and rays that hit the star early cost proportionally less.
-        float steps = max(4.0, ceil(volSteps * (t1 - t0) / (2.0 * volOuter)));
-        float dt = (t1 - t0) / steps;
+        // Third pass A2: a real-valued step count, so dt and the sample positions vary
+        // continuously across the image (an integer count made contour rings, which the former
+        // per-pixel jitter dithered into a regular cross-hatch). Midpoint samples, no jitter; the
+        // last sample covers the fractional remainder.
+        float stepsF = max(4.0, volSteps * (t1 - t0) / (2.0 * volOuter));
+        float dt = (t1 - t0) / stepsF;
         volDtNow = dt;
-        // Interleaved-gradient jitter hides step banding (deterministic per pixel).
-        float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+        #ifdef VOL_ANGLE_MARCH
+          // Fifth pass B1 (B-supergiant and O winds, rho ~ 1/(r^2 v)): march in the ANGLE seen from the
+          // star centre, t = tc + bE tan(theta). For a 1/r^2 wind the integrand rho dt/dtheta is then
+          // nearly constant, so a few samples integrate the line of sight almost exactly and the steep
+          // base can no longer alias into concentric rings at far zoom (where 8-16 samples spread over
+          // the whole chord gave the "bullseye"). A floor of 12 samples, never fewer at far zoom.
+          float tc = -bb;
+          float bE = max(length(rayO + rayD * tc), 0.3 * volStar);
+          float th0 = atan((t0 - tc) / bE), th1 = atan((t1 - tc) / bE);
+          stepsF = max(12.0, volSteps * (th1 - th0) / 3.14159265);
+          float dth = (th1 - th0) / stepsF;
+        #endif
         vec3 radiance = vec3(0.0);
         float transmit = 1.0;
-        for (int i = 0; i < ${VOLUME_MAX_STEPS}; i++) {
-          if (float(i) >= steps || transmit < 0.02) break;
-          vec3 p = rayO + rayD * (t0 + (float(i) + jitter) * dt);
+        for (int i = 0; i < ${VOLUME_MAX_STEPS + 1}; i++) {
+          float fi = float(i);
+          if (fi >= stepsF || transmit < 0.02) break;
+          float w = min(1.0, stepsF - fi);
+          #ifdef VOL_ANGLE_MARCH
+            float th = th0 + (fi + 0.5 * w) * dth;
+            float cth = cos(th);
+            dt = bE * dth / (cth * cth);
+            volDtNow = dt;
+            vec3 p = rayO + rayD * (tc + bE * tan(th));
+          #else
+            vec3 p = rayO + rayD * (t0 + (fi + 0.5 * w) * dt);
+          #endif
           float r = length(p);
           vec3 dir = p / max(r, 1e-4);
-          float rho = volDensityAt(p, r, dir) * volDensity * (1.0 - smoothstep(volLimit * 0.85, volLimit, r));
+          // Third pass F1: the room limit is a SOFT fade over the outer 45 % of the room above the
+          // photosphere (was the last 15 % of the limit: a hard ring at a tight 1.1 R room).
+          float rho = volDensityAt(p, r, dir) * volDensity * (1.0 - smoothstep(volStar + 0.55 * max(volLimit - volStar, 0.0), volLimit, r));
           if (rho <= 1e-4) continue;
           float rt = clamp((r - volStar) / max(volOuter - volStar, 1e-3), 0.0, 1.0);
           vec3 tint = mix(volColorA, volColorB, rt);
           // Emission (wind/nebula) ~ rho; dust scatters starlight ~ 1/r^1.2
           // with a mild forward-scattering phase (Henyey–Greenstein g=0.35),
           // so dust between star and viewer glows warmer at the limb.
+          // Dust envelopes: one radial self-shadow sample toward the star, so starlight
+          // escapes through real low-density gaps (soft internal shadows, not drawn rays).
+          float shadow = 1.0;
+          if (volShadow > 0.5 && volEmission < 0.5) {
+            vec3 pm = dir * mix(volStar * 1.05, r, 0.5);
+            shadow = exp(-volExtinction * volDensityAt(pm, length(pm), dir) * volDensity * max(r - volStar, 0.0) * 0.5);
+          }
           float cosTheta = dot(dir, -rayD);
           float phase = 0.8775 / pow(1.1225 - 0.7 * cosTheta, 1.5);
-          float glow = volEmission * rho + (1.0 - volEmission) * rho * 0.9 * phase / pow(max(r / volStar, 1.0), 1.2);
-          float absorb = 1.0 - exp(-volExtinction * rho * dt);
-          radiance += transmit * tint * glow * dt;
+          float glow = volEmission * rho + (1.0 - volEmission) * rho * 0.9 * phase * shadow / pow(max(r / volStar, 1.0), 1.2);
+          float absorb = 1.0 - exp(-volExtinction * rho * dt * w);
+          radiance += transmit * tint * glow * dt * w;
           transmit *= 1.0 - absorb;
         }
-        float alpha = (1.0 - transmit) * volVeil * volCameraFade;
+        // Third pass A1: the volume absorbs only along rays that cover the star disc (a soft 3 %
+        // edge inside the limb): elsewhere it only adds light, so a dust envelope or wind is never
+        // darker than the sky or the star's glow behind it (no dark outline just outside the limb).
+        float missR = length(rayO - rayD * bb);
+        // Fifth pass B4: the optical depth over the disc is the chord's times mu of the line of sight's
+        // photosphere point, i.e. about the RADIAL column: an even, slight dimming across the disc that
+        // falls to zero smoothly only at the limb (the chord's finite length there). The former cut-off
+        // at 0.35-0.8 R left the outer disc unabsorbed: a bright annulus a few pixels inside the limb
+        // (the carbon star's "second edge"); a mu^2 weight over-brightened the outer disc.
+        float volMu = sqrt(max(0.0, 1.0 - (missR * missR) / (volStar * volStar)));
+        // Ninth pass: a ray that ends on another body in front never reaches this star: no absorption of its disc.
+        float alpha = volOccluded ? 0.0 : (1.0 - pow(max(transmit, 1e-6), volMu)) * volVeil * volCameraFade;
         // Soft shoulder keeps intense emission from clipping to a flat white rim.
         outgoingLight = (vec3(1.0) - exp(-radiance)) * volVeil * volCameraFade;
         diffuseColor.a = alpha;
         #include <opaque_fragment>`);
   };
-  material.customProgramCacheKey = () => VOLUME_VERSION;
+  // The density model is selected at COMPILE time (VOL_KIND_F), so each kind's
+  // program contains only its own branch. One shared program with every kind's code took 9-15 s
+  // to link under ANGLE/D3D11 (0.8.1: 1.8 s), the first-zoom freeze; per-kind programs compile
+  // only for kinds a scene actually uses.
+  const withDefines = material as THREE.MeshBasicMaterial & { defines?: Record<string, string> };
+  withDefines.defines = { ...(withDefines.defines ?? {}), VOL_KIND_F: VOLUME_KIND[spec.kind].toFixed(1) };
+  // Fifth pass B1: angle-parameterised march for the 1/r^2 line-driven winds.
+  if (spec.kind === 'radiative-wind' || spec.kind === 'o-wind') withDefines.defines.VOL_ANGLE_MARCH = '1';
+  material.customProgramCacheKey = () => VOLUME_VERSION + ':' + VOLUME_KIND[spec.kind];
+  // Ray-marched from the main camera's uniforms, so excluded from black-hole scene cubes.
+  material.userData.noLens = true;
   const mesh = new THREE.Mesh(geometry, material);
   mesh.renderOrder = 3;
+  mesh.onBeforeRender = (_renderer, scene, camera) => prepareOpaqueSpheres(scene, camera);
   const cameraLocal = new THREE.Vector3(), meshScale = new THREE.Vector3();
   return {
     mesh, geometry, material, uniforms,
@@ -478,8 +670,12 @@ export function createVolume(spec: VolumeSpec) {
       // Other kinds keep their accepted inside-the-volume rendering.
       uniforms.volCameraFade.value = CAMERA_FADE_KINDS.has(spec.kind)
         ? Math.max(0, Math.min(1, (cameraLocal.length() / spec.outer - 0.7) / 0.3)) : 1;
-      const side = inside ? THREE.BackSide : THREE.FrontSide;
-      if (material.side !== side) { material.side = side; material.needsUpdate = true; }
+      uniforms.volInsideView.value = inside ? 1 : 0;
+      // Fifth pass B5: from inside, the only faces are the exit faces, which lie BEHIND the star for
+      // rays toward it; depth-tested, those rays drew nothing, so dust between camera and star never
+      // dimmed it. The march itself stops at the photosphere, and environments stay inside every
+      // child orbit (no planet inside the drawn volume), so depth testing is off only while inside.
+      material.depthTest = !inside;
       mesh.getWorldScale(meshScale);
       uniforms.volStar.value = starWorldRadius / Math.max(meshScale.x, 1e-12);
       uniforms.volSteps.value = volumeSteps(spec.kind, projectedPixels);
@@ -505,5 +701,5 @@ export function volumeDriftDays(kind: VolumeKind) {
     : kind === 'sparse-outflow' ? 10 : kind === 'molecular-atmosphere' || kind === 'molecular-dust' ? 30
     : kind === 'supergiant-plumes' || kind === 'plumes-dust' ? 90
     // O wind: fast line-driven flow (hours); settles at extreme warp.
-    : kind === 'o-wind' ? 0.4 : 60;
+    : kind === 'o-wind' ? 0.4 : kind === 'decretion-disk' ? 2 : 60;
 }

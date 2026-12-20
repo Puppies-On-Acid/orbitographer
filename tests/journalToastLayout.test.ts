@@ -16,7 +16,7 @@ const rule = (selector: string): string => {
 };
 
 test('journal notifications remain out of the canvas flex layout', () => {
-  // Issue #162: the toast stays in the masthead's status area (Masthead.tsx).
+  // The toast stays in the masthead's status area (Masthead.tsx).
   assert.match(masthead, /<div className="head-actions">[\s\S]*?journal-toast/);
   assert.match(app, /<main className="visualizer">/);
   assert.doesNotMatch(app, /status-strip|has-status/);

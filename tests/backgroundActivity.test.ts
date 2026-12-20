@@ -31,7 +31,7 @@ test('activity view subscribes, snapshots after subscription, and provides persi
   const main=readFileSync(new URL('../src-tauri/src/main.rs',import.meta.url),'utf8');
   const tracker=readFileSync(new URL('../src-tauri/src/background_tasks.rs',import.meta.url),'utf8');
   assert.equal(BACKGROUND_TASK_EVENT,'background-tasks-updated');
-  // Issue #162: the activity control lives in the masthead status cluster.
+  // The activity control lives in the masthead status cluster.
   assert.match(readFileSync(new URL('../src/ui/Masthead.tsx',import.meta.url),'utf8'),/<BackgroundActivity desktop=\{desktop\}\/>/);
   assert.match(view,/subscribeBackgroundTasks\(tasks =>/);
   assert.doesNotMatch(view, /@tauri-apps\/api\/event/);

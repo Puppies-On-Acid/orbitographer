@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { formatDatabasePathPreview } from '../domain/databasePathPreview.ts';
 import {
   canSubmitConnection,
@@ -178,37 +178,8 @@ function StartupRecoveryPanel({ recovery, journalDirectory, error, onLocateExist
   </section>;
 }
 
-export function DataConnectionDialog({ connection, onSaved, onClose, onBusyChange }: {
-  connection: DataConnection | null;
-  onSaved: (connection: DataConnection) => void;
-  onClose: () => void;
-  onBusyChange: (busy: boolean) => void;
-}) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const busy = useRef(false);
-  useEffect(() => {
-    const element = dialog.current;
-    element?.showModal();
-    return () => { element?.close(); };
-  }, []);
-  return <dialog ref={dialog} className="settings-modal connection-panel" aria-labelledby="connection-title"
-    onCancel={event => { event.preventDefault(); if (!busy.current) onClose(); }}
-    onClick={event => { if (!busy.current && event.target === event.currentTarget) {
-      const rect = event.currentTarget.getBoundingClientRect();
-      if (event.clientX < rect.left || event.clientX > rect.right ||
-          event.clientY < rect.top || event.clientY > rect.bottom) onClose();
-    } }}>
-    {connection ? <ConnectionForm connection={connection} onSaved={onSaved} onClose={onClose}
-      onBusyChange={value => { busy.current = value; onBusyChange(value); }} />
-      : <>
-        <h2 id="connection-title">{TITLE}</h2>
-        <p>The browser demo uses synthetic systems. Connect to local journals and a catalog in the desktop app.</p>
-        <div className="settings-footer"><button type="button" className="cancel-button" onClick={onClose}>Close</button></div>
-      </>}
-  </dialog>;
-}
-
-function ConnectionForm({ connection, recoveryMode = null, onSaved, onClose, onBusyChange }: {
+/** The connection form: the first-run and recovery screens render it full-page, and Settings > Data & storage embeds it. */
+export function ConnectionForm({ connection, recoveryMode = null, onSaved, onClose, onBusyChange }: {
   connection: DataConnection;
   recoveryMode?: RecoveryMode | null;
   onSaved: (connection: DataConnection) => void;
@@ -286,7 +257,7 @@ function ConnectionForm({ connection, recoveryMode = null, onSaved, onClose, onB
       ? useExisting ? 'Open & index journals' : 'Create & index journals'
       : moving ? 'Migrate catalog & save' : 'Save connection';
 
-  return <form className={firstRun || recovering ? 'settings-modal connection-panel' : undefined}
+  return <form className={firstRun || recovering ? 'settings-modal connection-panel' : 'connection-form'}
     onSubmit={event => { event.preventDefault(); if (canSubmit) void save(); }}>
     <Heading id="connection-title">{TITLE}</Heading>
     {firstRun && <p>Choose your folders to start indexing.</p>}

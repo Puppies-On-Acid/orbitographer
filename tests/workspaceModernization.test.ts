@@ -16,7 +16,7 @@ import { buildHierarchy } from '../src/domain/hierarchy.ts';
 import { placeTooltip } from '../src/ui/tooltips.ts';
 
 /**
- * Issue #162 (Beta 0.7.0 UI modernization): workspace layout persistence,
+ * Workspace layout persistence,
  * Back/Forward history, the collapsible orbital hierarchy and tooltip
  * placement. Pure-model tests plus source contracts for the React wiring.
  */
@@ -89,13 +89,16 @@ test('layout storage is debounced, flushed on close and separate from the catalo
   assert.match(resizer, /requestAnimationFrame/, 'pointer moves coalesce to one update per frame');
   const app = read('../src/ui/App.tsx');
   assert.match(app, /style\.setProperty\(side === 'left' \? '--explorer-width' : '--inspector-width'/, 'live drag without React renders');
-  assert.match(app, /suspended=\{!effective\.rightOpen\}/, 'collapsed inspector pauses its preview');
+  assert.match(app, /suspended=\{!effective\.rightOpen \|\| settingsOpen\}/, 'collapsed inspector (or one hidden behind Settings) pauses its preview');
   assert.match(app, /inert=\{!effective\.leftOpen\}/);
-  assert.match(app, /inert=\{!effective\.rightOpen\}/);
+  assert.match(app, /inert=\{!effective\.rightOpen \|\| settingsOpen\}/);
   const css = read('../src/ui/style.css');
   assert.match(css, /\.panel\.is-collapsed \.panel-content \{[^}]*content-visibility: hidden/);
+  assert.match(css, /\.inspector\.settings-open > \.panel-content\.inspector-content \{[^}]*content-visibility: hidden/, 'the hidden inspector keeps its state');
   assert.match(css, /\.inspector \.panel-content \{ container: inspector \/ inline-size; \}/);
-  assert.match(css, /@container inspector \(min-width: 600px\) \{ \.inspector-grid \{ grid-template-columns: repeat\(2, minmax\(0, 1fr\)\); \} \}/);
+  assert.match(css, /@container inspector \(min-width: 50em\) \{ \.inspector-columns \{ column-count: 2; \} \}/);
+  assert.match(css, /@container inspector \(min-width: 78\.5em\) \{ \.inspector-columns \{ column-count: 3; \} \}/);
+  assert.match(css, /@container inspector \(min-width: 104\.5em\) \{ \.inspector-columns \{ column-count: 4; \} \}/);
   // The orrery is never rebuilt by panel changes: it only resizes its canvas.
   assert.match(read('../src/rendering/OrreryScene.tsx'), /const observer = new ResizeObserver\(resize\)/);
 });

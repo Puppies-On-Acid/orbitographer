@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Issue #166: third-party notices and Debian copyright file for the
+ * Third-party notices and Debian copyright file for the
  * experimental native Linux (x86-64 Debian) package.
  *
  * Works identically in both checkouts:

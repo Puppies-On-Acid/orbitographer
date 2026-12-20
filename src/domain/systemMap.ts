@@ -47,7 +47,7 @@ function systemMapRadius(node: BodyNode, planet: Branch | undefined): number {
 
 export function systemMapLabel(node: BodyNode, system: string, tree?: BodyTree): string {
   if (node.inferred && node.kind === 'Star') return 'Unscanned star ' + node.id;
-  // Issue #178 C: a barycentre is named after its members (same text the map lays out and draws).
+  // A barycentre is named after its members (same text the map lays out and draws).
   if (node.kind === 'Barycentre' && tree) return bodyDesignation(tree, node).short;
   if (node.kind === 'Barycentre' && node.name === 'Unknown body') return 'Barycentre ' + node.id;
   const prefix = system.replace(/ · DEMO$/, '') + ' ';

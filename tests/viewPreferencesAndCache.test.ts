@@ -26,7 +26,7 @@ test('defaults match every store default (first launch looks exactly as before)'
   assert.equal(d.showOrbitLines, true); assert.equal(d.showBodyLabels, false); assert.equal(d.planetDisplayMode, 'exploration');
   assert.equal(d.cameraRotation, 'unrestricted');
   assert.equal(d.recordedDataOnly, false);
-  assert.equal(d.autoInspectScans, true, 'Issue #178: automatic inspection is on by default');
+  assert.equal(d.autoInspectScans, true, 'automatic inspection is on by default');
   assert.equal(d.workspaceView, 'orrery');
   assert.equal(d.showMapBodyLabels, true);
   for (const key of ['brownDwarfEnhanced', 'youngStarEnvironment', 'evolvedStarEnvironment', 'compactStarEffects', 'stellarInteractions'] as const) assert.equal(d[key], false, key);
@@ -39,7 +39,7 @@ test('a custom combination and both presets round-trip exactly', () => {
   const custom: ViewPreferences = { ...DEFAULT_VIEW_PREFERENCES, distanceMode: 'linear', bodySizeMode: 'real', showOrbitLines: false, showBodyLabels: true, showMapBodyLabels: false, cameraRotation: 'restricted', recordedDataOnly: true, autoInspectScans: false, workspaceView: 'system-map',
     textureQuality: 'high', planetDisplayMode: 'physical', atmosphericDetail: 'natural', brownDwarfEnhanced: true, youngStarEnvironment: true, evolvedStarEnvironment: true,
     compactStarEffects: true, stellarInteractions: true, skyMode: 'classic', skyQuality: 'basic', nebulaVisibility: 'enhanced', nebulaPreviews: 'established',
-    features: { craters: false, atmospheres: true, stellarPlasma: false, lensing: true, belts: false, nebulae: true } };
+    features: { craters: false, atmospheres: true, stellarPlasma: false, lensing: true, belts: false, nebulae: true, stellarTransients: false }, stellarDetail: 'enhanced' };
   assert.deepEqual(decodeViewPreferences(encodeViewPreferences(custom)), custom);
   for (const preset of Object.values(VIEW_PRESETS)) {
     const prefs: ViewPreferences = { ...DEFAULT_VIEW_PREFERENCES, textureQuality: preset.textureQuality, skyQuality: preset.skyQuality, features: preset.features };
@@ -173,7 +173,7 @@ test('a clear (High -> Low) is never refilled by bakes requested before it', () 
   assert.doesNotMatch(source, /cache\.set\(recipe\.key/);
 });
 
-test('#178: "Automatically inspect scanned and mapped bodies" persists off; missing or invalid values stay on', () => {
+test('"Automatically inspect scanned and mapped bodies" persists off; missing or invalid values stay on', () => {
   const off = { ...DEFAULT_VIEW_PREFERENCES, autoInspectScans: false };
   assert.equal(decodeViewPreferences(encodeViewPreferences(off)).autoInspectScans, false);
   // A preference document saved before this option existed starts enabled.
@@ -183,7 +183,7 @@ test('#178: "Automatically inspect scanned and mapped bodies" persists off; miss
   assert.equal(decodeViewPreferences(invalid).autoInspectScans, true);
 });
 
-// #219: existing profiles retain their baseline, and opting in persists.
+// Existing profiles retain their baseline, and opting in persists.
 test('adaptive body scaling is opt-in and round-trips independently', () => {
   assert.equal(DEFAULT_VIEW_PREFERENCES.adaptiveBodyScaling, false);
   assert.equal(parseViewPreferences({ version: 1, preferences: { adaptiveBodyScaling: 'yes' } }).adaptiveBodyScaling, false);
@@ -208,7 +208,7 @@ test('E2: adaptive strength defaults to Enhanced, validates independently and pe
 });
 
 test('E2: accessible strength slider is independent, persisted and redraws existing scene', () => {
-  const ui = read('../src/ui/ViewSettings.tsx');
+  const ui = read('../src/ui/SettingsPanel.tsx');
   assert.match(ui, /<label className="view-setting-label" htmlFor=\{id\}>Scaling strength<\/label>/);
   assert.match(ui, /type="range" min=\{MIN_ADAPTIVE_STRENGTH\} max=\{MAX_ADAPTIVE_STRENGTH\} step=\{1\}/);
   assert.match(ui, /disabled=\{!props\.adaptiveBodyScaling \|\| !!props\.systemMap\}/);
@@ -233,4 +233,50 @@ test('E3: NLIPS scene uses radial distance and world-only clearance, never proje
   assert.match(block, /adaptiveCameraLimit\(extent, distance, camera\.near\)/);
   assert.doesNotMatch(block, /matrixWorldInverse|viewX|viewY|camera\.far|adaptiveFrustumFactor/);
   assert.doesNotMatch(read('../src/domain/adaptiveBodyScale.ts'), /screenEnvelope|extraRoomFraction|adaptiveFrustumFactor/);
+});
+
+test('Science overlays default off, validate per switch and round-trip', async () => {
+  const { DEFAULT_SCIENCE_OVERLAYS } = await import('../src/domain/viewPreferences.ts');
+  assert.deepEqual(DEFAULT_VIEW_PREFERENCES.overlays, DEFAULT_SCIENCE_OVERLAYS);
+  assert.ok(Object.values(DEFAULT_SCIENCE_OVERLAYS).every(v => v === false), 'every overlay is opt-in');
+  const on = { ...DEFAULT_VIEW_PREFERENCES, overlays: { hill: true, roche: false, lobes: true, lagrange: false, habitableZone: true } };
+  assert.deepEqual(decodeViewPreferences(encodeViewPreferences(on)).overlays, on.overlays);
+  const mixed = decodeViewPreferences(JSON.stringify({ version: VIEW_PREFERENCES_VERSION,
+    preferences: { ...DEFAULT_VIEW_PREFERENCES, overlays: { hill: 'yes', lagrange: true, extra: true } } }));
+  assert.deepEqual(mixed.overlays, { ...DEFAULT_SCIENCE_OVERLAYS, lagrange: true });
+  const missing = decodeViewPreferences(JSON.stringify({ version: VIEW_PREFERENCES_VERSION, preferences: { distanceMode: 'linear' } }));
+  assert.deepEqual(missing.overlays, DEFAULT_SCIENCE_OVERLAYS, 'older saved preferences gain the defaults');
+});
+
+// ------------------------------------------------- Interface text size
+test('Interface text size: Normal by default, validated per field, and older saved settings stay valid', async () => {
+  const { INTERFACE_TEXT_SIZES, INTERFACE_TEXT_SCALE } = await import('../src/domain/viewPreferences.ts');
+  assert.equal(DEFAULT_VIEW_PREFERENCES.interfaceTextSize, 'normal');
+  assert.deepEqual([...INTERFACE_TEXT_SIZES], ['small', 'normal', 'large', 'extra-large']);
+  assert.deepEqual({ ...INTERFACE_TEXT_SCALE }, { small: 1, normal: 1, large: 1.15, 'extra-large': 1.3 });
+  for (const size of INTERFACE_TEXT_SIZES) {
+    const text = encodeViewPreferences({ ...DEFAULT_VIEW_PREFERENCES, interfaceTextSize: size });
+    assert.equal(decodeViewPreferences(text).interfaceTextSize, size, size + ' round-trips');
+  }
+  // A save from before the setting existed (no field) restores Normal and keeps everything else.
+  const old = { version: VIEW_PREFERENCES_VERSION, preferences: { distanceMode: 'linear', showBodyLabels: true } };
+  const restored = parseViewPreferences(old);
+  assert.equal(restored.interfaceTextSize, 'normal');
+  assert.equal(restored.distanceMode, 'linear');
+  assert.equal(restored.showBodyLabels, true);
+  for (const bad of ['huge', 'Large', 2, null, true]) {
+    const parsed = parseViewPreferences({ version: VIEW_PREFERENCES_VERSION, preferences: { interfaceTextSize: bad, distanceMode: 'linear' } });
+    assert.equal(parsed.interfaceTextSize, 'normal', 'unknown ' + String(bad) + ' falls back to Normal');
+    assert.equal(parsed.distanceMode, 'linear', 'without rejecting the other fields');
+  }
+});
+
+test('Interface text size: restored before the first render, saved, and applied as the root data-text-size attribute', () => {
+  const storage = read('../src/ui/viewPreferenceStorage.ts');
+  assert.match(storage, /if \(values\.interfaceTextSize !== undefined\) applyInterfaceTextSize\(values\.interfaceTextSize\);/);
+  assert.match(storage, /if \(next === DEFAULT_INTERFACE_TEXT_SIZE\) root\.removeAttribute\('data-text-size'\);\s*else root\.setAttribute\('data-text-size', next\);/);
+  assert.match(storage, /interfaceTextSize, cameraRotation/, 'the persistence hook saves it');
+  const panel = read('../src/ui/SettingsPanel.tsx');
+  assert.match(panel, /<Segmented setting="interface-text-size" label="Interface text size" value=\{textSize\} onChange=\{applyInterfaceTextSize\}\s*stacked/);
+  for (const value of ['small', 'normal', 'large', 'extra-large']) assert.match(panel, new RegExp(`\\{ value: '${value}', label: '`));
 });

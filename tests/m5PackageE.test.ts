@@ -67,7 +67,7 @@ test('ORR-086: Fit System is a camera-only, accessible scene control distinct fr
   assert.match(app, /onClick=\{\(\) => setFitSystemToken\(token => token \+ 1\)\}/);
   assert.match(app, /fitSystemToken=\{fitSystemToken\}/);
   // Distinct from the time-warp control.
-  // Issue #162: the time control lives in the transport bar.
+  // The time control lives in the transport bar.
   assert.match(read('../src/ui/TransportBar.tsx'), /Fit orbit <strong>30 s<\/strong>/);
   const fitHandler = app.slice(app.indexOf('fit-system-button'), app.indexOf('</button>', app.indexOf('fit-system-button')));
   assert.doesNotMatch(fitHandler, /setWarp|setResetTimeToken|setSeek|selectBody|setSelected/);

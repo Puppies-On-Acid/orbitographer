@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Issue #166: build and audit the EXPERIMENTAL native Linux Debian package
+# Build and audit the EXPERIMENTAL native Linux Debian package
 # (x86-64) from a clean, locked Git checkout OR an extracted GPL Corresponding
 # Source archive. Local tooling only: it never installs the package, signs,
 # uploads, publishes or runs as root.

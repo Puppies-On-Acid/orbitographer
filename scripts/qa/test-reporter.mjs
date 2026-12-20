@@ -1,4 +1,4 @@
-// Compact node:test reporter for local verification (Issue #83).
+// Compact node:test reporter for local verification.
 //
 // Usage: node --experimental-strip-types --test --test-reporter=./scripts/qa/test-reporter.mjs tests/*.test.ts
 //

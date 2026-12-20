@@ -88,7 +88,7 @@ test('sprite radius depends only on the SIZE mode: identical for narrow/wide and
   }
   // Largest EXAG class stays below the smallest exaggerated planet radius.
   assert.ok(BELT_SPRITE.exaggeratedUnits * BELT_SIZES.sMax < 0.12);
-  // Issue #177: selection never enlarges particles.
+  // Selection never enlarges particles.
   assert.ok(BELT_VERTEX_SHADER.includes('float worldRadius = beltSpriteScale * look.x;'));
   assert.ok(!BELT_VERTEX_SHADER.includes('beltHighlight'));
   assert.ok(BELT_VERTEX_SHADER.includes('float viewScale = isOrthographic ? length( modelMatrix[0].xyz ) : 1.0 / max( -mv.z, 1e-20 );'));

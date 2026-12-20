@@ -26,7 +26,7 @@ interface Props {
 }
 
 /**
- * Highlights & Records. Issue #162: two tabs (this system's highlights; the
+ * Highlights & Records. Two tabs (this system's highlights; the
  * personal Galactic Records) so the complete leaderboard owns the panel's
  * height instead of competing with a second scroll region. The panel stays
  * mounted while hidden, so the tab, category, search, scope, class,
