@@ -6,6 +6,22 @@ Release headings follow [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 
 ## [Unreleased]
 
+### Added
+
+Orbitographer 0.9.0 is the fourth public Beta. Here is what it brings.
+
+- **Living stars.** Stars have moving granulation, starspots, prominences, flares and eruptions, and many classes get their own look: pulsating giants, hot-star winds, colliding-wind shells, banded brown dwarfs and neutron stars with light-bent discs. It is all illustrative and never changes lighting, temperatures or habitability. Choose Natural or Enhanced stellar detail in Settings.
+- **Community data from Spansh, if you want it.** Turn it on to fill in what your journals leave out: missing details, bodies you have not scanned (marked ◇ Spansh) and a search that opens systems you have never visited. It is off by default, and while it is off Orbitographer never connects to the internet.
+- **Science overlays.** The new Overlays button shows Hill spheres, Roche limits and lobes, Lagrange points and habitable-zone bands, all computed from your recorded journal data.
+- **More from your journals.** The Body Inspector calculates escape velocity, orbital speeds, day length, equilibrium temperature, tides and more, and shows how large other bodies look from the one you select. Each section says how its values are calculated.
+- **One Settings panel.** Every setting lives under one Settings button, with an Overall Quality choice of Low, Medium, High or Max.
+- **Larger, adjustable text.** Interface text is larger, and you can choose Small, Normal, Large or Extra large.
+- **Live journal updates.** New scans appear almost immediately.
+- **Your inspector, your order.** Drag Body Inspector menus into the order you like; each kind of body remembers its own order.
+- **Window position remembered.** Orbitographer reopens where and how you left it.
+
+See the [changelog](CHANGELOG.md) for the full list of changes and limitations.
+
 ## [0.8.1] - 2026-12-12
 
 ### Fixed
