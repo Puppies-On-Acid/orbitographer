@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-21
+
 Orbitographer 0.9.1 is a small update to the fourth public Beta, with four fixes.
 
 ### Changed
@@ -407,7 +409,8 @@ The first public Beta. This entry consolidates development from the privately di
 
 Version `0.6.0` is the first public Beta release.
 
-[Unreleased]: https://github.com/Puppies-On-Acid/orbitographer/compare/v0.9.0...main
+[Unreleased]: https://github.com/Puppies-On-Acid/orbitographer/compare/v0.9.1...main
+[0.9.1]: https://github.com/Puppies-On-Acid/orbitographer/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/Puppies-On-Acid/orbitographer/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/Puppies-On-Acid/orbitographer/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/Puppies-On-Acid/orbitographer/compare/v0.7.0...v0.8.0
