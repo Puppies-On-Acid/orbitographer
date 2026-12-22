@@ -6,6 +6,10 @@ Release headings follow [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 
 ## [Unreleased]
 
+### Fixed
+
+Orbitographer 0.9.1 is a small update to the fourth public Beta. The System Map and 3D orrery now mark bodies known only to Spansh with ◇. If you choose to remove preferences while uninstalling, Spansh community data is turned off too, and the data already stored is kept. A leftover graphics error no longer switches gas giants to the slower rendering method, and you can build Orbitographer from a release's Source code download.
+
 ## [0.9.0] - 2026-12-20
 
 ### Added
