@@ -1,6 +1,6 @@
 # Install Orbitographer Beta on Windows
 
-Download the setup file from the [official Beta 0.9.0 release](https://github.com/Puppies-On-Acid/orbitographer/releases/tag/v0.9.0). Check the filename, version and SHA-256 against the release notes. Orbitographer Beta 0.9.0 is an unsigned Windows x64 build with a per-user installer. It has been tested on Windows 11 x64. Windows 10, ARM64 devices and lower-end hardware have not been tested yet, and hardware minimums have yet to be established. Reports from other Windows configurations are welcome.
+Download the setup file from the [official Beta 0.9.1 release](https://github.com/Puppies-On-Acid/orbitographer/releases/tag/v0.9.1). Check the filename, version and SHA-256 against the release notes. Orbitographer Beta 0.9.1 is an unsigned Windows x64 build with a per-user installer. It has been tested on Windows 11 x64. Windows 10, ARM64 devices and lower-end hardware have not been tested yet, and hardware minimums have yet to be established. Reports from other Windows configurations are welcome.
 
 On Linux, Orbitographer is experimental and available as a source build only; see the [Linux source build guide](development/linux-source-builds.md).
 
@@ -9,13 +9,13 @@ On Linux, Orbitographer is experimental and available as a source build only; se
 Use PowerShell to calculate the checksum for the exact installer you downloaded. Replace the filename below with the release's filename.
 
 ```powershell
-Get-FileHash -Algorithm SHA256 -LiteralPath '.\Orbitographer.Beta_0.9.0_x64-setup.exe'
+Get-FileHash -Algorithm SHA256 -LiteralPath '.\Orbitographer.Beta_0.9.1_x64-setup.exe'
 ```
 
-For Beta 0.9.0, the published SHA-256 is:
+For Beta 0.9.1, the published SHA-256 is:
 
 ```text
-d8850ec5dfcfeaea4fd89f606fec3ec158c21982b540dcc7158fb71e7340489b
+8a1cf96138011c16169a55b525204d9823e4378a8541d3540e6c86e7543e6e4c
 ```
 
 For any other version, use that version's release page and `SHA256SUMS.txt`. Compare the full hash with the one on the official release page. If it differs, stop and discard that download. An installer checksum verifies that the downloaded bytes match the project’s published bytes. A digital signature is a separate publisher verification.
@@ -31,11 +31,11 @@ An unsigned Beta build can show an unknown publisher or Microsoft Defender Smart
 
 ## Update, uninstall or recover
 
-Orbitographer does not update itself. Installing Beta 0.9.0 over an earlier Beta replaces the earlier installation in place and keeps your settings and catalog; your existing choices move into the new **Settings** panel. Back up your data before installing a different version. If your catalog needs an upgrade on the first launch after updating, Orbitographer shows its progress until the upgrade finishes. Upgrade time varies with catalog size and hardware; the original journal files are never modified. The installed version appears in the bottom-right corner of the main window.
+Orbitographer does not update itself. Installing Beta 0.9.1 over an earlier Beta replaces the earlier installation in place and keeps your settings and catalog; if you are upgrading from 0.8 or earlier, your existing choices move into the **Settings** panel. Back up your data before installing a different version. If your catalog needs an upgrade on the first launch after updating, Orbitographer shows its progress until the upgrade finishes. Upgrade time varies with catalog size and hardware; the original journal files are never modified. The installed version appears in the bottom-right corner of the main window.
 
 Close Orbitographer Beta before replacing a build or making a backup. Keep copies of the journal files, the configured database directory and `%APPDATA%\dev.orbitographer.beta\data-connection.json` in a separate location. Copy the complete database file set together, including any SQLite sidecars present after the application exits. An installed app may manage its files under `%LOCALAPPDATA%\Orbitographer Beta`. An installation path and a database path serve different purposes.
 
-The Beta 0.9.0 uninstaller preserves exploration catalogs, community data, SQLite files, backups and Elite Dangerous journals. Both cleanup options are unchecked by default. **Remove Orbitographer preferences** resets view settings on the next launch and keeps your catalog connection. **Remove the default generated material cache** deletes the default cache and keeps caches in custom folders.
+The Beta 0.9.1 uninstaller preserves exploration catalogs, community data, SQLite files, backups and Elite Dangerous journals. Both cleanup options are unchecked by default. **Remove Orbitographer preferences** resets view settings on the next launch, turns Spansh community data off and keeps your catalog connection. **Remove the default generated material cache** deletes the default cache and keeps caches in custom folders.
 
 Keep an external backup. After reinstalling, confirm the selected database in **Settings → Data & storage** before indexing. If a configured database becomes unavailable (missing, moved, disconnected, locked, inaccessible or unreadable), startup recovery shows the unavailable path while preserving your saved journal folder and connection metadata. Use **Try again** after restoring or reconnecting it, **Locate existing catalog** to select a catalog, or **Create new catalog** to explicitly confirm a new catalog in an unused folder. You can also choose **Exit**.
 
