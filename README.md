@@ -6,9 +6,9 @@ Orbitographer is an unofficial Windows desktop companion for *Elite Dangerous*. 
 
 Orbitographer runs locally. It reads your journal files without changing them, keeps its system catalogue in a local SQLite database, and does not need an online account, game-memory access or any other third-party apps. Optional community data from Spansh is off by default, and while it is off Orbitographer makes no network connection.
 
-**[Download Beta v0.9.0](https://github.com/Puppies-On-Acid/orbitographer/releases/tag/v0.9.0)** · [Installation guide](docs/INSTALL.md) · [What's New](WHATS_NEW.md) · [Roadmap](ROADMAP.md) · [Screenshot showcase](docs/SHOWCASE.md) · [Discord community](https://discord.gg/S6X4GTDMJr)
+**[Download Beta v0.9.1](https://github.com/Puppies-On-Acid/orbitographer/releases/tag/v0.9.1)** · [Installation guide](docs/INSTALL.md) · [What's New](WHATS_NEW.md) · [Roadmap](ROADMAP.md) · [Screenshot showcase](docs/SHOWCASE.md) · [Discord community](https://discord.gg/S6X4GTDMJr)
 
-**Source code:** [Browse the released v0.9.0 source](https://github.com/Puppies-On-Acid/orbitographer/tree/v0.9.0) (the tagged source for the published installer) · [Browse latest reviewed development source](https://github.com/Puppies-On-Acid/orbitographer/tree/main). Contributors should start from `main`. See the [Living Stars Update highlights](WHATS_NEW.md#090---2026-12-20).
+**Source code:** [Browse the released v0.9.1 source](https://github.com/Puppies-On-Acid/orbitographer/tree/v0.9.1) (the tagged source for the published installer) · [Browse latest reviewed development source](https://github.com/Puppies-On-Acid/orbitographer/tree/main). Contributors should start from `main`. See the [Living Stars Update highlights](WHATS_NEW.md#090---2026-12-20).
 
 ![Complex multi-star orrery](docs/images/showcase/hero-orrery.png)
 
@@ -75,7 +75,7 @@ npm.cmd run dev
 
 Experimental Linux source builds are also available for x86-64; see the [Linux source build guide](docs/development/linux-source-builds.md).
 
-The source includes the assets required for the application build. For release highlights, see [What's New](WHATS_NEW.md); for the full version history, see the [changelog](CHANGELOG.md). For implementation details, see [system architecture](docs/architecture/system-architecture.md) and [validation](docs/quality/validation-plan.md). A packaged installer is not required to build and run from source. To reproduce the source corresponding to the published Beta, check out the `v0.9.0` tag. The current `main` also includes post-release documentation and gallery updates.
+The source includes the assets required for the application build. For release highlights, see [What's New](WHATS_NEW.md); for the full version history, see the [changelog](CHANGELOG.md). For implementation details, see [system architecture](docs/architecture/system-architecture.md) and [validation](docs/quality/validation-plan.md). A packaged installer is not required to build and run from source. To reproduce the source corresponding to the published Beta, check out the `v0.9.1` tag or download that release’s **Source code** archive. The current `main` also includes post-release documentation and gallery updates.
 
 ## Community
 
