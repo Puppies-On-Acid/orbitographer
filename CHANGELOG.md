@@ -6,6 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and
 
 ## [Unreleased]
 
+Orbitographer 0.9.1 is a small update to the fourth public Beta, with four fixes.
+
+### Changed
+
+- **Version 0.9.1.** The application, installer and bottom-right version display use version 0.9.1.
+
+### Fixed
+
+- Building from a release's Source code zip or tar.gz download no longer stops at the source asset check.
+- Removing Orbitographer preferences during uninstall now also turns Spansh community data off. Stored community data is kept.
+- The System Map and 3D orrery now mark bodies known only to Spansh with ◇.
+- A graphics error left over from earlier drawing no longer switches gas giants to the slower rendering method.
+
 ## [0.9.0] - 2026-12-20
 
 Orbitographer 0.9.0 is the fourth public Beta. It brings living stars, optional community data from Spansh, science overlays, more values calculated from your journals, a unified Settings panel with larger interface text, and live journal updates.
