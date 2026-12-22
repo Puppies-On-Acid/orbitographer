@@ -77,6 +77,7 @@ The installer is for Windows x64 and is tested on Windows 11. Experimental Linux
 
 | Release | Highlights |
 |---|---|
+| [0.9.1](https://github.com/Puppies-On-Acid/orbitographer/releases/tag/v0.9.1) | Spansh marks in the map and orrery, uninstall and source download fixes |
 | [0.9.0 — The Living Stars Update](https://github.com/Puppies-On-Acid/orbitographer/releases/tag/v0.9.0) | Living stars, optional Spansh community data, science overlays, derived properties, unified Settings, larger adjustable text, live journal updates |
 | [0.8.1](WHATS_NEW.md#081---2026-12-12) | System Map framing during live discoveries |
 | [0.8.0 — The Clarity Update](WHATS_NEW.md#080---2026-12-12) | Adaptive body scaling, smoother startup and records, live discovery framing, experimental Linux source builds |
