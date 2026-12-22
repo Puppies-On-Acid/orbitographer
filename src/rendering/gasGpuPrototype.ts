@@ -466,6 +466,22 @@ export interface GasGpuMap {
   dispose(): void;
 }
 const tick = () => new Promise<void>(resolve => setTimeout(resolve, 0));
+/** Log label for GL errors that were already pending when a bake began to draw. */
+export const GAS_GPU_PRIOR_ERROR_LABEL = 'GPU gas: earlier GL error cleared before the bake';
+/** More than the distinct error flags a WebGL2 context can hold. */
+export const GAS_GPU_PRIOR_ERROR_READS = 8;
+/** WebGL's error flags are sticky and shared by the whole context, so one left
+ * by earlier drawing would otherwise be read after the last stripe and blamed
+ * on the bake. Reading clears them. */
+function clearPriorGlErrors(gl: WebGL2RenderingContext) {
+  const errors: number[] = [];
+  while (errors.length < GAS_GPU_PRIOR_ERROR_READS) {
+    const error = gl.getError();
+    if (error === gl.NO_ERROR) break;
+    errors.push(error);
+  }
+  if (errors.length) console.warn(GAS_GPU_PRIOR_ERROR_LABEL + ': ' + errors.join(', '));
+}
 let pageBusy = false;
 let submitting = false;
 /** Page-wide guard against overlapping paced uploads/sky submissions. */
@@ -618,6 +634,9 @@ export class GasGpuPrototype {
       for (let i = 0; i < stripes.length; i++) {
         stage = 'stripe ' + i + ' gate';
         await waitTurn();
+        // After the last gate and before the first draw: only errors raised
+        // from here on count against the bake.
+        if (i === 0) clearPriorGlErrors(gl);
         stage = 'stripe ' + i + ' draw/fence';
         const stripe = stripes[i], begin = performance.now();
         target.scissor.set(0, stripe.y, width, stripe.height); target.scissorTest = true;

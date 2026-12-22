@@ -32,5 +32,11 @@ export function checkTrackedSource(root: string, paths: readonly string[], image
 /** Per-file application-output rules (`relative path -> absolute path`); `images` is test-only. */
 export function checkOutputFiles(files: ReadonlyMap<string, string>, images?: readonly DocumentationImagePin[]): number;
 
+/** Repository path of the marker that `git archive` fills in with the commit id. */
+export const ARCHIVE_MARKER: string;
+
+/** The source files the public rules apply to; throws for an unrecognised tree. */
+export function listSourceFiles(root: string): string[];
+
 /** Pure audit of an already-staged public checkout or its Vite dist output. */
 export function auditPublicAssets(root: string, phase: string): PublicAssetAuditResult;

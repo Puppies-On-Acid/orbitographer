@@ -1,0 +1,4 @@
+# GitHub's "Source code" downloads are made with git archive, which replaces the
+# placeholder in SOURCE-ARCHIVE.txt with the commit id. The public source check
+# uses that to recognise a download, which has no .git folder.
+SOURCE-ARCHIVE.txt export-subst

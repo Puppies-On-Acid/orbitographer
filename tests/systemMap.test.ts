@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { LineSegments, Quaternion, Vector3 } from 'three';
-import { buildHierarchy, positionsAt } from '../src/domain/hierarchy.ts';
-import { buildSystemMap, fitSystemMap, systemMapLabel, type SystemMapEntry } from '../src/domain/systemMap.ts';
+import { buildDrawnHierarchy, buildHierarchy, positionsAt } from '../src/domain/hierarchy.ts';
+import { buildSystemMap, fitSystemMap, systemMapLabel, systemMapName, systemMapMark, systemMapSourceNote, type SystemMapEntry } from '../src/domain/systemMap.ts';
 import { layoutSceneLabels } from '../src/domain/sceneLabels.ts';
 import { createSystemMapView, mapPortraitAxis, mapPortraitLighting } from '../src/rendering/systemMapView.ts';
 import { orientDisplayLightSet, type DisplayLight } from '../src/rendering/lightingDisplay.ts';
@@ -602,4 +602,64 @@ test('System Map fit is tight, centred, deterministic and never looser than befo
     }
   }
   assert.deepEqual(fitSystemMap({ entries: new Map(), width: 4, height: 4 }, 1), { x: 0, y: 0, height: 18 });
+});
+
+test('the map marks bodies known only from community data and leaves journal bodies unchanged', () => {
+  const name = 'Mark';
+  const long = 'Unusually Long Community World Name';
+  const system = {
+    name, address: '9000000091001',
+    bodies: [
+      body(0, name, 'Star', { StarType: 'K' }),
+      body(1, name + ' 1', 'Planet', fullOrbit([{ Star: 0 }], 7e10)),
+      body(2, name + ' 2', 'Planet', fullOrbit([{ Star: 0 }], 1.3e11))
+    ],
+    communityBodies: [
+      body(3, name + ' 3', 'Planet', fullOrbit([{ Star: 0 }], 2e11)),
+      body(5, name + ' 1 a', 'Planet', fullOrbit([{ Planet: 1 }, { Star: 0 }], 6e8)),
+      body(6, long, 'Planet', fullOrbit([{ Star: 0 }], 3.9e11)),
+      body(7, name + ' 4', 'Planet', fullOrbit([{ Star: 0 }], 5e11))
+    ]
+  };
+  const tree = buildDrawnHierarchy(system);
+  const label = (id: number) => systemMapLabel(tree.nodes.get(id)!, tree.name, tree);
+  assert.deepEqual([0, 1, 2, 3, 5, 6, 7].map(label),
+    [name, '1', '2', '\u25c7 3', '\u25c7 1 a', '\u25c7 ' + long, '\u25c7 4']);
+  for (const id of tree.nodes.keys()) {
+    assert.equal(systemMapName(tree.nodes.get(id)!, tree.name, tree), label(id).replace('\u25c7 ', ''));
+  }
+
+  // Short names stay at the minimum label width, so only the marked text changes;
+  // the same bodies recorded in the journal pack identically.
+  const recorded = buildSystemMap(buildHierarchy({ name, address: system.address,
+    bodies: [...system.bodies, ...system.communityBodies.filter(record => record.id !== 6)] }));
+  const short = buildSystemMap(buildDrawnHierarchy({ ...system,
+    communityBodies: system.communityBodies.filter(record => record.id !== 6) }));
+  for (const [id, entry] of short.entries) {
+    assert.deepEqual([entry.x, entry.y], [recorded.entries.get(id)!.x, recorded.entries.get(id)!.y]);
+  }
+
+  // Marked labels still do not collide, including the long one, at the fitted size.
+  const layout = buildSystemMap(tree);
+  const pose = fitSystemMap(layout, 16 / 9);
+  const height = 900, scale = height / pose.height;
+  const candidates = [...layout.entries.values()].map(entry => ({
+    id: entry.id, name: label(entry.id), centered: true, depth: 1, selected: false, star: entry.id === 0,
+    x: (entry.x - pose.x) * scale + height * 8 / 9,
+    y: height / 2 - (entry.y - pose.y) * scale + entry.radius * scale + 12.5
+  }));
+  assert.equal(layoutSceneLabels(candidates, height * 16 / 9, height).length, candidates.length);
+
+  assert.deepEqual(systemMapSourceNote(tree.nodes.get(1)!), { title: '', spoken: '' });
+  assert.deepEqual(systemMapSourceNote(tree.nodes.get(3)!),
+    { title: ' \u00b7 known only from Spansh', spoken: '. Known only from Spansh' });
+  // The spoken note ends without a full stop: an incomplete-data sentence may follow it.
+  const scene = readFileSync(new URL('../src/rendering/OrreryScene.tsx', import.meta.url), 'utf8');
+  assert.match(scene, /systemMapSourceNote\(node\)\.spoken \+\s*\(mapIncomplete \? '\. Incomplete journal data\.' : ''\)/);
+  assert.match(scene, /if \(titled\) button\.title \+= systemMapSourceNote\(titled\)\.title/);
+  // The orrery builds its own label text: it is marked before the layout estimate, the map's only once.
+  assert.deepEqual([1, 3].map(id => systemMapMark(tree.nodes.get(id)!)), ['', '\u25c7 ']);
+  assert.match(scene, /if \(!mapEntry\) label\.name = systemMapMark\(node\) \+ label\.name;\s*if \(mapEntry\?\.junction\)/);
+  assert.match(scene, /: node\.kind === 'Barycentre' \? bodyDesignation\(tree, node\)\.short : node\.name;/);
+  assert.doesNotMatch(scene, /communityOnly/);
 });

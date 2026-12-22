@@ -6,8 +6,8 @@ import { existsSync, mkdtempSync, mkdirSync, rmSync, readFileSync, symlinkSync, 
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DOCUMENTATION_IMAGES, auditPublicAssets, checkOutputFiles, checkTrackedSource, documentationImageFor }
-  from '../scripts/m7/check-public-assets.mjs';
+import { ARCHIVE_MARKER, DOCUMENTATION_IMAGES, auditPublicAssets, checkOutputFiles, checkTrackedSource,
+  documentationImageFor, listSourceFiles } from '../scripts/m7/check-public-assets.mjs';
 
 import { inspectReleasePrivacy, windowsReleasePathMappings } from '../scripts/m7/audit-beta-installer.mjs';
 
@@ -280,6 +280,84 @@ test('application output and installer payload reject documentation screenshots 
     assert.throws(() => checkOutputFiles(new Map([...clean, output(rel, shot)]), fixturePins),
       /documentation screenshot in application output/, rel);
   }
+}));
+
+function writeTree(root: string, files: Record<string, string | Buffer>) {
+  for (const [rel, bytes] of Object.entries(files)) {
+    mkdirSync(path.dirname(toFull(root, rel)), { recursive: true });
+    writeFileSync(toFull(root, rel), bytes);
+  }
+}
+function git(root: string, ...args: string[]): Buffer {
+  const run = spawnSync('git', ['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid', ...args], { cwd: root });
+  assert.equal(run.status, 0, 'git ' + args[0] + ': ' + run.stderr);
+  return run.stdout;
+}
+// Source files, plus everything a build writes into the tree.
+const builtTree = {
+  'package.json': '{}', 'src/main.ts': '', 'src-tauri/src/main.rs': '',
+  'node_modules/dep/index.js': '', 'dist/index.html': '', '.local/cargo-target/output': '',
+  'src-tauri/target/output': '', 'src-tauri/gen/schemas/desktop-schema.json': '{}'
+};
+const builtSources = ['package.json', 'src-tauri/src/main.rs', 'src/main.ts'];
+const filledMarker = '0123456789abcdef0123456789abcdef01234567\n';
+const unidentified = /source phase cannot identify this source tree/;
+
+test('a Git checkout lists tracked files only', () => withRoot(root => {
+  writeTree(root, { 'package.json': '{}', 'untracked.txt': '' });
+  git(root, 'init', '-q');
+  git(root, 'add', 'package.json');
+  assert.deepEqual(listSourceFiles(root), ['package.json']);
+  // A filled marker never replaces the Git listing when .git is present.
+  writeTree(root, { [ARCHIVE_MARKER]: filledMarker });
+  assert.deepEqual(listSourceFiles(root), ['package.json']);
+}));
+
+test('a source download with a filled marker is scanned without build output', () => {
+  for (const marker of [filledMarker, filledMarker.replace('\n', '\r\n')]) withRoot(root => {
+    writeTree(root, { ...builtTree, [ARCHIVE_MARKER]: marker });
+    assert.deepEqual(listSourceFiles(root), [...builtSources, ARCHIVE_MARKER].sort());
+  });
+});
+
+test('a tree without .git and without a filled marker fails closed', () => {
+  const markers = [undefined, '$Format:%H$\n', '', 'main\n', filledMarker.slice(8), 'x' + filledMarker,
+    filledMarker + 'more\n'];
+  for (const marker of markers) withRoot(root => {
+    writeTree(root, marker === undefined ? builtTree : { ...builtTree, [ARCHIVE_MARKER]: marker });
+    assert.throws(() => listSourceFiles(root), unidentified, JSON.stringify(marker));
+  });
+});
+
+test('a Corresponding Source archive is scanned as before', () => withRoot(root => {
+  writeTree(root, { ...builtTree, 'CORRESPONDING-SOURCE.json': '{}', [ARCHIVE_MARKER]: '$Format:%H$\n' });
+  assert.deepEqual(listSourceFiles(root), ['CORRESPONDING-SOURCE.json', ...builtSources, ARCHIVE_MARKER].sort());
+}));
+
+// Reads one file out of an uncompressed tar stream.
+function tarEntry(tar: Buffer, name: string): string | null {
+  for (let at = 0; at + 512 <= tar.length;) {
+    const header = tar.subarray(at, at + 512);
+    const size = parseInt(header.subarray(124, 136).toString('latin1'), 8) || 0;
+    if (header.subarray(0, 100).toString('latin1').replace(/\0.*$/s, '') === name) {
+      return tar.subarray(at + 512, at + 512 + size).toString('utf8');
+    }
+    at += 512 + Math.ceil(size / 512) * 512;
+  }
+  return null;
+}
+
+test('git archive fills in the marker through the attribute file beside it', () => withRoot(root => {
+  const attributes = path.posix.join(path.posix.dirname(ARCHIVE_MARKER), '.gitattributes');
+  writeTree(root, {
+    [ARCHIVE_MARKER]: '$Format:%H$\n',
+    [attributes]: readFileSync(new URL('../' + attributes, import.meta.url))
+  });
+  git(root, 'init', '-q');
+  git(root, 'add', '-A');
+  const tree = git(root, 'write-tree').toString('utf8').trim();
+  const commit = git(root, 'commit-tree', tree, '-m', 'fixture').toString('utf8').trim();
+  assert.equal(tarEntry(git(root, 'archive', '--format=tar', commit), ARCHIVE_MARKER)?.trim(), commit);
 }));
 
 test('real public showcase screenshots match their pins where present', t => {

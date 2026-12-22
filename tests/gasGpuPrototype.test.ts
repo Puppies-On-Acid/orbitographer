@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { GAS_STUDIES } from '../src/domain/gasCatalog.ts';
 import { gasNoiseHash, legacyGasSpec } from '../src/domain/gasAppearance.ts';
 import { GasGpuPrototype, gasGpuSubmissionPending, createGasBakeCamera, applyGasGpuInputs, gasGpuInputs, gasGpuMipBytes, gasGpuOrCpu, gasGpuStripes, GAS_GPU_STRIPE_PIXELS,
-  GAS_GPU_MAX_LIVE_BYTES } from '../src/rendering/gasGpuPrototype.ts';
+  GAS_GPU_MAX_LIVE_BYTES, GAS_GPU_PRIOR_ERROR_LABEL, GAS_GPU_PRIOR_ERROR_READS } from '../src/rendering/gasGpuPrototype.ts';
 import type { GasGpuMap } from '../src/rendering/gasGpuPrototype.ts';
 
 test('GPU gas recipe retains unsigned seeds, all family modes and CPU-derived storm geometry', () => {
@@ -198,5 +198,50 @@ test('Uploads are held only while the compile submission is processed; an abort 
   abort.abort();
   await assert.rejects(bake, { name: 'AbortError' });
   assert.ok(performance.now() - started < 500, 'abort settles promptly');
+  await kit.dispose();
+});
+
+/** The fake context's sticky error flags: `pending` is read and cleared by
+ * getError; `onDraw` adds what a draw call raises. */
+function errorRenderer(pending: number[], onDraw: number[] = []) {
+  const renderer = fakeRenderer([]);
+  const gl = renderer.getContext();
+  let reads = 0;
+  gl.getError = () => { reads++; return pending.shift() ?? 0; };
+  renderer.render = () => { pending.push(...onDraw.splice(0)); };
+  return { renderer, reads: () => reads };
+}
+
+test('a GL error left by earlier drawing is logged and cleared, not blamed on the bake', async t => {
+  const warn = t.mock.method(console, 'warn', () => {});
+  const pending = [1281, 1282];
+  const kit = new GasGpuPrototype(errorRenderer(pending).renderer);
+  let cpuCalls = 0;
+  const result = await gasGpuOrCpu(() => kit.bake(legacyGasSpec('rose', 0), 512, 256), async () => ++cpuCalls);
+  assert.equal(result.backend, 'gpu');
+  assert.equal(cpuCalls, 0);
+  assert.deepEqual(warn.mock.calls.map(call => call.arguments), [[GAS_GPU_PRIOR_ERROR_LABEL + ': 1281, 1282']]);
+  if (result.backend === 'gpu') result.map.dispose();
+  await kit.dispose();
+});
+
+test('a GL error raised while the bake draws still disables the GPU bake', async t => {
+  const warn = t.mock.method(console, 'warn', () => {});
+  for (const stale of [[], [1282]]) {
+    const kit = new GasGpuPrototype(errorRenderer([...stale], [1281]).renderer);
+    const result = await gasGpuOrCpu(() => kit.bake(legacyGasSpec('rose', 0), 512, 256), async () => 'cpu');
+    assert.equal(result.backend, 'cpu');
+    assert.match(result.backend === 'cpu' ? result.reason : '', /GPU gas GL validation: .*GL error 1281/);
+    await kit.dispose();
+  }
+  assert.equal(warn.mock.callCount(), 1, 'only the stale error is reported as earlier');
+});
+
+test('clearing earlier GL errors is bounded even if the context never stops reporting one', async t => {
+  t.mock.method(console, 'warn', () => {});
+  const context = errorRenderer(Array<number>(100).fill(1281));
+  const kit = new GasGpuPrototype(context.renderer);
+  await assert.rejects(kit.bake(legacyGasSpec('rose', 0), 512, 256), /GL error 1281/);
+  assert.equal(context.reads(), GAS_GPU_PRIOR_ERROR_READS + 1);
   await kit.dispose();
 });

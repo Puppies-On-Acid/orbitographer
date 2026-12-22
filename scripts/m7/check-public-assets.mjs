@@ -199,17 +199,30 @@ function checkNebulaJson(full) {
   }
   return expected.rows;
 }
-function gitTracked(root) {
-  if (!existsSync(path.join(root, '.git')) && existsSync(path.join(root, 'CORRESPONDING-SOURCE.json'))) {
-    // Extracted GPL Corresponding Source archive (no .git): enumerate all
-    // non-build source files on disk while still failing closed if `.git` is present.
+// GitHub's "Source code" zip and tar.gz downloads are made with `git archive`,
+// which replaces this file's placeholder with the commit id (export-subst in
+// the .gitattributes beside it). A checkout, or a plain copy of one, keeps the
+// literal placeholder.
+export const ARCHIVE_MARKER = 'scripts/source-archive/SOURCE-ARCHIVE.txt';
+function isSourceArchive(root) {
+  if (existsSync(path.join(root, 'CORRESPONDING-SOURCE.json'))) return true;
+  const marker = path.join(root, ARCHIVE_MARKER);
+  return existsSync(marker) && /^[a-f0-9]{40}\r?\n?$/.test(readFileSync(marker, 'utf8'));
+}
+/** The source files the public rules apply to; fails for an unrecognised tree. */
+export function listSourceFiles(root) {
+  if (!existsSync(path.join(root, '.git')) && isSourceArchive(root)) {
+    // Extracted source download or GPL Corresponding Source archive (no .git):
+    // enumerate all non-build source files on disk. A tree with `.git` never
+    // takes this path.
     const skip = new Set(['node_modules', 'dist', '.local', 'target']);
     const out = [];
     (function scan(dir) {
       for (const entry of readdirSync(dir, { withFileTypes: true })) {
         const abs = path.join(dir, entry.name);
         const rel = path.relative(root, abs).split(path.sep).join('/');
-        if (skip.has(entry.name) || rel === 'src-tauri/target') continue;
+        // src-tauri/gen holds schemas that a build writes into the tree.
+        if (skip.has(entry.name) || rel === 'src-tauri/target' || rel === 'src-tauri/gen') continue;
         const st = lstatSync(abs);
         if (st.isSymbolicLink()) fail('symlink not permitted: ' + rel);
         if (st.isDirectory()) scan(abs);
@@ -221,9 +234,13 @@ function gitTracked(root) {
   try {
     const output = execFileSync('git', ['ls-files', '-z'], { cwd: root, maxBuffer: 16 * 1024 * 1024 });
     return output.toString('utf8').split('\0').filter(Boolean);
-  } catch { fail('source phase must run inside the curated public Git checkout'); }
+  } catch {
+    fail('source phase cannot identify this source tree. Build from a Git clone of a release tag, ' +
+      'from a release\'s "Source code" zip or tar.gz (releases after v0.9.0), or from an extracted ' +
+      'Corresponding Source archive. A plain copy of a checkout without its .git folder is not supported.');
+  }
 }
-function checkGitSource(root) { return checkTrackedSource(root, gitTracked(root)); }
+function checkGitSource(root) { return checkTrackedSource(root, listSourceFiles(root)); }
 /**
  * Path/content rules over an explicit tracked-file list. The CLI always uses
  * `git ls-files` and the frozen DOCUMENTATION_IMAGES; `images` exists only so

@@ -1,6 +1,28 @@
 # Personal Windows and Linux source builds
 
-Build Orbitographer Beta directly from an extracted Corresponding Source archive on x86-64 Windows or Linux. Use a local filesystem, including the Linux filesystem inside WSL2. The standalone executable uses your system's native libraries. Official Windows installers and Debian packages have separate build and qualification procedures.
+Build Orbitographer Beta directly from source on x86-64 Windows or Linux. Use a local filesystem, including the Linux filesystem inside WSL2. The standalone executable uses your system's native libraries. Official Windows installers and Debian packages have separate build and qualification procedures.
+
+## Supported sources
+
+The build checks its source files before compiling and accepts these three sources:
+
+- A Git clone of a release tag from the public repository. Replace `vX.Y.Z` with the release you want.
+
+  ```
+  git clone --branch vX.Y.Z https://github.com/Puppies-On-Acid/orbitographer.git
+  ```
+
+- A release's **Source code (zip)** or **Source code (tar.gz)** download, for releases after v0.9.0.
+- An extracted Corresponding Source archive, when one is provided with the release.
+
+A copy of a Git checkout without its `.git` folder is not a supported source.
+
+**v0.9.0 downloads.** The v0.9.0 **Source code** downloads stop with `source phase must run inside the curated public Git checkout`. Clone the release tag instead. Alternatively, with Git installed, run these two commands in the extracted folder before building:
+
+```
+git init -q
+git add -A
+```
 
 ## Shared toolchain
 
@@ -10,9 +32,9 @@ Build Orbitographer Beta directly from an extracted Corresponding Source archive
 
 ## Windows prerequisites and build
 
-Use x64 Windows 10 or 11 with Microsoft Edge WebView2, Visual Studio Build Tools with the Desktop development with C++ workload, and a Windows SDK. Open PowerShell or a Developer PowerShell for your Visual Studio installation in the extracted source directory. [Tauri Windows prerequisites](https://v2.tauri.app/start/prerequisites/#windows)
+Use x64 Windows 10 or 11 with Microsoft Edge WebView2, Visual Studio Build Tools with the Desktop development with C++ workload, and a Windows SDK. Open PowerShell or a Developer PowerShell for your Visual Studio installation in the source directory. [Tauri Windows prerequisites](https://v2.tauri.app/start/prerequisites/#windows)
 
-Choose a short extraction path, such as `C:\src\orb`. If MSVC reports `LNK1104` for an existing Rust library, retry from a shorter path. Cargo 1.100's intermediate layout can push deeply nested linker input paths beyond the MSVC limit. [Cargo build cache](https://doc.rust-lang.org/cargo/reference/build-cache.html) · [MSVC linker path limits](https://learn.microsoft.com/en-us/cpp/build/reference/linking)
+Choose a short source path, such as `C:\src\orb`. If MSVC reports `LNK1104` for an existing Rust library, retry from a shorter path. Cargo 1.100's intermediate layout can push deeply nested linker input paths beyond the MSVC limit. [Cargo build cache](https://doc.rust-lang.org/cargo/reference/build-cache.html) · [MSVC linker path limits](https://learn.microsoft.com/en-us/cpp/build/reference/linking)
 
 If using rustup and choosing 1.100.1, select it before building. A session override reaches both Cargo and the compiler called by Tauri.
 
@@ -27,7 +49,7 @@ npm.cmd run build:windows
 & .\.local\windows-standalone\cargo-target\x86_64-pc-windows-msvc\release\orbitographer-beta.exe
 ```
 
-The curated archive uses the Beta identity. A private development checkout uses its existing development identity and produces `orbitographer.exe` in that same output directory. The executable uses the normal Windows profile directories for its application identity.
+Public sources use the Beta identity. A private development checkout uses its existing development identity and produces `orbitographer.exe` in that same output directory. The executable uses the normal Windows profile directories for its application identity.
 
 ## Linux prerequisites
 
@@ -52,7 +74,7 @@ The curated archive uses the Beta identity. A private development checkout uses 
 
 ## Build and launch
 
-Run these commands from the extracted source root. If choosing a Rust version through rustup, run `rustup toolchain install 1.100.1 --profile minimal` and `export RUSTUP_TOOLCHAIN=1.100.1` before the build.
+Run these commands from the source root. If choosing a Rust version through rustup, run `rustup toolchain install 1.100.1 --profile minimal` and `export RUSTUP_TOOLCHAIN=1.100.1` before the build.
 
 ```bash
 npm ci --strict-allow-scripts
@@ -66,7 +88,7 @@ For a journal-free rendering check, use the built-in demo. Run in a graphical Wa
 
 ## Troubleshooting and verification scope
 
-- `EBADENGINE` means the active Node.js or npm version fails an engine requirement. Check which executables your shell resolved and compare their versions with the supported ranges. Keep `engine-strict` and the pinned `allowScripts` entry for esbuild. An `npm ci` failure concerning an unapproved lifecycle script warrants checking the archive and lockfile. [npm ci documentation](https://docs.npmjs.com/cli/v11/commands/npm-ci)
+- `EBADENGINE` means the active Node.js or npm version fails an engine requirement. Check which executables your shell resolved and compare their versions with the supported ranges. Keep `engine-strict` and the pinned `allowScripts` entry for esbuild. An `npm ci` failure concerning an unapproved lifecycle script warrants checking the source download and lockfile. [npm ci documentation](https://docs.npmjs.com/cli/v11/commands/npm-ci)
 - A missing `webkit2gtk-4.1`, `javascriptcoregtk-4.1`, `libsoup-3.0` or `gtk+-3.0` build dependency can be checked with `pkg-config --modversion webkit2gtk-4.1 javascriptcoregtk-4.1 libsoup-3.0 gtk+-3.0`. Install the development packages listed for your distro. WebKitGTK 4.0 and 6.0 use different interfaces.
 - For startup or blank-window failures, launch from a terminal and record the GPU driver, WebKitGTK version and `XDG_SESSION_TYPE`. GTK normally selects the desktop backend. To compare with XWayland, use `GDK_BACKEND=x11` for a single launch if XWayland is available. Use equivalent Wayland and X11 evidence when reporting rendering or folder chooser behavior.
 - A CachyOS tester reported compiling and launching an earlier archive under KDE Plasma/Wayland (kernel `7.3.8-1`) after adapting the build instructions. The revised workflow's Arch and CachyOS prerequisites are based on published documentation. Extended native desktop, GPU, cache and Elite Dangerous/Proton qualification remains pending.
