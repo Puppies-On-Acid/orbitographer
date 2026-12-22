@@ -45,7 +45,30 @@ function systemMapRadius(node: BodyNode, planet: Branch | undefined): number {
     ? 2.5 + 0.3 * variation(6e7) : 1.32 + 0.23 * variation(6e6);
 }
 
+/** Marks a body known only from community data, as the body list does. */
+export const SYSTEM_MAP_COMMUNITY_MARK = '◇ ';
+
+/** The mark for a body label in either view; empty for a journal body. */
+export function systemMapMark(node: BodyNode): string {
+  return node.communityOnly ? SYSTEM_MAP_COMMUNITY_MARK : '';
+}
+
+/** The mark in words, for a body label's tooltip (`title`) and accessible name
+ * (`spoken`, which the caller may follow with a further sentence). Both are
+ * empty for a journal body. Kept here so the scene stays blind to provenance. */
+export function systemMapSourceNote(node: BodyNode): { title: string; spoken: string } {
+  return node.communityOnly
+    ? { title: ' · known only from Spansh', spoken: '. Known only from Spansh' }
+    : { title: '', spoken: '' };
+}
+
+/** The text drawn on the map. The packer reserves width from it, mark included. */
 export function systemMapLabel(node: BodyNode, system: string, tree?: BodyTree): string {
+  return systemMapMark(node) + systemMapName(node, system, tree);
+}
+
+/** The same label without its mark, for accessible names that say the source in words. */
+export function systemMapName(node: BodyNode, system: string, tree?: BodyTree): string {
   if (node.inferred && node.kind === 'Star') return 'Unscanned star ' + node.id;
   // A barycentre is named after its members (same text the map lays out and draws).
   if (node.kind === 'Barycentre' && tree) return bodyDesignation(tree, node).short;

@@ -273,9 +273,29 @@ pub fn store_path(catalog_database: &Path) -> PathBuf {
     catalog_database.parent().unwrap_or_else(|| Path::new(".")).join(FILE_NAME)
 }
 
+/// Upper bound for the preference file; a larger one is not ours.
+pub(crate) const MAX_CONFIG_BYTES: usize = 4096;
+
+fn parse_preferences(bytes: &[u8]) -> Option<Preferences> {
+    let parsed = (bytes.len() <= MAX_CONFIG_BYTES).then(|| serde_json::from_slice(bytes).ok()).flatten();
+    parsed.filter(|p: &Preferences| p.limit_mib <= MAX_LIMIT_MIB)
+}
+
 fn read_preferences(path: &Path) -> Preferences {
-    let parsed = fs::read(path).ok().filter(|b| b.len() <= 4096).and_then(|b| serde_json::from_slice(&b).ok());
-    parsed.filter(|p: &Preferences| p.limit_mib <= MAX_LIMIT_MIB).unwrap_or_default()
+    fs::read(path).ok().and_then(|b| parse_preferences(&b)).unwrap_or_default()
+}
+
+/// The uninstaller's "remove preferences" choice: the file's new contents with
+/// community data off and the limit and store folder kept, so stored data is
+/// not orphaned. `None` when `bytes` is not a file this app would read.
+#[cfg(windows)]
+pub(crate) fn switched_off_preferences(bytes: &[u8]) -> Option<Vec<u8>> {
+    let mut prefs = parse_preferences(bytes)?;
+    if !prefs.enabled {
+        return Some(bytes.to_vec());
+    }
+    prefs.enabled = false;
+    serde_json::to_vec(&prefs).ok()
 }
 
 impl CommunityData {

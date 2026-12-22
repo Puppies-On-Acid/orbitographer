@@ -119,7 +119,7 @@ import type { SceneLabelBounds, SceneLabelCandidate } from '../domain/sceneLabel
 import { numberField } from '../domain/types.ts';
 import type { BodyNode, BodyTree, OrbitalGeometry, Vector3 } from '../domain/types.ts';
 
-import { buildSystemMap, systemMapLabel, type SystemMapPose, type WorkspaceView } from '../domain/systemMap.ts';
+import { buildSystemMap, systemMapLabel, systemMapName, systemMapMark, systemMapSourceNote, type SystemMapPose, type WorkspaceView } from '../domain/systemMap.ts';
 import { createSystemMapView, mapPortraitAxis, mapPortraitLighting } from './systemMapView.ts';
 import { displayPositionsAt, type SchematicLayout } from '../domain/schematicOrbits.ts';
 
@@ -1726,6 +1726,9 @@ export function OrreryScene({
           centered: showingMap, depth, selected,
           star: node.kind === 'Star'
         };
+        // A map label already carries the mark; the orrery's is added here,
+        // before layout, so the label box estimate includes it.
+        if (!mapEntry) label.name = systemMapMark(node) + label.name;
         if (mapEntry?.junction) {
           if (selected) selectedBracket = { label, alternateY: y - labelOffset };
           else quietBrackets.push(label);
@@ -1756,6 +1759,7 @@ export function OrreryScene({
           button.dataset.bodyId = String(item.id);
           const titled = tree.nodes.get(item.id);
           button.title = titled ? (titled.kind === 'Barycentre' ? bodyDesignation(tree, titled).full : titled.name) : item.name;
+          if (titled) button.title += systemMapSourceNote(titled).title;
           const name = document.createElement('span');
           name.className = 'scene-body-label-text';
           name.textContent = item.name;
@@ -1765,8 +1769,11 @@ export function OrreryScene({
         }
         const mapIncomplete = showingMap && mapView?.layout.entries.get(item.id)?.incomplete === true;
         const node = tree.nodes.get(item.id)!;
-        const spokenName = showingMap || node.kind === 'Barycentre' ? item.name : node.name;
-        const label = (node.inferred ? 'Focus ' : 'Select ') + spokenName + (mapIncomplete ? '. Incomplete journal data.' : '');
+        const spokenName = showingMap ? systemMapName(node, tree.name, tree)
+          : node.kind === 'Barycentre' ? bodyDesignation(tree, node).short : node.name;
+        const label = (node.inferred ? 'Focus ' : 'Select ') + spokenName +
+          systemMapSourceNote(node).spoken +
+          (mapIncomplete ? '. Incomplete journal data.' : '');
         if (button.getAttribute('aria-label') !== label) button.setAttribute('aria-label', label);
         button.classList.toggle('map-incomplete', mapIncomplete);
         button.classList.toggle('map-bracket-label', mapEntries?.get(item.id)?.junction != null);

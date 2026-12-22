@@ -1,13 +1,16 @@
 //! Scoped, opt-in cleanup for the Windows Beta uninstaller.
-use crate::material_cache::{
-    app_local_path,
-    format::{hash, parse_hex, Envelope, HEADER_BYTES},
-    location::{check_path, owned_directory, protect_directory},
+use crate::{
+    external_data::service as community,
+    material_cache::{
+        app_local_path,
+        format::{hash, parse_hex, Envelope, HEADER_BYTES},
+        location::{check_path, owned_directory, protect_directory},
+    },
 };
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions},
-    io::{self, Read, Write},
+    io::{self, Read, Seek, Write},
     os::windows::{
         fs::{MetadataExt, OpenOptionsExt},
         io::AsRawHandle,
@@ -16,7 +19,10 @@ use std::{
 };
 use windows::Win32::{
     Foundation::HANDLE,
-    Storage::FileSystem::{FileDispositionInfo, SetFileInformationByHandle, FILE_DISPOSITION_INFO},
+    Storage::FileSystem::{
+        FileDispositionInfo, GetFileInformationByHandle, SetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+        FILE_DISPOSITION_INFO,
+    },
 };
 
 const RESET_NAME: &str = "reset-view-preferences";
@@ -119,11 +125,49 @@ fn clear_default_cache(app_local: &Path) -> io::Result<()> {
     }
 }
 
+/// Withdraw the community-data opt-in; the stored data is never touched. The
+/// file is rewritten through the handle that was verified, so a path
+/// substitution cannot retarget the write, and a file with a second name is
+/// refused. An interrupted write leaves the old file or an unreadable one,
+/// which the app treats as off.
+fn switch_off_community_data(config: &Path) -> io::Result<()> {
+    let path = config.join(community::CONFIG);
+    match check_path(&path, false) {
+        Ok(_) => {}
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(err),
+    }
+    let mut file = OpenOptions::new().read(true).write(true).share_mode(1).custom_flags(0x0020_0000).open(path)?;
+    let meta = file.metadata()?;
+    let mut links = BY_HANDLE_FILE_INFORMATION::default();
+    // The handle is open and the output structure outlives the call.
+    unsafe { GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &mut links).map_err(io::Error::other)? };
+    if !meta.is_file() || meta.file_attributes() & 0x0044_1400 != 0 || links.nNumberOfLinks != 1 {
+        return Err(unsafe_path());
+    }
+    let bytes = regular_bytes(&mut file, community::MAX_CONFIG_BYTES)?;
+    let next = community::switched_off_preferences(&bytes).ok_or_else(unsafe_path)?;
+    if next != bytes {
+        file.rewind()?;
+        file.write_all(&next)?;
+        file.set_len(next.len() as u64)?;
+        file.sync_all()?;
+    }
+    Ok(())
+}
+
 fn reset_preferences(config: &Path) -> io::Result<()> {
     let _directories = match pin_tree(config) {
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
         other => other?,
     };
+    // Each is attempted whatever happens to the other; either failure is reported.
+    let community = switch_off_community_data(config);
+    let view = reset_view_and_cache_preferences(config);
+    community.and(view)
+}
+
+fn reset_view_and_cache_preferences(config: &Path) -> io::Result<()> {
     let marker = config.join(RESET_NAME);
     match OpenOptions::new().write(true).create_new(true).open(&marker) {
         Ok(mut file) => {
@@ -220,6 +264,91 @@ mod tests {
         fs::write(&prefs, b"unrelated data in a settings filename").unwrap();
         assert!(reset_preferences(config).is_err());
         assert_eq!(fs::read(prefs).unwrap(), b"unrelated data in a settings filename");
+    }
+
+    #[test]
+    fn optional_settings_cleanup_turns_community_data_off_and_keeps_its_limit_folder_and_store() {
+        let temp = tempfile::tempdir().unwrap();
+        let config = temp.path().join("config");
+        let folder = temp.path().join("chosen");
+        fs::create_dir(&config).unwrap();
+        fs::create_dir(&folder).unwrap();
+        let stores = [config.join("community-data.sqlite3"), folder.join("community-data.sqlite3")];
+        for store in &stores {
+            fs::write(store, b"stored answers").unwrap();
+        }
+        let prefs = config.join(community::CONFIG);
+        let written = serde_json::json!({"enabled": true, "limitMib": 250, "folder": folder});
+        fs::write(&prefs, serde_json::to_vec_pretty(&written).unwrap()).unwrap();
+        reset_preferences(&config).unwrap();
+        let after = fs::read(&prefs).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&after).unwrap(),
+            serde_json::json!({"enabled": false, "limitMib": 250, "folder": folder})
+        );
+        let status = community::CommunityData::new(&config).status(None);
+        assert_eq!((status.enabled, status.limit_mib, status.custom_location), (false, 250, true));
+        for store in &stores {
+            assert_eq!(fs::read(store).unwrap(), b"stored answers");
+        }
+        // Repeating it changes nothing, and an off file is left byte for byte.
+        reset_preferences(&config).unwrap();
+        assert_eq!(fs::read(&prefs).unwrap(), after);
+        let spaced = br#"{ "enabled": false, "limitMib": 0 }"#;
+        fs::write(&prefs, spaced).unwrap();
+        reset_preferences(&config).unwrap();
+        assert_eq!(fs::read(&prefs).unwrap(), spaced);
+        // A missing file is success and none is created.
+        fs::remove_file(&prefs).unwrap();
+        reset_preferences(&config).unwrap();
+        assert!(!prefs.exists());
+    }
+
+    #[test]
+    fn unrecognized_community_files_are_left_untouched_and_do_not_stop_the_other_cleanup() {
+        let temp = tempfile::tempdir().unwrap();
+        let config = temp.path();
+        let prefs = config.join(community::CONFIG);
+        let cache = config.join(crate::material_service::CONFIG);
+        let owned_cache = r#"{"enabled":true,"capacityGib":10,"folder":null}"#;
+        let long = format!(r#"{{"enabled":true,"limitMib":0}}{}"#, " ".repeat(community::MAX_CONFIG_BYTES));
+        for foreign in [
+            "unrelated data",
+            r#"{"enabled":true}"#,
+            r#"{"enabled":true,"limitMib":0,"surprise":1}"#,
+            r#"{"enabled":true,"limitMib":100001}"#,
+            long.as_str(),
+        ] {
+            fs::write(&prefs, foreign).unwrap();
+            fs::write(&cache, owned_cache).unwrap();
+            assert!(reset_preferences(config).is_err(), "{foreign}");
+            assert_eq!(fs::read_to_string(&prefs).unwrap(), foreign);
+            assert!(!cache.exists(), "the material-cache preferences are still removed");
+        }
+        fs::remove_file(&prefs).unwrap();
+        fs::create_dir(&prefs).unwrap();
+        assert!(reset_preferences(config).is_err());
+        assert!(prefs.is_dir());
+        fs::remove_dir(&prefs).unwrap();
+        // The reverse: a foreign cache file does not stop community data going off.
+        fs::write(&prefs, r#"{"enabled":true,"limitMib":0}"#).unwrap();
+        fs::write(&cache, b"foreign").unwrap();
+        assert!(reset_preferences(config).is_err());
+        assert_eq!(fs::read(&cache).unwrap(), b"foreign");
+        assert!(!community::CommunityData::new(config).status(None).enabled);
+    }
+
+    #[test]
+    fn a_community_file_with_a_second_name_is_not_rewritten() {
+        let temp = tempfile::tempdir().unwrap();
+        let config = temp.path().join("config");
+        fs::create_dir(&config).unwrap();
+        let elsewhere = temp.path().join("elsewhere.json");
+        let on = r#"{"enabled":true,"limitMib":0}"#;
+        fs::write(&elsewhere, on).unwrap();
+        fs::hard_link(&elsewhere, config.join(community::CONFIG)).unwrap();
+        assert!(reset_preferences(&config).is_err());
+        assert_eq!(fs::read_to_string(&elsewhere).unwrap(), on);
     }
 
     #[test]
